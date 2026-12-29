@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -569,86 +570,161 @@ static void sbs(char stage, const char* more = "") {
   Sleep(600);
 }
 
-// The effect commands of the second eye: no step of a simulation, everything else.
+// The effect commands of the second eye: no pure step of a simulation, everything else. The stand-in runs them on
+// numbers, one per resource, so that a picture that passes through a step shows: the second eye's must be its own.
+struct FakeStep {
+  std::vector<int> in, out;
+  bool swap = false;
+};
+static std::map<int, FakeStep> fake_steps;
+static double fake_value[16];
+enum { kScene = 15 };  // the picture of the eye that renders, as an external texture
+static double run_steps(const std::vector<int>& ran, double eye, int shown) {
+  fake_value[kScene] = eye;
+  for (int c : ran) {
+    const auto it = fake_steps.find(c);
+    if (it == fake_steps.end()) continue;
+    if (it->second.swap) {
+      std::swap(fake_value[it->second.in[0]], fake_value[it->second.in[1]]);
+      continue;
+    }
+    double sum = 0;
+    for (int r : it->second.in) sum += fake_value[r];
+    for (int r : it->second.out) fake_value[r] = sum;
+  }
+  return fake_value[shown];
+}
+
 static void test_steps(const Opt& world) {
-  enum { kA = 1, kB, kPassing, kPoints, kMask, kTrail, kShared, kStale };  // resources
-  static uint8_t table[0x100], entries[9][0x1c0];
+  enum { kA = 1, kB, kPassing, kPoints, kMask, kTrail, kShared, kStale, kHistory, kCopy, kGlow, kOwn, kNoise, kCount = 16 };
+  static uint8_t table[0x100], entries[kCount][0x1c0];
   struct Param {
     uint32_t name;
     uint8_t type;
     const void* value;
   };
-  static uint32_t handles[9];
-  static Param params[16];
+  static uint32_t handles[kCount];
+  static Param params[64];
+  static const float numbers[16]{};
   auto resource = [&](int i, uint8_t type, uint32_t kept) {
+    memset(entries[i], 0, sizeof entries[i]);
     entries[i][0x1a0] = type;
     memcpy(entries[i] + (type == 4 ? 0x08 : 0x18), &kept, 4);
     const uint16_t generation = uint16_t(40 + i);
     memcpy(entries[i] + 0x1b0, &generation, 2);
     handles[i] = uint32_t(generation) << 16 | uint32_t(i);
   };
-  resource(kA, 3, 1), resource(kB, 3, 1), resource(kPassing, 3, 0), resource(kPoints, 2, 0), resource(kMask, 3, 1);
-  resource(kTrail, 3, 1), resource(kShared, 2, 0), resource(kStale, 3, 1);
+  for (int i : {kA, kB, kMask, kTrail, kStale, kHistory, kCopy, kGlow, kNoise}) resource(i, 3, 1);
+  resource(kPassing, 3, 0), resource(kPoints, 2, 0), resource(kShared, 2, 0), resource(kOwn, 5, 0), resource(kScene, 1, 0);
   handles[kStale] += 0x10000;  // freed since
   void* p = entries;
-  memcpy(table + 0x88, &p, 8), table[0x90] = 9;
+  memcpy(table + 0x88, &p, 8), table[0x90] = kCount;
   at<void*>(0x61727f8) = table;
-  enum { kReads = 10, kWrites, kWritesBuffer };  // shader names
-  at<uint32_t>(0x5cd4ab0 + 4 * kReads) = 2, at<uint32_t>(0x5cd4ab0 + 4 * kWrites) = 5, at<uint32_t>(0x5cd4ab0 + 4 * kWritesBuffer) = 6;
+  int used = 0;
+  auto declare = [&](uint8_t* b, int r) {  // as the engine's constructors do: inputs and outputs, each once
+    uint32_t n;
+    memcpy(&n, b + 0x88, 4);
+    for (uint32_t i = 0; i < n; i++)
+      if (!memcmp(b + 8 + 4 * i, &handles[r], 4)) return;
+    memcpy(b + 8 + 4 * n, &handles[r], 4), n++;
+    memcpy(b + 0x88, &n, 4);
+  };
   auto command = [&](int i, uintptr_t vtable) {
     memset(&commands[i], 0, sizeof commands[i]);
     void* v = base + vtable;
     memcpy(commands[i].b, &v, 8);
     return commands[i].b;
   };
-  auto parameters = [&](uint8_t* where, int first, std::vector<std::pair<int, int>> of) {
-    for (size_t k = 0; k < of.size(); k++)
-      params[first + k] = {uint32_t(of[k].first), uint8_t(of[k].second == kPoints || of[k].second == kShared ? 0x0d : 0x0e), &handles[of[k].second]};
-    const void* a = &params[first];
+  // Parameters: a resource, or a type of parameter as a negative number; the outputs last.
+  enum { kReads = 10, kWrites };  // shader names
+  at<uint32_t>(0x5cd4ab0 + 4 * kReads) = 2, at<uint32_t>(0x5cd4ab0 + 4 * kWrites) = 5;
+  auto parameters = [&](uint8_t* where, std::vector<int> of, size_t outputs) {
+    const void* a = &params[used];
     const uint64_t n = of.size();
+    for (size_t k = 0; k < n; k++) {
+      const int r = of[k];
+      const uint32_t name = k + outputs < n ? kReads : kWrites;
+      Param& q = params[used++];
+      if (r < 0) q = {name, uint8_t(-r), numbers};
+      else if (r == kNoise) q = {name, 0x12, &handles[r]};
+      else q = {name, uint8_t(r == kPoints || r == kShared ? 0x0d : r == kOwn ? 0x0f : 0x0e), &handles[r]};
+    }
     memcpy(where, &a, 8), memcpy(where + 8, &n, 8);
   };
-  auto handle = [&](uint8_t* b, size_t where, int i) { memcpy(b + where, &handles[i], 4); };
+  fake_steps.clear();
+  auto dispatch = [&](int i, std::vector<int> in, std::vector<int> out, uintptr_t vtable = 0x52065a8) {
+    uint8_t* b = command(i, vtable);
+    std::vector<int> all = in;
+    all.insert(all.end(), out.begin(), out.end());
+    parameters(b + 0x98, all, out.size());
+    std::erase_if(in, [](int r) { return r < 0; });
+    for (int r : in) declare(b, r);
+    for (int r : out) declare(b, r);
+    fake_steps[i] = {in, out};
+  };
+  auto swap = [&](int i, int r, int q) {
+    uint8_t* b = command(i, 0x5206498);
+    memcpy(b + 0x90, &handles[r], 4), memcpy(b + 0x94, &handles[q], 4), declare(b, r), declare(b, q);
+    fake_steps[i] = {{r, q}, {}, true};
+  };
+  auto target = [&](int i, uintptr_t vtable, size_t where, int r) {
+    uint8_t* b = command(i, vtable);
+    memcpy(b + where, &handles[r], 4), declare(b, r);
+  };
+  // Runs one update with these commands; what the second eye ran.
+  auto second = [&](std::vector<int> all, const char* once) {
+    queued_commands = all;
+    sbs('e', once);
+    calls.clear();
+    frame(world);
+    CHECK(calls.size() == 2 && calls[0].steps == all && calls[1].particles == 1 && calls[1].passes == 1);
+    return calls[1].steps;
+  };
+  using V = std::vector<int>;
+  const char *on = "effects_once = 1\n", *off = "effects_once = 0\n";
+
+  // What each kind of command is, by itself.
   command(2, 0);  // the particle command, in the other list
-  parameters(command(3, 0x52065a8) + 0x98, 0, {{kReads, kA}, {kWrites, kB}});  // a simulation: B from A, and exchange them
-  uint8_t* b = command(4, 0x5206498);
-  handle(b, 0x90, kA), handle(b, 0x94, kB);
+  dispatch(3, {kA, kNoise, -0x05, -0x0a}, {kB}), swap(4, kA, kB);  // a simulation: B from A, and exchange them
   static uint8_t sub[0x40];
-  parameters(sub + 8, 2, {{kReads, kA}, {kWritesBuffer, kPoints}});  // points that move
-  b = command(5, 0x52065d0);
-  p = sub;
-  memcpy(b + 0x90, &p, 8), b[0x290] = 1;
-  parameters(command(6, 0x52065a8) + 0x98, 4, {{kReads, kB}, {kWrites, kPassing}});  // something for this render
-  handle(command(7, 0x5206458), 0x90, kMask);                                         // a mask, drawn anew
-  handle(command(8, 0x5206438), 0x290, kMask);
-  handle(command(9, 0x5206438), 0x290, kTrail);  // drawn on top of what was there
-  command(10, 0x52063f0);                        // in a pass of the picture
-  parameters(command(11, 0x52065f0) + 0x98, 6, {{kWritesBuffer, kShared}});  // shares its output with the next
-  parameters(command(12, 0x52065a8) + 0x98, 7, {{kWritesBuffer, kShared}, {kWrites, kPassing}});
-  parameters(command(13, 0x52065a8) + 0x98, 9, {{kWrites, kStale}});  // not in the table any more
-  const std::vector<int> all{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
-  queued_commands = all;
-  calls.clear();
-  frame(world);
-  CHECK(calls.size() == 2 && calls[1].steps == all);  // the default: the game's picture passes through such steps
-  sbs('e', "effects_once = 1\n");
-  calls.clear();
-  frame(world), frame(world);
-  CHECK(calls.size() == 4 && calls[0].steps == all && calls[2].steps == all);
-  CHECK((calls[1].steps == std::vector<int>{6, 7, 8, 10, 11, 12, 13}) && calls[3].steps == calls[1].steps);
-  CHECK(calls[1].particles == 1 && calls[1].passes == 1);
-  sbs('e', "effects_once = 0\n");
-  calls.clear();
-  frame(world);
-  CHECK(calls.size() == 2 && calls[1].steps == all);
-  queued_commands = {3, 4};  // nothing left for the second eye
-  sbs('e', "effects_once = 1\n");
-  calls.clear();
-  frame(world);
-  CHECK(calls.size() == 2 && calls[0].steps.size() == 2 && calls[1].steps.empty() && calls[1].particles == 1);
+  uint8_t* b = command(5, 0x52065d0);  // points that move
+  parameters(sub + 8, {-0x02, kPoints}, 1);
+  p = sub, memcpy(b + 0x90, &p, 8), b[0x290] = 1, declare(b, kPoints);
+  CHECK((second({3, 4, 5}, off) == V{3, 4, 5}));  // the default
+  CHECK(second({3, 4, 5}, on).empty());
+  dispatch(6, {kB}, {kPassing});                                     // something for this render, from the simulation:
+  CHECK((second({3, 4, 5, 6}, on) == V{3, 4, 6}));                    // all of that one stays, the points don't
+  target(7, 0x5206458, 0x90, kMask), target(8, 0x5206438, 0x290, kMask);  // a mask, drawn anew
+  target(9, 0x5206438, 0x290, kTrail);                               // drawn on top of what was there: from what, isn't told
+  command(10, 0x52063f0);                                            // in a pass of the picture
+  CHECK((second({5, 7, 8, 9, 10}, on) == V{7, 8, 9, 10}));
+  dispatch(11, {}, {kShared}, 0x52065f0), dispatch(12, {}, {kShared, kPassing});  // shares its output with the next
+  dispatch(13, {}, {kStale});                                        // not in the table any more
+  dispatch(6, {kOwn}, {kGlow}), dispatch(8, {-0x0b}, {kTrail}), dispatch(9, {-0x0c}, {kCopy});  // engine's, matrix, pointer
+  CHECK((second({5, 6, 8, 9, 11, 12, 13}, on) == V{6, 8, 9, 11, 12, 13}));
+  b = command(6, 0x52065a8);  // declared, but in no parameter; and a full list, which may lack some
+  declare(b, kA), declare(b, kScene);
+  b = command(8, 0x52065a8), declare(b, kB);
+  for (uint32_t i = 0; i < 32; i++) memcpy(b + 8 + 4 * i, &handles[kB], 4);
+  b[0x88] = 32;
+  CHECK((second({5, 6, 8}, on) == V{6, 8}));
+
+  // The picture passes through steps: the scene is copied into a lasting texture, mixed with an effect that lasts, and
+  // shown from there. The second eye must show its own picture, not the first's. (The rule of d76a608 held these.)
+  dispatch(6, {kScene}, {kCopy});
+  dispatch(7, {kCopy, kHistory}, {kGlow});
+  dispatch(8, {kGlow}, {kA}), swap(9, kA, kB);
+  const V picture{5, 6, 7, 8, 9};
+  for (const char* once : {off, on}) {
+    second(picture, once);
+    std::fill(std::begin(fake_value), std::end(fake_value), 0);
+    const double left = run_steps(calls[0].steps, 1, kB), right = run_steps(calls[1].steps, 2, kB);
+    CHECK(left == 1 && right == 2);
+    CHECK(calls[1].steps == (once == off ? picture : V{6, 7, 8, 9}));
+  }
   for (int i = 0; i < 16; i++) memset(&commands[i], 0, sizeof commands[i]);
   queued_commands = {0, 1, 2};
-  sbs('e', "effects_once = 0\n");
+  sbs('e', off);
 }
 
 // The close-up limit. There is no depth to read here (rows_test.cpp does that): a cutscene's cut assumes 0.8 m for a few

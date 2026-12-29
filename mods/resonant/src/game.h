@@ -108,12 +108,13 @@ constexpr uintptr_t kGfxResources = 0x61727f8;
 constexpr size_t kGfxEntries = 0x88, kGfxCount = 0x90, kGfxEntrySize = 0x1c0, kGfxType = 0x1a0, kGfxGeneration = 0x1b0;
 constexpr uint8_t kGfxBuffer = 2, kGfxTexture = 3, kGfxDepth = 4;   // the engine's own ones are 5 to 7
 constexpr size_t kGfxTextureLife = 0x18, kGfxDepthLife = 0x08;      // u32: 1 = kept from frame to frame, 0 = this render's
-constexpr uintptr_t kNameKinds = 0x5cd4ab0;                         // u32 by shader name: 5 writable texture, 6 and 7 buffer
-constexpr int32_t kNameLimit = 0x2400;
+constexpr size_t kCmdHandles = 0x08, kCmdHandleCount = 0x88;  // what a command declares, inputs and outputs
+constexpr uint32_t kCmdHandleLimit = 32;
+// A dispatch parameter's type: up to 0x0a numbers and vectors, 0x0b a 4x4 matrix, 0x0c a texture by pointer, then handles.
+constexpr uint8_t kParamLastVector = 0x0a, kParamFirstHandle = 0x0d, kParamLastHandle = 0x14;
 // Vtables of its commands (feasibility.md section 14).
 constexpr uintptr_t kCmdDispatch = 0x52065a8, kCmdDispatches = 0x52065d0, kCmdIndirect = 0x52065f0, kCmdSwapTexture = 0x5206498,
-                    kCmdSwapDepth = 0x52064b8, kCmdClearTexture = 0x5206458, kCmdClearDepth = 0x5206478,
-                    kCmdDrawToTexture = 0x5206438;
+                    kCmdSwapDepth = 0x52064b8, kCmdClearTexture = 0x5206458, kCmdClearDepth = 0x5206478;
 
 // An entry of the graph's kept list, and the engine's texture in it: `texture` points to an object whose
 // first pointer is the d3d one.

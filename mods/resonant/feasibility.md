@@ -400,13 +400,21 @@ stage that ran in the game. Null textures are safe there: the engine makes the m
 | effect graphs (the first list of `GfxGraphEngine`) | yes: dispatches, swaps, and drawing on top of the last frame's picture | nothing: leaving the steps out broke the picture (below) |
 | lens flares and their occlusion queries | yes | below |
 
-**Effect steps** (`effects.cpp`, `effects_once`): **off, because it takes the picture along.** In the game 32 commands per pair were left out in
-every scene, and both halves showed the first eye; with the option off there is depth [L]. So the game's own picture seems to pass through commands that
-look like a simulation's (which ones wasn't traced), and effects made this way run two steps per update again. The rule, for whoever repairs it: A command is judged by the resources it writes, found through its handles in the resource table
-(`0x61727f8`): *lasting* ones keep their contents, *passing* ones are of this render. Commands that share a lasting output form a
-group. A group with a dispatch, a swap, or a draw onto a lasting texture nobody clears is a simulation: the second eye leaves
-it out and uses the first one's result. If the group also writes something passing, it stays whole, since the second eye needs that output:
-such an effect still runs twice as fast (`steps_mixed` counts them). Anything not recognised stays.
+**Effect steps** (`effects.cpp`, `effects_once`): **off, until the rule below has been seen in the game.** The first rule judged a command by what it
+writes. In the game it left out 32 commands per pair in every scene, and both halves showed the first eye; with it off there is depth [L].
+
+Why, from the code [S]; which of the 32 it was in the game isn't known, since their list wasn't logged:
+- A dispatch's command holds every resource it reads or writes: its constructor (`0x31a71c0`) puts each parameter of type 0x0d to 0x14 into the
+  list at +0x08 (count +0x88, 32 at most), and the engine declares the command from that list alone (`0x31a4b00`). The old rule never looked at the inputs.
+- The picture can be one of them: `0x31b0bb0`, called at each render, puts the final colour and one more texture into the table as type 1. A
+  step that copies it into a lasting texture looked like a simulation. Left out, the second eye goes on with the first one's copy.
+- A draw onto a texture (`0x31a5660`) lists its targets only. What its materials read isn't in the command, so a draw can never be judged harmless.
+- Parameter types (`0x31a36a0`): 2 to 0x0a are numbers and vectors, 0x0b a 4x4 matrix (perhaps the view's), 0x0c a texture by bare pointer.
+
+The rule now: commands that share any resource, read or written, form a group. A group is left out only as a whole, and only if each command in it is a
+dispatch, a swap or a clearing, everything it touches is lasting and known, and it has no parameter of type 0x0b or 0x0c. So some real simulations
+go on running twice per update (`steps_mixed` counts part of them). The stand-in program now carries a picture through such steps: with the old rule
+the second eye gets the first one's, with this one its own. **Not run in the game.** Switching the option on writes each command's verdict to the log once.
 
 **Lens flares** (`flares.cpp`). Each flare keeps four samples and empties them unless it was seen at the update before; both eyes share that
 number, so the second eye found all of them "new" and dark. It now starts from the first one's state. The samples come from occlusion

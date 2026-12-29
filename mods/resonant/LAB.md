@@ -193,9 +193,18 @@ geometry is right and there was no Xid.
 
 # Step 4: the ten-minute session
 
-**Status: main session run; `new` run once and failed (no depth, results next): it has to be repeated with the repaired build. Then `full`, `perf` and `hdr`.** Wait for the GO. The rules at the top hold.
+**Status: main session run; `new` failed once (no depth), and its second try with the repaired build has depth but was cut short (results next). Then `full`, `perf` and `hdr`.** Wait for the GO. The rules at the top hold.
 `lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
 picture tests on made-up pictures.
+
+## Results of `new`, second try (2026-12-29, 09:26:55 to 09:30:49, half side-by-side, 1920x1080, build 0fbdd9c)
+
+**Depth is back** (`effects_once = 0`): 88 % of the tiles in the bridge corridor are shifted, -6 to +9 px. Then the guard ended the run, because an
+ACMirage.exe was on the GPU. It wasn't the person: another agent's test. No Xid or `NVRM` line. The opening scene, aiming and the one-eye light weren't reached.
+
+Near depth against the picture, facing a wall: from the shift between the halves (65 mm between the eyes, convergence 4 m) the character is at
+2.8 to 2.9 m, at 32.5 and at 100 alike; the mod read 3.16 to 3.36 m. It gives the distance that 5 % of the picture is nearer than, so somewhat more is expected.
+Scale and separation agree with each other; metres against something of known size: still open. `near_m` reads 0 while `max_crossed` is 0.
 
 ## Results of `new`, first try (2026-12-29, 09:07 to 09:20, one launch, half side-by-side, 1920x1080, build 37b3baf)
 
