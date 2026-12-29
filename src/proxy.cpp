@@ -16,9 +16,8 @@
 #include "core/log.h"
 #include "core/module.h"
 #include "core/present.h"
+#include "core/product.h"
 #include "core/quiver.h"
-#include "features/features.h"
-#include "features/rsettings.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -42,12 +41,12 @@ void init() {
   std::call_once(g_init_once, [] {
     th::log_init();
     const auto& img = th::game_image();
-    TH_LOG("threshold %s (built %s %s), game image %p size 0x%zx", TH_VERSION, __DATE__, __TIME__,
+    TH_LOG(TH_ID " %s (built %s %s), game image %p size 0x%zx", TH_VERSION, __DATE__, __TIME__,
            (void*)img.base, img.size);
     TH_LOG("real dxgi: %p", (void*)real_dxgi());
     th::hook_init();
     th::lab_init();
-    th::rsettings_report();
+    th::TH_GAME_REPORT();
     th::features_register();  // listeners first, so they see the initial config
     th::config_init();
     th::quiver_init();
@@ -126,8 +125,8 @@ __declspec(dllexport) HRESULT WINAPI DXGIGetDebugInterface1(UINT flags, REFIID r
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
   if (reason == DLL_PROCESS_ATTACH) {
     DisableThreadLibraryCalls(inst);
-    // Must beat the renderer reading renderer.ini: plain file I/O only.
-    th::rsettings_early();
+    // Must beat the game's own code (Control: the renderer reading renderer.ini): plain file I/O only.
+    th::TH_GAME_EARLY();
     // The game imports dxgi statically, so we're loaded before its entry point runs. Start init
     // off the loader lock; the first export call also waits for it.
     CloseHandle(CreateThread(nullptr, 0, init_thread, nullptr, 0, nullptr));

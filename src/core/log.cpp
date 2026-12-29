@@ -7,6 +7,7 @@
 #include <string>
 
 #include "core/module.h"
+#include "core/product.h"
 
 namespace th {
 namespace {
@@ -24,9 +25,9 @@ void log_init() {
   wchar_t buf[MAX_PATH];
   DWORD n = GetEnvironmentVariableW(L"QUIVER_LAB_RUN_DIR", buf, MAX_PATH);
   if (n > 0 && n < MAX_PATH) {
-    path = std::wstring(buf, n) + L"\\threshold.log";
+    path = std::wstring(buf, n) + L"\\" TH_ID_W L".log";
   } else {
-    path = game_dir() + L"\\threshold.log";
+    path = game_dir() + L"\\" TH_ID_W L".log";
   }
   g_file = _wfopen(path.c_str(), L"w");
 }
