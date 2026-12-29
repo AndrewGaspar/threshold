@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# The first lab runs (LAB.md) as single commands, driven from here, run on rayblaster.
+#   slot check                  read only: person's game running? VRAM, build, Proton
+#   slot create saves-ok        make the instance from the gold copy. The gold copy holds the person's
+#                               saves and the instance gets them too: only with the person's OK
+#   slot up                     network, container, settings check, guard
+#   slot run0                   launch with everything off, screenshot, log
+#   slot key KEY                one key, then a screenshot (look at it before the next one)
+#   slot trace                  trace on (live), 15 s, call order, view, flags
+#   slot eye left|right|off MM  one moved eye, screenshot
+#   slot stop                   take the instance down, collect the log
+# The guard runs from `up` to `stop`: a GPU fault in the kernel journal, or a game of the person's
+# starting, takes our instance down at once and leaves $OUT/ABORT; every later step then refuses.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+export QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
+I=overlap GAME=epic:dc9d2e595d0e4650b35d659f90d41059 PROTON=GE-Proton11-12-hypxr-aw2 HOST=rayblaster
+EXE_SHA=09135f128c07cfa4598b22dd4754a98b2c1f4ff816bfcb1e336ecfb4462b4163
+D3D_SHA=e93902bd04233670a19659f0e3dc0b5733084706aed2851fe883452ba8f875ae
+OUT=${OUT:-$PWD/build/slot}; mkdir -p "$OUT"
+Q() { quiver --machine $HOST lab "$@"; }
+R() { ssh -o BatchMode=yes $HOST nice -n19 bash -s -- "$@"; }   # script on stdin
+say() { echo "[$(date +%T)] $*"; }
+live() { [[ ! -e $OUT/ABORT ]] || { say "ABORTED: $(cat "$OUT/ABORT")"; exit 1; }; }
+playing() { Q host | grep -oE '[^ ,;]+\.exe \(host\)' || true; }
+idle() { local p; p=$(playing); [[ -z $p ]] || { say "the person is playing ($p): not now"; exit 1; }; }
+log() { local d; d=$(Q logs $I 2>/dev/null | grep -oE '/[^ ]*rayblaster[^ ]*' | head -1); [[ -d $d ]] || d=$(dirname "${d:-/x/x}"); echo "$d"; }
+shot() { Q shot $I "$OUT/$1.png" --settle "${2:-2}" | tail -1; }
+
+case ${1:-} in
+check)
+  p=$(playing); say "person's game: ${p:-none}"; Q host | head -1
+  R <<S
+[[ \$(sha256sum </mnt/games/quiver-lab/gold/epic-${GAME#epic:}/install/AlanWake2.exe) == $EXE_SHA* ]] && echo "exe: the known build" || echo "exe: NOT THE KNOWN BUILD"
+[[ \$(sha256sum <~/.local/share/Steam/compatibilitytools.d/$PROTON/files/lib/wine/vkd3d-proton/x86_64-windows/d3d12core.dll) == $D3D_SHA* ]] && echo "proton: right" || echo "proton: WRONG"
+journalctl -k -n1 --no-pager >/dev/null && echo "journal: readable"
+[[ -e ~/Games/quiver-lab/instances/$I ]] && echo "instance: exists" || echo "instance: not made yet"
+S
+  ls -la build/alan-wake-2/mod/dxgi.dll ;;
+create)
+  [[ ${2:-} == saves-ok ]] || { echo "the instance would hold a copy of the person's saves: needs their OK (create saves-ok)"; exit 2; }
+  idle
+  say "create"; Q create $GAME --name $I --display 1920x1080@60 --proton $PROTON | tail -3
+  say "settings"
+  R <<'S'
+set -eu
+d=~/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2
+case $(realpath "$d") in */quiver-lab/instances/overlap/*) ;; *) echo "not our clone: $d"; exit 1;; esac
+f=$d/renderer.ini
+s() { sed -i -E "s/(\"$1\": )[^,]*(,?)\$/\1$2\2/" "$f"; }
+for k in m_ePTQuality m_ePTDenoisingQuality m_eRTReflectionQuality m_eRTTransparentQuality m_eRTIndirectDiffuseQuality m_eRTReSTIRQuality \
+         m_eRTDirectLightDenoisingQuality m_eRTDebrisQuality m_eDLSSFGMode m_eFSRFGMode m_eMotionBlur; do s $k 0; done
+for k in m_DLSSRR m_bFilmGrain m_bLensDistortion m_bVignette m_bDepthOfField; do s $k false; done
+s m_iOutputResolutionX 1920; s m_iOutputResolutionY 1080; s m_iRenderResolutionX 1280; s m_iRenderResolutionY 720
+S
+  Q edit $I mod_dir="$PWD/build/alan-wake-2/mod" dll.dxgi=n,b env.VKD3D_DEBUG=info net=quiver-only \
+    reload_pattern='config reloaded' log_file=run:overlap.log | tail -2
+  say "created" ;;
+up)
+  idle; rm -f "$OUT/ABORT"; Q edit $I net=quiver-only | tail -1; Q up $I | tail -2
+  Q show $I | grep -E '^(proton|width|height) |net=' | cut -c1-120
+  R <<'S'
+grep -E 'PT|RT|FG|DLSSRR' ~/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini | grep -vE ': (0|false),?$' && { echo "RAY TRACING SETTINGS ARE ON: stop"; exit 1; } || echo "RT, PT, FG, RR: off"
+S
+  : >"$OUT/kernel.log"
+  setsid "$PWD/mods/alan-wake-2/lab/slot" guard >"$OUT/guard.log" 2>&1 </dev/null & echo $! >"$OUT/guard.pid"
+  sleep 2; say "up; guard: $(tail -1 "$OUT/guard.log")" ;;
+guard)
+  ssh -o BatchMode=yes $HOST journalctl -kf -n0 --no-pager >"$OUT/kernel.log" & j=$!
+  trap 'kill $j 2>/dev/null' EXIT
+  say "watching"
+  down() { echo "$1" >"$OUT/ABORT"; say "ABORT: $1"; Q kill $I || true; Q down $I || true; exit; }
+  n=0
+  while sleep 1; do
+    if x=$(grep -m1 -E 'NVRM|Xid' "$OUT/kernel.log"); then down "kernel: $x"; fi
+    kill -0 $j 2>/dev/null || down "lost the kernel journal"
+    if (( ++n % 4 == 0 )); then p=$(playing) || true; [[ -z $p ]] || down "the person started $p"; fi
+  done ;;
+run0)
+  live; idle; [[ -e $OUT/guard.pid ]] || { echo "run 'up' first"; exit 1; }
+  Q edit $I net=quiver-only | tail -1
+  say "launch"; Q launch $I --wait frame --timeout 120 | tail -3; say "frame"
+  shot run0 3; d=$(log); say "log folder: $d"; cat "$d/overlap.log" || echo "NO overlap.log: the proxy didn't load"
+  grep -m2 'vkd3d-proton - build' "$d/game.log" || echo "no vkd3d build line"
+  R <<S
+[[ \$(sha256sum <~/Games/quiver-lab/instances/$I/prefix/drive_c/windows/system32/d3d12core.dll) == $D3D_SHA* ]] && echo "d3d12core in the prefix: right" || echo "d3d12core in the prefix: WRONG, stop"
+S
+  live; say "done" ;;
+key)   live; Q key $I "$2"; shot "key-$(date +%H%M%S)" 2 ;;
+trace)
+  live; Q set $I 'install:overlap.ini:[trace]enabled=1' --wait | tail -1; sleep 15
+  Q call $I calls; Q call $I view; shot trace 1; tail -45 "$(log)/overlap.log"; live ;;
+eye)
+  live; Q set $I "install:overlap.ini:[stereo]mode=$2" "install:overlap.ini:[stereo]separation=${3:-32.5}" --wait | tail -1
+  shot "eye-$2-${3:-32.5}" 3; grep 'stereo:' "$(log)/overlap.log" | tail -2; live ;;
+stop)
+  if [[ -e $OUT/guard.pid ]]; then kill -- -"$(cat "$OUT/guard.pid")" 2>/dev/null || true; rm "$OUT/guard.pid"; fi
+  cp "$(log)/overlap.log" "$OUT/" 2>/dev/null || true
+  Q kill $I | tail -1 || true; Q down $I | tail -1 || true
+  grep -E 'NVRM|Xid' "$OUT/kernel.log" || say "no GPU fault in the kernel journal"; Q list | grep "^$I " ;;
+*) sed -n '2,13p' "$0"; exit 2 ;;
+esac

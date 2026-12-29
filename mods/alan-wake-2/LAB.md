@@ -20,6 +20,11 @@ export QUIVER_SOURCE=agent:overlap
 Q="quiver --machine rayblaster lab"
 ```
 
+**`lab/slot` does all of the below as single commands** (`check`, `create`, `up`, `run0`, `key`, `trace`, `eye`, `stop`), with a guard that takes the instance down on a GPU fault
+or when the person starts a game. Only its read-only `check` has been run. The commands here say what it does.
+
+**Saves.** The lab's gold copy of the game holds the person's saves, and `create` clones it whole. Making the instance therefore needs their OK for that copy.
+
 ## 1. Set up (once, no launch)
 
 ```sh
