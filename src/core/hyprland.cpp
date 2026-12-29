@@ -83,16 +83,29 @@ size_t field(const std::string& j, const char* key, size_t from, size_t end) {
 
 struct Client {
   std::string address, title, stereo;
+  std::string tags;  // the raw "tags" array text, e.g. ["quiver-game","stereo-hsbs"]
   int w = 0, h = 0, monitor = -1;
   bool mapped = false;
+  bool has_tag(const std::string& t) const { return tags.find("\"" + t + "\"") != std::string::npos; }
 };
+
+// The next client-level "address" at or after `from`. Newer Hyprland (live, rayblaster 2026-12-28)
+// nests a workspace object with its own `"address": "33"` inside each client; a client's address is
+// a pointer ("0x…"), so only those start a client.
+size_t next_client(const std::string& j, size_t from) {
+  for (size_t p = j.find("\"address\":", from); p != std::string::npos; p = j.find("\"address\":", p + 10)) {
+    size_t v = field(j, "address", p, j.size());
+    if (v != std::string::npos && j.compare(v, 3, "\"0x") == 0) return p;
+  }
+  return std::string::npos;
+}
 
 // All clients in `j/clients` (a JSON array of flat-ish objects; each starts with "address").
 std::vector<Client> clients(const std::string& j) {
   std::vector<Client> out;
   size_t pos = 0;
-  while ((pos = j.find("\"address\":", pos)) != std::string::npos) {
-    size_t next = j.find("\"address\":", pos + 10);
+  while ((pos = next_client(j, pos)) != std::string::npos) {
+    size_t next = next_client(j, pos + 10);
     size_t end = next == std::string::npos ? j.size() : next;
     Client c;
     size_t a = field(j, "address", pos, end);
@@ -107,6 +120,8 @@ std::vector<Client> clients(const std::string& j) {
     if (mo != std::string::npos) c.monitor = atoi(j.c_str() + mo);
     size_t z = field(j, "size", pos, end);
     if (z != std::string::npos && j[z] == '[') sscanf(j.c_str() + z, "[%d ,%d", &c.w, &c.h);
+    size_t tg = field(j, "tags", pos, end);
+    if (tg != std::string::npos && j[tg] == '[') c.tags = j.substr(tg, j.find(']', tg) + 1 - tg);
     if (!c.address.empty()) out.push_back(c);
     pos = end;
   }
@@ -254,6 +269,21 @@ void step() {
     g_address = address;
   }
   std::lock_guard lk(g_mu);
+  // Hyprland answers "ok" to a tag dispatch that matched no window, so check the tag is really there
+  // (live, rayblaster 2026-12-28: "-> ok" with no stereo-hsbs on the window) and set it again if not.
+  static unsigned retries = 0;
+  bool loud = true;
+  if (!want.empty() && g_applied == want) {
+    if (me->has_tag(want)) {
+      retries = 0;
+    } else {
+      loud = ++retries <= 3 || retries % 60 == 0;
+      if (loud)
+        TH_LOG("hyprland: window %s lacks tag %s (tags %s); setting it again (%u)", me->address.c_str(), want.c_str(),
+               me->tags.empty() ? "[]" : me->tags.c_str(), retries);
+      g_applied.clear();
+    }
+  }
   if (g_applied == want) {
     g_last = "window " + me->address + " \"" + me->title + "\" " + std::to_string(me->w) + "x" + std::to_string(me->h) +
              ", tag " + (want.empty() ? "(none)" : want) + ", compositor stereo: " + (me->stereo.empty() ? "?" : me->stereo);
@@ -261,8 +291,9 @@ void step() {
   }
   if (!g_applied.empty()) tag_request("-" + g_applied, g_address);
   std::string r = want.empty() ? "ok" : tag_request("+" + want, g_address);
-  TH_LOG("hyprland: window %s (\"%s\", %dx%d): tag %s -> %s", me->address.c_str(), me->title.c_str(), me->w, me->h,
-         want.empty() ? "(cleared)" : want.c_str(), r.substr(0, 120).c_str());
+  if (loud)
+    TH_LOG("hyprland: window %s (\"%s\", %dx%d): tag %s -> %s", me->address.c_str(), me->title.c_str(), me->w, me->h,
+           want.empty() ? "(cleared)" : want.c_str(), r.substr(0, 120).c_str());
   g_applied = want;
 }
 
