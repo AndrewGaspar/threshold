@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 #include "core/config.h"
@@ -55,16 +56,30 @@ constexpr Target kStoreOthers{"second previous-transform store", 0x321f900,
                               "48 89 5c 24 08 44 8b 1d ?? ?? ?? ?? 33 db 44 8b d3 4d 85 db 74 4f"};
 constexpr Target kPaintUi{"paint UI views", 0x353e040,
                           "48 89 5c 24 20 44 89 44 24 18 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 60"};
+// Checked only: the code whose data the pair keeps for the second call.
+constexpr Target kKeepBuffer{"begin's per-frame constants", 0x300f020,
+                             "49 8b 85 90 04 00 00 c5 f8 11 00 49 8b 85 90 04 00 00 48 89 05 df 35 16 03"};
+constexpr Target kPushFence{"push frame fence", 0x1d575b0,
+                            "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 50 e8 4c 06 00 00 48 89 44 24 30 33 d2 48 8d 4c 24 20 e8"};
+constexpr Target kFreeFrames{"free finished frames", 0x1d57700,
+                             "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 33 f6 39 35 78 fc 17 04"};
+constexpr Target kEffectsDeclare{"declare effects", 0x31b0eb0,
+                                 "48 89 54 24 10 48 89 4c 24 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 e1 48 81 ec "
+                                 "c8 00 00 00 4c 8b fa 4c 8b d1"};
+constexpr Target kEffectsRecord{"record effects", 0x31b1380,
+                                "48 8b c4 48 89 58 10 48 89 68 18 48 89 70 20 57 41 54 41 55 41 56 41 57 48 81 ec 50 01 00 "
+                                "00 4c 8b fa 4c 8b e9"};
 
 // --- state ---------------------------------------------------------------------------------------------
-constexpr char kLastStage = 'e';
+constexpr char kLastStage = 'f';
 std::atomic<char> g_stage{kLastStage};
 std::atomic<bool> g_ready{false};                  // hooked
 std::atomic<Output> g_layout{Output::hsbs};        // what the back buffer really allows
 std::atomic<uint64_t> g_pairs{0}, g_mono{0}, g_tripped_at{0};
 std::atomic<uint32_t> g_first_ms{0}, g_second_ms{0};  // longest calls since the mode was chosen
 std::atomic<uint32_t> g_draw_gamma{0}, g_draw_colour{0}, g_draw_hdr{0}, g_clears_skipped{0}, g_stores_skipped{0},
-    g_paints{0}, g_paints_skipped{0}, g_restarts{0};
+    g_paints{0}, g_paints_skipped{0}, g_restarts{0}, g_fences_dropped{0}, g_resets_repeated{0}, g_effects_repeated{0},
+    g_effects_lost{0};
 
 std::mutex g_why_mu;
 std::string g_why, g_trip;  // why the last update has no pair; why there will be none for the rest of the run
@@ -78,13 +93,15 @@ struct EyeState {
   uint8_t previous[kViewPreviousSize];
   uint64_t jitter;
 };
-struct Kept {  // the graph's kept textures: the list is the engine's allocation, moved but never copied
+struct Kept {  // an engine list; the graph's kept textures are moved between eyes, never copied
   void* list;
   uint32_t count, capacity;
 };
 static_assert(sizeof(Kept) == 16);
 EyeState g_state[2];
 Kept g_other{};         // the list of the eye that isn't rendering
+void* g_other_ssao[4]{};  // and its ambient occlusion histories
+bool g_history_reset = false;  // the first call reset the histories (settings changed)
 bool g_live = false;    // both g_state are of the update just before
 bool g_was_pair = false, g_world_seen = false;
 uint32_t g_sizes[5];    // of that update: output, render, upscaler
@@ -105,12 +122,13 @@ std::string refusal(const Frame& f) {
     std::lock_guard lk(g_why_mu);
     if (!g_trip.empty()) return g_trip;
   }
-  if (!f.options[kOptWorld]) return "-";
+  if (!f.options[kOptWorld] || g_stage == '0') return "-";
   if (global<uint8_t>(kPathTracing)) return "path tracing is on: turn it off in the game's display settings";
   if (global<uint8_t>(kRayTracing)) return "ray tracing is on: turn it off in the game's display settings";
   if (global<uint8_t>(kSlFlags + 7)) return "Ray Reconstruction is on: turn it off in the game's display settings";
   if (global<uint32_t>(kFgActive)) return "frame generation is on: turn it off in the game's display settings";
   if (!g_world_seen) return "-";
+  if (!global<void*>(kFrameBuffer)) return "this update has no per-frame constants";
   if (!eye_ready(f.options)) return "the camera isn't one we know";
   return {};
 }
@@ -228,11 +246,63 @@ void load(void* self, const EyeState& s) {
   memcpy(view_previous(self), s.previous, sizeof s.previous);
   memcpy(static_cast<uint8_t*>(self) + kSelfJitter, &s.jitter, sizeof s.jitter);
 }
-void swap_kept() {
+template <typename T>
+T field(const void* object, size_t offset) {
+  T v;
+  memcpy(&v, static_cast<const uint8_t*>(object) + offset, sizeof v);
+  return v;
+}
+void swap_kept(void* self) {
   Kept k = global<Kept>(kGraphKept);
   std::swap(k, g_other);
   set_global(kGraphKept, k);
+  // Ambient occlusion keeps this frame's textures and frees the last one's itself, by the frame number,
+  // which both eyes share. It makes the ones it misses.
+  if (auto* ssao = field<uint8_t*>(self, kSelfSsao)) {
+    void* mine[4];
+    memcpy(mine, ssao + kSsaoHistory, sizeof mine);
+    memcpy(ssao + kSsaoHistory, g_other_ssao, sizeof mine);
+    memcpy(g_other_ssao, mine, sizeof mine);
+  }
 }
+
+// The first call's end queued "this frame is done when the fence is"; the second call still uses the
+// frame's memory. Only the second call's entry may free it.
+void drop_frame_fence() {
+  Kept list = global<Kept>(kFrameFences);
+  if (!list.list || !list.count) return;
+  if (static_cast<FrameFence*>(list.list)[list.count - 1].frame != global<uint32_t>(kFrameNumber)) return;
+  set_global<uint32_t>(kFrameFences + 8, list.count - 1);
+  g_fences_dropped++;
+}
+
+// The effect commands of the update, as they were before the first call. The commands live as long as
+// the frame's memory. The batch at +0x58 (particles into textures) is once per update by design.
+struct Effects {
+  uint8_t* engine = nullptr;
+  Kept lists[3];
+  std::vector<uint32_t> particles;  // counts the first call adds to
+
+  explicit Effects(void* self) : engine(field<uint8_t*>(self, kSelfEffects)) {
+    if (!engine) return;
+    for (int i = 0; i < 3; i++) lists[i] = field<Kept>(engine, kEffectLists[i]);
+    for (uint32_t i = 0; i < lists[2].count; i++) particles.push_back(field<uint32_t>(particle(i), kParticleCount));
+  }
+  uint8_t* particle(uint32_t i) const { return static_cast<uint8_t**>(lists[2].list)[i]; }
+  void again() const {
+    if (!engine || !(lists[0].count | lists[1].count | lists[2].count)) return;
+    for (int i = 0; i < 3; i++) {
+      Kept now = field<Kept>(engine, kEffectLists[i]);
+      if (now.count || now.list != lists[i].list) {  // not emptied, or moved: not what we know
+        g_effects_lost++;
+        return;
+      }
+    }
+    for (uint32_t i = 0; i < lists[2].count; i++) memcpy(particle(i) + kParticleCount, &particles[i], 4);
+    for (int i = 0; i < 3; i++) memcpy(engine + kEffectLists[i] + 8, &lists[i].count, 4);
+    g_effects_repeated++;
+  }
+};
 bool sizes_changed() {
   uint32_t now[5] = {global<uint32_t>(kOutputSize), global<uint32_t>(kOutputSize + 4), global<uint32_t>(kRenderSize),
                      global<uint32_t>(kRenderSize + 4), global<uint32_t>(kUpscaler)};
@@ -262,6 +332,11 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   if (own && !g_live) g_restarts++;
   bool changed = false;
   uintptr_t r = 0;
+  void* const frame_buffer = global<void*>(kFrameBuffer);
+  const uint8_t scene_reset = global<uint8_t>(kSceneReset);
+  std::optional<Effects> effects;
+  if (stage >= 'f') effects.emplace(f.self);
+  g_history_reset = false;
   g_own_state = own;
   for (int eye : {1, 2}) {
     Frame e = f;
@@ -270,13 +345,18 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
     e.options = copy;
     if (own) {
       if (g_live) load(f.self, g_state[eye - 1]);
-      swap_kept();
+      swap_kept(f.self);
       set_global(kSlViewport, eye == 1 ? viewport : viewport + 1);
     }
     if (eye == 2) {
       void* culling;
       memcpy(&culling, static_cast<uint8_t*>(f.self) + kSelfCulling, sizeof culling);
       if (culling) target_fn<void (*)(void*)>(kCullReset)(culling);
+      set_global(kFrameBuffer, frame_buffer);
+      set_global(kSceneReset, scene_reset);
+      if (g_history_reset) set_global<uint8_t>(kHistoryReset, 1);
+      if (scene_reset || g_history_reset) g_resets_repeated++;
+      if (effects) effects->again();
     }
     // The first call's end cleared the flag; if that call also met a new size, both start over.
     set_global<uint8_t>(kCutFlag, cut || changed ? 1 : game_cut);
@@ -321,7 +401,7 @@ bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
   return false;
 }
 
-uintptr_t pair_end(void* self, End_t original) {
+static uintptr_t end_in_half(void* self, End_t original) {
   if (!packed()) return original(self);
   int eye = g_eye;
   g_end_first = eye == 1, g_end_second = eye == 2;
@@ -329,6 +409,15 @@ uintptr_t pair_end(void* self, End_t original) {
   g_end_tid = GetCurrentThreadId();
   uintptr_t r = original(self);
   g_end_tid = 0;
+  return r;
+}
+
+uintptr_t pair_end(void* self, End_t original) {
+  uintptr_t r = end_in_half(self, original);
+  if (g_eye == 1) {
+    drop_frame_fence();
+    g_history_reset = global<uint8_t>(kHistoryReset);  // renderFrame's tail clears it next
+  }
   return r;
 }
 
@@ -340,7 +429,7 @@ void pair_presented() {
 void pair_register() {
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
     if (id == "stereo.stage") {
-      bool ok = v.size() == 1 && v[0] >= 'a' && v[0] <= kLastStage;
+      bool ok = v.size() == 1 && (v[0] == '0' || (v[0] >= 'a' && v[0] <= kLastStage));
       if (!ok && !v.empty()) TH_LOG("stereo: stage \"%s\" doesn't exist: %c", v.c_str(), kLastStage);
       g_stage = ok ? v[0] : kLastStage;
     } else if (id == "stereo.mode") {
@@ -354,7 +443,8 @@ void pair_register() {
 bool pair_install() {
   bool ok = true;
   for (const Target* t : {&kClear, &kBind, &kDrawGamma, &kDrawColour, &kDrawHdr, &kContext, &kViewport, &kScissor,
-                          &kCullReset, &kStoreObjects, &kStoreOthers, &kPaintUi})
+                          &kCullReset, &kStoreObjects, &kStoreOthers, &kPaintUi, &kKeepBuffer, &kPushFence, &kFreeFrames,
+                          &kEffectsDeclare, &kEffectsRecord})
     ok &= target_ok(*t);
   if (!ok) return false;
   return target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
@@ -366,7 +456,10 @@ bool pair_install() {
        target_hook(kPaintUi, (void*)hk_paint_ui, (void**)&o_paint_ui);
 }
 
-void pair_hooked() { g_ready = true; }
+void pair_hooked() {
+  present_log_faults();
+  g_ready = true;
+}
 
 void pair_start() {
   Output want = options_latch_output();
@@ -399,6 +492,9 @@ void pair_trace(std::vector<std::string>& kv) {
            g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(), g_stores_skipped.load(),
            g_paints.load(), g_paints_skipped.load());
   kv.push_back(b);
+  snprintf(b, sizeof b, "pair.once=frame fences held %u, resets repeated %u, effects repeated %u (not possible %u)",
+           g_fences_dropped.load(), g_resets_repeated.load(), g_effects_repeated.load(), g_effects_lost.load());
+  kv.push_back(b);
   if (!why.empty() && why != "-") kv.push_back("pair.why=" + why);
 }
 
@@ -408,15 +504,17 @@ std::string pair_json() {
     std::lock_guard lk(g_why_mu);
     why = g_why == "-" ? "" : g_why, trip = g_trip;
   }
-  char b[640];
+  char b[800];
   snprintf(b, sizeof b,
            "{\"hooked\":%s,\"stage\":\"%c\",\"output\":\"%s\",\"packed\":%s,\"pairs\":%llu,\"single\":%llu,"
            "\"longest_ms\":[%u,%u],\"restarts\":%u,\"drawn\":{\"gamma\":%u,\"colour\":%u,\"hdr\":%u},\"clears_skipped\":%u,"
-           "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"stopped\":%s,\"why\":",
+           "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"fences_held\":%u,\"resets_repeated\":%u,"
+           "\"effects_repeated\":%u,\"effects_lost\":%u,\"stopped\":%s,\"why\":",
            g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), packed() ? "true" : "false",
            (unsigned long long)g_pairs.load(), (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(),
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
-           g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), trip.empty() ? "false" : "true");
+           g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
+           g_effects_repeated.load(), g_effects_lost.load(), trip.empty() ? "false" : "true");
   return b + json_str(why) + "}";
 }
 

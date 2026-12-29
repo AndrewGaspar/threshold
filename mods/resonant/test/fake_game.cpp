@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -72,8 +73,37 @@ struct Call {
   float jitter;           // and its jitter
   void* kept;             // the graph's textures of the previous frame
   int stores, paints, culls;
+  // What begin or the update's messages left for this call, before the call uses it up.
+  bool constants, scene_reset, history_reset;
+  size_t ssao;            // the call that made the ambient occlusion history, + 1
+  uint32_t effects, passes, particles, particle_draws;
 };
 static std::vector<Call> calls;
+
+// begin's part and the once-per-update data (feasibility.md section 13). The GPU is always done here, so
+// a frame's memory goes at the first end that finds its fence: freed_early counts frames still in use.
+struct Fence {
+  uint64_t frame, fence[2];
+};
+struct Command {
+  uint8_t b[0x700];
+  uint32_t& particles() { return *reinterpret_cast<uint32_t*>(b + 0x648); }
+};
+static Fence fences[64];
+static Command commands[3];
+static void* command_lists[3][4];
+static uint8_t constants_obj[16], fx_obj[0x100], ssao_obj[0x200];
+static int freed_early;
+static bool scene_reset, settings_changed;  // for the next update
+static uint32_t& fx_count(int off) { return *reinterpret_cast<uint32_t*>(fx_obj + off + 8); }
+static void fake_begin() {
+  ++at<uint32_t>(0x5ed7400);
+  at<void*>(0x6172618) = constants_obj;
+  at<uint8_t>(0x611975b) = std::exchange(scene_reset, false);
+  if (std::exchange(settings_changed, false)) at<uint8_t>(0x611975e) = 1;
+  fx_count(0x28) = 3, fx_count(0x38) = 1, fx_count(0x48) = 1;
+  commands[2].particles() = 1;
+}
 static int stores, paints, culls, draw_path;
 static uint8_t view_obj[0x600], cull_obj[0x100], ctx[0x1000], src_obj[0x100];
 static void* ctx_ptr = ctx;
@@ -121,6 +151,19 @@ static void fake_render(void* self, const uint8_t* o) {
   }
   if (o[9]) game(0x353e040, self, 0, 0, 0, 0);
   c.stores = stores - c.stores, c.paints = paints - c.paints;
+  if (at<uint8_t>(0x611975e)) at<uint8_t>(0x611975e) = 0, at<uint8_t>(0x611975d) = 1;
+  c.constants = at<void*>(0x6172618) == constants_obj;
+  c.scene_reset = std::exchange(at<uint8_t>(0x611975b), 0);
+  c.history_reset = at<uint8_t>(0x611975d);
+  const uint32_t odd = at<uint32_t>(0x5ed7400) & 1;
+  for (int off : {0x148, 0x158}) {
+    auto* t = reinterpret_cast<size_t*>(ssao_obj + off);
+    c.ssao = t[!odd];
+    t[odd] = calls.size() + 1, t[!odd] = 0;
+  }
+  c.effects = std::exchange(fx_count(0x28), 0), c.passes = std::exchange(fx_count(0x38), 0);
+  c.particles = std::exchange(fx_count(0x48), 0);
+  if (c.particles) c.particle_draws = commands[2].particles() += 5;
   calls.push_back(c);
   static char lists[0x10000];
   at<Kept>(0x6119610) = {lists + renders, 1, 1};
@@ -128,10 +171,15 @@ static void fake_render(void* self, const uint8_t* o) {
   memcpy(me + 0x498, &j, 4);
   if (slow_ms && calls.size() % 2 == 0) Sleep(slow_ms);
   reinterpret_cast<void (*)(void*)>(base + 0x3012070)(self);
+  at<void*>(0x6172618) = nullptr, at<uint8_t>(0x611975d) = 0;
   memcpy(view_obj + 0x3b0, &x, 8);
 }
 static void fake_end(void*) {
   ends++;
+  auto& queued = at<Kept>(0x5ed7390);
+  for (uint32_t i = 0; i < queued.count; i++) freed_early += fences[i].frame == at<uint32_t>(0x5ed7400);
+  queued = {fences, 1, 64};
+  fences[0].frame = at<uint32_t>(0x5ed7400);
   at<uint8_t>(0x6172561) = 0;
   static const float black[4] = {};
   game(0x1d714a0, (void*)ctx, (void*)src_obj, black, true);
@@ -237,6 +285,26 @@ static void build_code() {
   memcpy(self_obj + 0x580, &v, 8);
   v = cull_obj;
   memcpy(self_obj + 0xc8, &v, 8);
+  v = fx_obj;
+  memcpy(self_obj + 0xe8, &v, 8);
+  v = ssao_obj;
+  memcpy(self_obj + 0x108, &v, 8);
+  for (int i = 0; i < 3; i++) {
+    for (int k = 0; k < 4; k++) command_lists[i][k] = &commands[i == 0 ? k % 3 : i];
+    *reinterpret_cast<Kept*>(fx_obj + 0x28 + 0x10 * i) = {command_lists[i], 0, 4};
+  }
+  // Checked, never called: the code that owns the once-per-update data.
+  for (auto [rva, head] : std::initializer_list<std::pair<uintptr_t, const char*>>{
+           {0x300f020, "49 8b 85 90 04 00 00 c5 f8 11 00 49 8b 85 90 04 00 00 48 89 05 df 35 16 03"},
+           {0x1d575b0, "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 50 e8 4c 06 00 00 48 89 44 24 30 33 d2 48 8d 4c 24 20 e8"},
+           {0x1d57700, "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 33 f6 39 35 78 fc 17 04"},
+           {0x31b0eb0, "48 89 54 24 10 48 89 4c 24 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 e1 48 81 ec c8 00 "
+                       "00 00 4c 8b fa 4c 8b d1"},
+           {0x31b1380, "48 8b c4 48 89 58 10 48 89 68 18 48 89 70 20 57 41 54 41 55 41 56 41 57 48 81 ec 50 01 00 00 4c "
+                       "8b fa 4c 8b e9"}}) {
+    p = base + rva;
+    put(p, head);
+  }
   at<uint32_t>(0x6172538) = W, at<uint32_t>(0x617253c) = H;
   at<uint32_t>(0x6172540) = W, at<uint32_t>(0x6172544) = H;
   at<uint32_t>(0x6117cd4) = 2, at<uint32_t>(0x5cd49d0) = 1;
@@ -285,6 +353,7 @@ static double field(const Opt& o, int off) {
 }
 
 static void frame(const Opt& o) {
+  fake_begin();
   reinterpret_cast<void (*)(void*, const void*, void*, void*)>(base + 0x3012a20)(self_obj, &o, nullptr, nullptr);
   reinterpret_cast<void (*)(void*)>(base + 0x30173e0)(self_obj);
 }
@@ -307,6 +376,17 @@ static void sbs(char stage, const char* more = "") {
 static void test_pair(const Opt& world) {
   const Opt menu = make_options(false, true);
   const uint32_t one = 1;
+  // At every stage: the second call finds what begin made, and nothing of the frame is freed under it.
+  auto shared = [&] {
+    calls.clear();
+    freed_early = 0;
+    settings_changed = scene_reset = true;
+    frame(world), frame(world);
+    CHECK(calls.size() == 4 && freed_early == 0);
+    for (auto& c : calls) CHECK(c.constants);
+    CHECK(calls[0].history_reset && calls[1].history_reset && !calls[2].history_reset && !calls[3].history_reset);
+    CHECK(calls[0].scene_reset && calls[1].scene_reset && !calls[2].scene_reset && !calls[3].scene_reset);
+  };
   // a: two calls with the game's camera, the last one's picture full size.
   calls.clear();
   sbs('a');
@@ -315,6 +395,7 @@ static void test_pair(const Opt& world) {
   CHECK(!calls[0].hud && !calls[1].hud && calls[1].culls > calls[0].culls);
   CHECK(calls[0].stores == 2 && calls[1].stores == 2 && calls[1].viewport == one);
   CHECK(screen.size() == 1 && screen[0].at == kFull && screen[0].call == 1);
+  shared();
   // b: each in its half, whichever way the game draws it.
   sbs('b');
   for (draw_path = 0; draw_path < 3; draw_path++) {
@@ -332,6 +413,7 @@ static void test_pair(const Opt& world) {
   frame(world);
   CHECK(calls.size() == 2 && fabs(calls[0].x - 99.95) < 1e-9 && fabs(calls[1].x - 100.05) < 1e-9 && halves(0, 1));
   CHECK(calls[0].cut && calls[1].cut && calls[0].stores == 2);
+  shared();
   // d: each eye's own history.
   sbs('d');
   calls.clear();
@@ -341,6 +423,7 @@ static void test_pair(const Opt& world) {
     CHECK(!calls[i].cut && fabs(calls[i].previous - calls[i - 2].x) < 1e-12);
     CHECK(calls[i].jitter == calls[i - 2].jitter + 2 || i < 4);
     CHECK(calls[i].viewport == one + i % 2 && calls[i].stores == (i % 2 ? 2 : 0));
+    CHECK(calls[i].ssao == i - 2 + 1);
     CHECK(i < 4 || static_cast<char*>(calls[i].kept) == static_cast<char*>(calls[i - 2].kept) + 2);
   }
   CHECK(at<uint32_t>(0x5cd49d0) == one);
@@ -370,7 +453,13 @@ static void test_pair(const Opt& world) {
   frame(world), frame(world);
   CHECK(calls.size() == 4 && calls[2].hud && calls[3].hud && calls[2].paints == 1 && calls[3].paints == 0);
   CHECK(!calls[2].cut && !calls[3].cut && halves(2, 3));
-  sbs('e', "swap_eyes = 1\n");
+  CHECK(calls[2].effects == 3 && calls[3].effects == 0);
+  // f: the update's effects in both; the particle command starts from the same count again.
+  sbs('f');
+  shared();
+  for (size_t i = 0; i < 4; i++)
+    CHECK(calls[i].effects == 3 && calls[i].passes == 1 && calls[i].particles == 1 && calls[i].particle_draws == 6);
+  sbs('f', "swap_eyes = 1\n");
   calls.clear();
   frame(world);
   CHECK(calls[0].x > 100 && calls[1].x < 100);

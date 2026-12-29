@@ -47,12 +47,30 @@ constexpr uintptr_t kRayTracing = 0x61190f3;    // u8: any ray tracing this fram
 constexpr uintptr_t kPathTracing = 0x6119109;   // u8: path tracing this frame (set by begin)
 constexpr uintptr_t kGraphKept = 0x6119610;     // {pointer, u32 count, u32 capacity}: textures the graph keeps
 
+// Made or raised once per update and used up by the first render (feasibility.md section 13).
+constexpr uintptr_t kFrameBuffer = 0x6172618;   // pointer: begin's per-frame constants; renderFrame's tail clears it
+constexpr uintptr_t kSceneReset = 0x611975b;    // u8: set by begin, cleared by the scene and HUD pass
+constexpr uintptr_t kHistoryReset = 0x611975d;  // u8: settings changed; renderFrame's tail clears it
+constexpr uintptr_t kFrameFences = 0x5ed7390;   // {FrameFence*, u32 count, u32 capacity}: frames the GPU works on
+constexpr uintptr_t kFrameNumber = 0x5ed7400;   // u32: one per update
+struct FrameFence {  // when the fence is done, everything allocated under the frame's number is freed
+  uint64_t frame;
+  uint8_t fence[16];
+};
+
 // RendererInterface
+constexpr size_t kSelfEffects = 0xe8;    // GfxGraphEngine*
+constexpr size_t kSelfSsao = 0x108;      // rend::SSAO*
 constexpr size_t kSelfJitter = 0x498;    // f32 x2: the last jitter, the next frame's previous one
 constexpr size_t kSelfView = 0x580;      // rend::View*
 constexpr size_t kSelfCulling = 0xc8;    // per-view culling results
 constexpr size_t kViewPrevious = 0x3b0;  // in rend::View: two matrices and, at +0x490, a valid byte
 constexpr size_t kViewPreviousSize = 0x491 - kViewPrevious;
+constexpr size_t kSsaoHistory = 0x148;  // in rend::SSAO: two pairs of textures, indexed by the frame number's last bit
+// In GfxGraphEngine: {pointer, u32 count, u32 capacity} of command pointers, filled by the update's
+// messages, emptied by the first render: all commands, those that draw in a pass, particle draws.
+constexpr size_t kEffectLists[] = {0x28, 0x38, 0x48};
+constexpr size_t kParticleCount = 0x648;  // u32 in a particle command: recording it appends up to here
 
 // RenderFrameOptions: 0x2e8 bytes, copied by value into the renderer thread's packet.
 constexpr size_t kOptionsSize = 0x2e8;

@@ -51,13 +51,15 @@ type = "enum"
 label = "Side-by-side test stage"
 help = "How much of the side-by-side mode is on. Each stage adds to the one before."
 values = [
+  { value = "0", label = "0: hooks only" },
   { value = "a", label = "a: draw twice, show one" },
   { value = "b", label = "b: the same picture in both halves" },
   { value = "c", label = "c: each eye's camera" },
   { value = "d", label = "d: each eye's history" },
-  { value = "e", label = "e: the HUD in both (all)" },
+  { value = "e", label = "e: the HUD in both" },
+  { value = "f", label = "f: queued effects in both (all)" },
 ]
-default = "e"
+default = "f"
 level = "debug"
 apply = "live"
 
