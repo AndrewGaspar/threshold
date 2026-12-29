@@ -291,6 +291,9 @@ Frame rates, rendered / shown, one run each under the GPU lock:
 
 Resolution 1680x1050 windowed, full screen, and back to borderless: every `ResizeBuffers` returned 0 and the presents went on.
 
+**To be repeated before the merge into main:** main 020d4a1 (merged into this branch afterwards) changed `src/core/lab.cpp`, a shared file
+(a new lab verb, `option`), and much of Control's stereo and DLSS code. Of the shared files, only that one changed.
+
 Two faults in 3D that **main has as well** (seen in both builds):
 
 - The lens flare of the lamp in the quarry is only in the left eye.
