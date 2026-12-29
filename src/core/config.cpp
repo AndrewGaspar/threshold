@@ -13,6 +13,7 @@
 
 #include "core/log.h"
 #include "core/module.h"
+#include "core/product.h"
 
 namespace th {
 namespace {
@@ -120,7 +121,7 @@ DWORD WINAPI poll_thread(void*) {
 }  // namespace
 
 void config_init() {
-  g_path = game_dir() + L"\\threshold.ini";
+  g_path = game_dir() + L"\\" TH_ID_W L".ini";
   file_mtime(&g_mtime);
   reload(true);
   CloseHandle(CreateThread(nullptr, 0, poll_thread, nullptr, 0, nullptr));

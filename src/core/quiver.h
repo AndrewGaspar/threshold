@@ -6,7 +6,7 @@
 
 namespace th {
 
-// Quiver mod SDK (third_party/quiver_mod.h): surface "threshold". Values Quiver sends live go
+// Quiver mod SDK (third_party/quiver_mod.h): surface TH_ID. Values Quiver sends live go
 // into the config (cfg_set), so features only ever listen to the config.
 void quiver_init();
 
@@ -22,7 +22,7 @@ void quiver_live(std::initializer_list<const char*> ids);
 // once per eye (mod protocol 3, quiver_set_stereo_layout). Any thread; kept until the SDK is open.
 void quiver_stereo_layout(const char* layout);
 
-// Metrics (Quiver's design/SIGHT-HUD.md section 3; namespace "threshold."), shown in Sight's HUD
+// Metrics (Quiver's design/SIGHT-HUD.md section 3; namespace "<TH_ID>."), shown in Sight's HUD
 // (the Full preset's mod strip: basic gauges, states and texts) and panel. Declare at start with
 // the full descriptor as JSON members ("\"label\":\"...\",..."): this Quiver doesn't merge the
 // [metric.*] tables of dist/quiver-options.toml into a runtime declaration, so they are repeated

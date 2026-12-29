@@ -1,10 +1,34 @@
 #!/usr/bin/env bash
-# Configure (once) and build the mod into build/mod/ (dxgi.dll + threshold.ini + Quiver schema).
+# Configure (once) and build. `scripts/build [GAME|all] [cmake --build arguments]`
+#   (nothing)  Control: build/mod and build/package
+#   GAME       mods/GAME: build/GAME/mod and build/GAME/package
+#   all        Control and every game in mods/
+#   test       the host tests of src/stereo_common (g++, no game or mingw)
+# Each mod folder holds dxgi.dll, <id>.ini and the Quiver manifest and options.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ $# -gt 0 && $1 == test ]]; then
+  out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+  g++ -std=c++20 -Wall -Wextra -Isrc src/stereo_common/test/view_test.cpp src/stereo_common/view.cpp -o "$out/view_test"
+  "$out/view_test"
+  exit
+fi
+targets=()
+if [[ $# -gt 0 && $1 == all ]]; then
+  targets=(--target all games); shift
+elif [[ $# -gt 0 && $1 == control ]]; then
+  shift
+elif [[ $# -gt 0 && $1 != -* ]]; then
+  [[ -f mods/$1/CMakeLists.txt ]] || { echo "no such game: $1 (mods/$1/CMakeLists.txt)" >&2; exit 2; }
+  targets=(--target "$1"); shift
+fi
 if [[ ! -f build/build.ninja ]]; then
   cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 fi
-cmake --build build "$@"
+# A game added since the build folder was configured.
+for g in mods/*/CMakeLists.txt; do
+  [[ ! -f $g || -d build/$(dirname "$g") ]] || { cmake -S . -B build >/dev/null; break; }
+done
+cmake --build build "${targets[@]}" "$@"
 ln -sf build/compile_commands.json compile_commands.json

@@ -4,7 +4,7 @@
 
 namespace th {
 
-// threshold.ini next to the game exe, ids are "section.key". Re-read whenever the file
+// <TH_ID>.ini next to the game exe, ids are "section.key". Re-read whenever the file
 // changes (polled every 250 ms), and also fed live by Quiver's mod SDK when the game runs under
 // Quiver. Every effective change is broadcast to listeners, on the config thread.
 //
