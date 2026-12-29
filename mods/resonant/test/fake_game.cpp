@@ -1,0 +1,611 @@
+// A stand-in for CONTROLResonant.exe: loads the built dxgi.dll and checks what its hooks do, without
+// the game or a GPU (test/run, under Wine). It maps memory at the game's RVAs, gives itself the game's
+// header fields, and puts there the published first bytes of each hooked function, continued by code of
+// our own. So it checks signatures, hook relocation, the camera copy and the trace; not the game.
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+static uint8_t* volatile const g_base = reinterpret_cast<uint8_t*>(&__ImageBase);  // volatile: past its declared size
+static uint8_t* const base = g_base;
+static int fails = 0;
+#define CHECK(c) \
+  do { \
+    bool ok_ = (c); \
+    printf("%s line %d: %s\n", ok_ ? "ok  " : "FAIL", __LINE__, #c); \
+    fails += !ok_; \
+  } while (0)
+
+static std::vector<uint8_t> hex(const char* s) {
+  std::vector<uint8_t> v;
+  for (; *s; s++) {
+    if (*s == ' ') continue;
+    v.push_back(s[0] == '?' ? 0 : uint8_t(strtoul(std::string(s, 2).c_str(), nullptr, 16)));
+    s++;
+  }
+  return v;
+}
+static void rel32(uint8_t* at, const uint8_t* target) {  // `at` = the 4 bytes of a call/jmp
+  int32_t d = int32_t(target - (at + 4));
+  memcpy(at, &d, 4);
+}
+static uint8_t* thunk(uint8_t* p, void* fn) {  // mov rax, fn; jmp rax
+  p[0] = 0x48, p[1] = 0xb8;
+  memcpy(p + 2, &fn, 8);
+  p[10] = 0xff, p[11] = 0xe0;
+  return p;
+}
+
+struct alignas(32) Opt {
+  uint8_t b[0x2e8];
+};
+static const uint8_t* seen_ptr;
+static Opt seen;
+static int renders, ends, presents;
+static uint8_t self_obj[0x800];
+
+template <typename... A>
+static void game(uintptr_t rva, A... a) {
+  reinterpret_cast<void (*)(A...)>(base + rva)(a...);
+}
+template <typename T>
+static T& at(uintptr_t rva) {
+  return *reinterpret_cast<T*>(base + rva);
+}
+
+// What a real renderFrame does that the pair depends on, one record per call.
+struct Kept {
+  void* list;
+  uint32_t count, capacity;
+};
+struct Call {
+  double x;               // the camera's position
+  bool hud, cut;
+  uint32_t viewport;      // Streamline's
+  double previous;        // the camera position the previous frame left
+  float jitter;           // and its jitter
+  void* kept;             // the graph's textures of the previous frame
+  int stores, paints, culls;
+  // What begin or the update's messages left for this call, before the call uses it up.
+  bool constants, scene_reset, history_reset;
+  size_t ssao;            // the call that made the ambient occlusion history, + 1
+  uint32_t effects, passes, particles, particle_draws;
+};
+static std::vector<Call> calls;
+
+// begin's part and the once-per-update data (feasibility.md section 13). The GPU is always done here, so
+// a frame's memory goes at the first end that finds its fence: freed_early counts frames still in use.
+struct Fence {
+  uint64_t frame, fence[2];
+};
+struct Command {
+  uint8_t b[0x700];
+  uint32_t& particles() { return *reinterpret_cast<uint32_t*>(b + 0x648); }
+};
+static Fence fences[64];
+static Command commands[3];
+static void* command_lists[3][4];
+static uint8_t constants_obj[16], fx_obj[0x100], ssao_obj[0x200];
+static int freed_early;
+static int ui_queue, ui_worst;                  // UI frames queued by the updates; the most one paint found
+static void (*between)();                       // runs after the next first eye, before the second
+static bool scene_reset, settings_changed;  // for the next update
+static uint32_t& fx_count(int off) { return *reinterpret_cast<uint32_t*>(fx_obj + off + 8); }
+static void fake_begin() {
+  ++at<uint32_t>(0x5ed7400);
+  ui_queue++;
+  at<void*>(0x6172618) = constants_obj;
+  at<uint8_t>(0x611975b) = std::exchange(scene_reset, false);
+  if (std::exchange(settings_changed, false)) at<uint8_t>(0x611975e) = 1;
+  fx_count(0x28) = 3, fx_count(0x38) = 1, fx_count(0x48) = 1;
+  commands[2].particles() = 1;
+}
+static int stores, paints, culls, draw_path;
+static uint8_t view_obj[0x600], cull_obj[0x100], ctx[0x1000], src_obj[0x100];
+static void* ctx_ptr = ctx;
+static constexpr int W = 1920, H = 1080;
+
+// The back buffer: what was drawn where since the last clear.
+struct Box {
+  int x, y, w, h;
+  bool operator==(const Box&) const = default;
+};
+struct Drawn {
+  Box at, clip;
+  size_t call;
+};
+static std::vector<Drawn> screen;
+static Box vp, clip;
+static void t_clear(void*, void*, const float*) { screen.clear(); }
+static void t_bind(void*, void*, void*) { vp = clip = {0, 0, W, H}; }
+static void t_viewport(void*, int x, int y, int w, int h) { vp = {x, y, w, h}; }
+static void t_scissor(void*, int l, int t, int r, int b) { clip = {l, t, r - l, b - t}; }
+static void* t_context() { return &ctx_ptr; }
+static void t_draw() { screen.push_back({vp, clip, calls.size() - 1}); }
+static void t_draw_gamma(void*, void*) {  // binds the target itself, like the game's
+  game(0x1d70540, (void*)ctx, (void*)src_obj, (void*)nullptr);
+  t_draw();
+}
+static void t_cull(void*) { culls++; }
+static void t_store() { stores++; }
+static void t_paint() {
+  paints++;
+  ui_worst = std::max(ui_worst, std::exchange(ui_queue, 0));
+}
+
+static DWORD slow_ms;
+static void fake_render(void* self, const uint8_t* o) {
+  renders++;
+  seen_ptr = o;
+  memcpy(&seen, o, sizeof seen);
+  auto* me = static_cast<uint8_t*>(self);
+  double x;
+  memcpy(&x, o + 0x10 + 0xb0, 8);
+  Call c{x, o[9] != 0, at<uint8_t>(0x6172561) != 0, at<uint32_t>(0x5cd49d0), 0, 0, at<Kept>(0x6119610).list, stores, paints, culls};
+  memcpy(&c.previous, view_obj + 0x3b0, 8);
+  memcpy(&c.jitter, me + 0x498, 4);
+  if (o[8]) {
+    game(0x3000100, self);
+    game(0x321f900);
+  }
+  if (o[9]) game(0x353e040, self, 0, 0, 0, 0);
+  c.stores = stores - c.stores, c.paints = paints - c.paints;
+  if (at<uint8_t>(0x611975e)) at<uint8_t>(0x611975e) = 0, at<uint8_t>(0x611975d) = 1;
+  c.constants = at<void*>(0x6172618) == constants_obj;
+  c.scene_reset = std::exchange(at<uint8_t>(0x611975b), 0);
+  c.history_reset = at<uint8_t>(0x611975d);
+  const uint32_t odd = at<uint32_t>(0x5ed7400) & 1;
+  for (int off : {0x148, 0x158}) {
+    auto* t = reinterpret_cast<size_t*>(ssao_obj + off);
+    c.ssao = t[!odd];
+    t[odd] = calls.size() + 1, t[!odd] = 0;
+  }
+  c.effects = std::exchange(fx_count(0x28), 0), c.passes = std::exchange(fx_count(0x38), 0);
+  c.particles = std::exchange(fx_count(0x48), 0);
+  if (c.particles) c.particle_draws = commands[2].particles() += 5;
+  calls.push_back(c);
+  static char lists[0x10000];
+  at<Kept>(0x6119610) = {lists + renders, 1, 1};
+  float j = float(renders);
+  memcpy(me + 0x498, &j, 4);
+  if (slow_ms && calls.size() % 2 == 0) Sleep(slow_ms);
+  reinterpret_cast<void (*)(void*)>(base + 0x3012070)(self);
+  at<void*>(0x6172618) = nullptr, at<uint8_t>(0x611975d) = 0;
+  memcpy(view_obj + 0x3b0, &x, 8);
+  if (between && calls.size() % 2) std::exchange(between, nullptr)();
+}
+static void fake_end(void*) {
+  ends++;
+  auto& queued = at<Kept>(0x5ed7390);
+  for (uint32_t i = 0; i < queued.count; i++) freed_early += fences[i].frame == at<uint32_t>(0x5ed7400);
+  queued = {fences, 1, 64};
+  fences[0].frame = at<uint32_t>(0x5ed7400);
+  at<uint8_t>(0x6172561) = 0;
+  static const float black[4] = {};
+  game(0x1d714a0, (void*)ctx, (void*)src_obj, black, true);
+  game(0x1d70540, (void*)ctx, (void*)src_obj, (void*)nullptr);
+  game(0x1d70ce0, (void*)ctx, 0, 0, W, H, 0.f, 1.f);
+  if (draw_path == 0) game(0x3085b20, (void*)src_obj, (void*)src_obj, 1, 2.2f, char(0));
+  else if (draw_path == 1) game(0x31e1180, (void*)src_obj, (void*)src_obj);
+  else game(0x3085040);
+}
+static void fake_present(void*) { presents++; }
+
+static void build_code() {
+  uint8_t* scratch = base + 0x2000000;
+  uint8_t* ret = scratch;
+  *ret = 0xc3;
+  uint8_t* t_render = thunk(scratch + 0x20, (void*)fake_render);
+  uint8_t* t_end = thunk(scratch + 0x40, (void*)fake_end);
+  uint8_t* t_present = thunk(scratch + 0x60, (void*)fake_present);
+
+  auto put = [](uint8_t*& p, const char* h) {
+    auto v = hex(h);
+    memcpy(p, v.data(), v.size());
+    p += v.size();
+  };
+  uint8_t* p = base + 0x3012a20;
+  put(p, "4c 89 4c 24 20 4c 89 44 24 18 48 89 54 24 10 48 89 4c 24 08 53 56 57 41 54 41 55 41 56 41 57 b8 d0 15 00 00 e8");
+  rel32(p, ret);  // the stack probe
+  p += 4;
+  put(p, "48 2b e0 c5 f8 29 b4 24 c0 15 00 00");
+  put(p, "48 8b 8c 24 10 16 00 00");  // mov rcx, [rsp+0x15d0+0x38+8]
+  put(p, "48 8b 94 24 18 16 00 00");  // mov rdx, [.. +0x10]
+  put(p, "e8");
+  rel32(p, t_render);
+  p += 4;
+  put(p, "48 81 c4 d0 15 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5b c3");
+
+  p = base + 0x3012070;
+  put(p,
+      "48 8b c4 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 18 ff ff ff 48 81 ec a8 01 00 00 c5 f8 29 70 a8 "
+      "c5 f8 29 78 98 48 8b f1 48 8b 49 58 48 85 c9 74 05 e8");
+  rel32(p, ret);
+  p += 4;
+  put(p, "48 8b ce e8");
+  rel32(p, t_end);
+  p += 4;
+  put(p, "48 81 c4 a8 01 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5b 5d c3");
+
+  // The functions the pair hooks or calls: the game's first bytes, then our own body and the matching end.
+  int n = 4;
+  auto fn = [&](uintptr_t rva, const char* head, void* body, const char* tail) {
+    uint8_t* q = base + rva;
+    put(q, head);
+    put(q, "e8");
+    rel32(q, thunk(scratch + 0x20 * n++, body));
+    q += 4;
+    put(q, tail);
+  };
+  uint8_t* t_colour = thunk(scratch + 0x800, (void*)t_draw);
+  fn(0x1d714a0, "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 30 48 83 7a 68 00 49 8b f0 48 8b da 48 8b f9 74 32", (void*)t_clear,
+     "48 8b 5c 24 40 48 8b 74 24 48 48 83 c4 30 5f c3");
+  fn(0x1d70540, "48 8b c4 48 89 58 08 48 89 68 10 48 89 70 18 57 41 54 41 55 41 56 41 57 48 81 ec 90 01 00 00 48 8b 32",
+     (void*)t_bind, "4c 8d 9c 24 90 01 00 00 49 8b 5b 30 49 8b 6b 38 49 8b 73 40 49 8b e3 41 5f 41 5e 41 5d 41 5c 5f c3");
+  fn(0x3085b20, "48 89 5c 24 08 48 89 74 24 10 c5 fa 11 5c 24 20 57 41 56 41 57 48 81 ec 70 01 00 00 41 8b f0 4c 8b f1",
+     (void*)t_draw_gamma, "48 81 c4 70 01 00 00 41 5f 41 5e 5f 48 8b 5c 24 08 48 8b 74 24 10 c3");
+  p = base + 0x31e1180;
+  put(p, "48 83 ec 38 8b 42 04 45 33 c9 89 44 24 28 45 33 c0 8b 02 89 44 24 20 e8");
+  rel32(p, t_colour);
+  p += 4;
+  put(p, "48 83 c4 38 c3");
+  p = base + 0x3085040;
+  put(p, "40 53 48 83 ec 30 e8");
+  rel32(p, base + 0x1d9f9c0);
+  p += 4;
+  put(p, "48 8b 15 00 00 00 00 48 8b d8 48 8b 08 e8");
+  rel32(p, t_colour);
+  p += 4;
+  put(p, "48 83 c4 30 5b c3");
+  uint8_t* zero = scratch + 0x900;  // a zero for the relative loads
+  fn(0x1d9f9c0, "40 53 48 83 ec 20 65 48 8b 04 25 58 00 00 00 8b 0d 00 00 00 00 48 8b 1c c8 b8 e0 e3 03 00", (void*)t_context,
+     "48 83 c4 20 5b c3");
+  rel32(base + 0x1d9f9c0 + 17, zero);
+  fn(0x1d70ce0, "48 81 ec e8 00 00 00 c5 f8 57 c0 c5 f0 57 c9 c5 fa 2a c2 c4 c1 72 2a c8 c5 fa 11 81 28 09 00 00 "
+     "8b 84 24 10 01 00 00 89 44 24 20", (void*)t_viewport, "48 81 c4 e8 00 00 00 c3");
+  fn(0x1d70c40, "48 89 5c 24 08 48 89 74 24 10 57 48 81 ec b0 00 00 00 8b 84 24 e0 00 00 00 48 8d 7c 24 40 89 44 24 20",
+     (void*)t_scissor, "48 8b 9c 24 c0 00 00 00 48 8b b4 24 c8 00 00 00 48 81 c4 b0 00 00 00 5f c3");
+  p = base + 0x309e7d0;
+  put(p, "45 33 d2 4c 8b c9 41 8b c2 39 41 20 76 2c 66 90 49 8b 49 18 8b d0 ff c0 4c 69 c2 a0 05 00 00");
+  thunk(base + 0x309e7d0 + 0x3a, (void*)t_cull);
+  fn(0x3000100, "40 53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 68 48 8b f1 c6 84 24 b0 00 00 00 00", (void*)t_store,
+     "48 83 c4 68 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 5b c3");
+  p = base + 0x321f900;
+  put(p, "48 89 5c 24 08 44 8b 1d 00 00 00 00 33 db 44 8b d3 4d 85 db 74 4f");
+  rel32(base + 0x321f900 + 8, zero);
+  p += 0x4f;
+  put(p, "48 83 ec 28 e8");
+  rel32(p, thunk(scratch + 0x20 * n++, (void*)t_store));
+  p += 4;
+  put(p, "48 83 c4 28 48 8b 5c 24 08 c3");
+  fn(0x353e040, "48 89 5c 24 20 44 89 44 24 18 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 60", (void*)t_paint,
+     "48 83 c4 60 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
+  src_obj[0x68] = 1;  // a target with a view: clear takes the path that isn't a jump
+  void* v = view_obj;
+  memcpy(self_obj + 0x580, &v, 8);
+  v = cull_obj;
+  memcpy(self_obj + 0xc8, &v, 8);
+  v = fx_obj;
+  memcpy(self_obj + 0xe8, &v, 8);
+  v = ssao_obj;
+  memcpy(self_obj + 0x108, &v, 8);
+  for (int i = 0; i < 3; i++) {
+    for (int k = 0; k < 4; k++) command_lists[i][k] = &commands[i == 0 ? k % 3 : i];
+    *reinterpret_cast<Kept*>(fx_obj + 0x28 + 0x10 * i) = {command_lists[i], 0, 4};
+  }
+  // Checked, never called: the code that owns the once-per-update data.
+  for (auto [rva, head] : std::initializer_list<std::pair<uintptr_t, const char*>>{
+           {0x300f020, "49 8b 85 90 04 00 00 c5 f8 11 00 49 8b 85 90 04 00 00 48 89 05 df 35 16 03"},
+           {0x1d575b0, "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 50 e8 4c 06 00 00 48 89 44 24 30 33 d2 48 8d 4c 24 20 e8"},
+           {0x1d57700, "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 33 f6 39 35 78 fc 17 04"},
+           {0x31b0eb0, "48 89 54 24 10 48 89 4c 24 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 e1 48 81 ec c8 00 "
+                       "00 00 4c 8b fa 4c 8b d1"},
+           {0x31b1380, "48 8b c4 48 89 58 10 48 89 68 18 48 89 70 20 57 41 54 41 55 41 56 41 57 48 81 ec 50 01 00 00 4c "
+                       "8b fa 4c 8b e9"}}) {
+    p = base + rva;
+    put(p, head);
+  }
+  at<uint32_t>(0x6172538) = W, at<uint32_t>(0x617253c) = H;
+  at<uint32_t>(0x6172540) = W, at<uint32_t>(0x6172544) = H;
+  at<uint32_t>(0x6117cd4) = 2, at<uint32_t>(0x5cd49d0) = 1;
+
+  p = base + 0x30173e0;
+  put(p, "40 53 48 83 ec 20 48 8b d9 48 8b 49 48 e8");
+  rel32(p, t_present);
+  p += 4;
+  put(p, "e8");
+  rel32(p, ret);
+  p += 4;
+  put(p, "48 8b 4b 48 48 83 c4 20 5b e9");
+  rel32(p, ret);
+}
+
+static void write_ini(const char* text) {
+  wchar_t w[MAX_PATH];
+  GetModuleFileNameW(nullptr, w, MAX_PATH);
+  std::wstring s(w);
+  FILE* f = _wfopen((s.substr(0, s.find_last_of(L'\\')) + L"\\aberrant.ini").c_str(), L"wb");
+  fputs(text, f);
+  fclose(f);
+}
+
+// An unrotated camera at (100, 2, -300) with an infinite reversed-Z projection.
+static Opt make_options(bool world, bool hud) {
+  Opt o{};
+  o.b[8] = world, o.b[9] = hud;
+  uint8_t* v = o.b + 0x10;
+  void* vt = base + 0x49d6460;
+  memcpy(v, &vt, 8);
+  double w2v[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, -100, -2, 300}, v2w[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 100, 2, -300};
+  double sx = 0.9, sy = 1.6, n = 0.05;
+  double p[16] = {sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 0, 1, 0, 0, n, 0};
+  double ip[16] = {1 / sx, 0, 0, 0, 0, 1 / sy, 0, 0, 0, 0, 0, 1 / n, 0, 0, 1, 0};
+  double w2c[16] = {sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 0, 1, -100 * sx, -2 * sy, n, 300};
+  double c2w[16] = {1 / sx, 0, 0, 0, 0, 1 / sy, 0, 0, 100 / n, 2 / n, -300 / n, 1 / n, 0, 0, 1, 0};
+  memcpy(v + 0x08, w2v, sizeof w2v), memcpy(v + 0x68, v2w, sizeof v2w), memcpy(v + 0xc8, p, sizeof p);
+  memcpy(v + 0x148, ip, sizeof ip), memcpy(v + 0x1c8, w2c, sizeof w2c), memcpy(v + 0x248, c2w, sizeof c2w);
+  return o;
+}
+static double field(const Opt& o, int off) {
+  double d;
+  memcpy(&d, o.b + 0x10 + off, 8);
+  return d;
+}
+
+static void frame(const Opt& o) {
+  fake_begin();
+  reinterpret_cast<void (*)(void*, const void*, void*, void*)>(base + 0x3012a20)(self_obj, &o, nullptr, nullptr);
+  reinterpret_cast<void (*)(void*)>(base + 0x30173e0)(self_obj);
+}
+static void frames(const Opt& o, int ms) {
+  for (DWORD t = GetTickCount(); GetTickCount() - t < DWORD(ms); Sleep(5)) frame(o);
+}
+
+static const Box kFull{0, 0, W, H}, kLeft{0, 0, W / 2, H}, kRight{W / 2, 0, W / 2, H};
+// Two pictures, the first call's in the left half, the second's in the right one.
+static bool halves(size_t first, size_t second) {
+  return screen.size() == 2 && screen[0].at == kLeft && screen[0].clip == kLeft && screen[0].call == first &&
+         screen[1].at == kRight && screen[1].clip == kRight && screen[1].call == second;
+}
+static void sbs(char stage, const char* more = "") {
+  write_ini((std::string("[stereo]\nmode = sbs\nseparation = 50\nconvergence = 4\nstage = ") + stage + "\n" + more +
+             "[trace]\nenabled = 1\ninterval_ms = 1000\n").c_str());
+  Sleep(600);
+}
+
+static void test_pair(const Opt& world) {
+  const Opt menu = make_options(false, true);
+  const uint32_t one = 1;
+  // At every stage: the second call finds what begin made, and nothing of the frame is freed under it.
+  auto shared = [&] {
+    calls.clear();
+    freed_early = 0;
+    settings_changed = scene_reset = true;
+    frame(world), frame(world);
+    CHECK(calls.size() == 4 && freed_early == 0);
+    for (auto& c : calls) CHECK(c.constants);
+    CHECK(calls[0].history_reset && calls[1].history_reset && !calls[2].history_reset && !calls[3].history_reset);
+    CHECK(calls[0].scene_reset && calls[1].scene_reset && !calls[2].scene_reset && !calls[3].scene_reset);
+  };
+  // a: two calls with the game's camera, the last one's picture full size.
+  calls.clear();
+  sbs('a');
+  frame(world);
+  CHECK(calls.size() == 2 && calls[0].x == 100 && calls[1].x == 100 && calls[0].cut && calls[1].cut);
+  CHECK(calls[0].hud && calls[1].hud && calls[1].culls > calls[0].culls);
+  CHECK(calls[0].stores == 2 && calls[1].stores == 2 && calls[1].viewport == one);
+  CHECK(screen.size() == 1 && screen[0].at == kFull && screen[0].call == 1);
+  shared();
+  // 3D off and on, and a change between the two calls: both work on what the update began with.
+  ui_queue = ui_worst = 0;
+  for (int i = 0; i < 5; i++) {
+    write_ini("[stereo]\nmode = off\nstage = a\n[trace]\nenabled = 1\n");
+    Sleep(600);
+    calls.clear();
+    for (int k = 0; k < 9; k++) frame(world);
+    CHECK(calls.size() == 9 && calls[0].cut && !calls[1].cut);
+    sbs('a');
+    calls.clear();
+    for (int k = 0; k < 9; k++) frame(world);
+    CHECK(calls.size() == 18);
+  }
+  // b: each in its half, whichever way the game draws it.
+  sbs('b');
+  for (draw_path = 0; draw_path < 3; draw_path++) {
+    calls.clear();
+    frame(world);
+    CHECK(calls.size() == 2 && calls[0].x == 100 && halves(0, 1));
+  }
+  draw_path = 0;
+  calls.clear();
+  between = [] {
+    write_ini("[stereo]\nmode = off\n[trace]\nenabled = 1\n");
+    Sleep(600);
+  };
+  frame(world);
+  CHECK(calls.size() == 2 && halves(0, 1));
+  frame(world);
+  CHECK(calls.size() == 3 && calls[2].cut && screen.size() == 1 && screen[0].at == kFull);
+  sbs('b');
+  calls.clear();
+  frame(menu);  // no world: one call, in both halves
+  CHECK(calls.size() == 1 && !calls[0].cut && halves(0, 0) && calls[0].paints == 1);
+  // c: each eye's camera.
+  sbs('c');
+  calls.clear();
+  frame(world);
+  CHECK(calls.size() == 2 && fabs(calls[0].x - 99.95) < 1e-9 && fabs(calls[1].x - 100.05) < 1e-9 && halves(0, 1));
+  CHECK(calls[0].cut && calls[1].cut && calls[0].stores == 2);
+  shared();
+  // d: each eye's own history.
+  sbs('d');
+  calls.clear();
+  for (int i = 0; i < 4; i++) frame(world);
+  CHECK(calls.size() == 8 && calls[0].cut && calls[1].cut);  // the first pair starts over
+  for (size_t i = 2; i < 8; i++) {
+    CHECK(!calls[i].cut && fabs(calls[i].previous - calls[i - 2].x) < 1e-12);
+    CHECK(calls[i].jitter == calls[i - 2].jitter + 2 || i < 4);
+    CHECK(calls[i].viewport == one + i % 2 && calls[i].stores == (i % 2 ? 2 : 0));
+    CHECK(calls[i].ssao == i - 2 + 1);
+    CHECK(i < 4 || static_cast<char*>(calls[i].kept) == static_cast<char*>(calls[i - 2].kept) + 2);
+  }
+  CHECK(at<uint32_t>(0x5cd49d0) == one);
+  calls.clear();
+  at<uint8_t>(0x6172561) = 1;  // the game's own cut reaches both eyes, once
+  frame(world), frame(world);
+  CHECK(calls[0].cut && calls[1].cut && !calls[2].cut && !calls[3].cut);
+  calls.clear();
+  at<uint32_t>(0x6172548) = 1280;  // a new render size: seen after the first eye, and never again
+  frame(world), frame(world);
+  CHECK(!calls[0].cut && calls[1].cut && !calls[2].cut && !calls[3].cut);
+  calls.clear();
+  frame(menu), frame(world);  // after a menu the pair starts over
+  CHECK(calls.size() == 3 && calls[1].cut && calls[2].cut);
+  // Refused settings: one picture in both halves, and a restart of the histories, once.
+  for (uintptr_t flag : {0x61190f3, 0x6119109, 0x5cd49f7, 0x5cd4a24}) {
+    frame(world);
+    calls.clear();
+    at<uint8_t>(flag) = 1;
+    frame(world), frame(world);
+    CHECK(calls.size() == 2 && calls[0].x == 100 && calls[0].cut && !calls[1].cut && calls[0].hud && halves(1, 1));
+    at<uint8_t>(flag) = 0;
+  }
+  // Every stage: the HUD in both, painted once.
+  calls.clear();
+  frame(world), frame(world), frame(world);
+  CHECK(calls.size() == 6 && calls[2].hud && calls[3].hud && calls[2].paints == 1 && calls[3].paints == 0);
+  CHECK(!calls[4].cut && !calls[5].cut && halves(4, 5));
+  CHECK(calls[2].effects == 3 && calls[3].effects == 0);
+  // e: the update's effects in both; the particle command starts from the same count again.
+  sbs('e');
+  shared();
+  for (size_t i = 0; i < 4; i++)
+    CHECK(calls[i].effects == 3 && calls[i].passes == 1 && calls[i].particles == 1 && calls[i].particle_draws == 6);
+  sbs('e', "swap_eyes = 1\n");
+  calls.clear();
+  frame(world);
+  CHECK(calls[0].x > 100 && calls[1].x < 100);
+  // A second call that takes too long ends 3D until the mode is chosen again.
+  calls.clear();
+  slow_ms = 2200;
+  frame(world);
+  slow_ms = 0;
+  CHECK(calls.size() == 2);
+  frame(world);
+  CHECK(calls.size() == 3 && halves(2, 2));
+  CHECK(ui_worst == 1);  // no update went by without a paint
+}
+
+int main(int argc, char** argv) {
+  std::string how = argc > 1 ? argv[1] : "";
+  size_t image = 0x65c3000;
+  for (size_t at = 0x1000000; at < image; at += 0x10000)
+    if (!VirtualAlloc(base + at, std::min<size_t>(0x10000, image - at), MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE)) {
+      printf("FAIL can't map +%#zx\n", at);
+      return 1;
+    }
+  auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+  DWORD old;
+  VirtualProtect(nt, sizeof *nt, PAGE_READWRITE, &old);
+  nt->FileHeader.TimeDateStamp = how == "other-build" ? 1 : 0x6b0f5932;
+  nt->OptionalHeader.SizeOfImage = DWORD(image);
+  nt->OptionalHeader.CheckSum = 0x619a6e2;
+  build_code();
+  uint8_t before[16];
+  memcpy(before, base + 0x3012a20, 16);
+  auto patched = [&] { return memcmp(before, base + 0x3012a20, 16) != 0; };
+  if (how == "other-bytes") base[0x3012a20] = 0x90, base[0x3012a21] = 0x90, memcpy(before, base + 0x3012a20, 16);
+
+  if (how == "wide") {  // full side-by-side is chosen at launch: every picture twice as far right, even with 3D off
+    write_ini("[stereo]\nmode = sbs\noutput = sbs\nstage = b\n[trace]\nenabled = 0\n");
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    CHECK(patched());
+    const Opt w = make_options(true, true);
+    const Box right{W, 0, W, H};
+    auto both = [&](size_t a, size_t b) {
+      return screen.size() == 2 && screen[0].at == kFull && screen[0].call == a && screen[1].at == right &&
+             screen[1].clip == right && screen[1].call == b;
+    };
+    frame(w);
+    CHECK(calls.size() == 1 && both(0, 0));  // 3D starts after a first world frame
+    frame(w);
+    CHECK(calls.size() == 3 && both(1, 2));
+    write_ini("[stereo]\nmode = off\noutput = hsbs\n[trace]\nenabled = 0\n");
+    Sleep(600);
+    frame(w);
+    CHECK(calls.size() == 4 && calls[3].cut && both(3, 3));
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "other-pair") base[0x353e040 + 5] ^= 1;  // one of the pair's functions isn't ours to hook
+  write_ini(how == "other-pair" ? "[stereo]\nmode = sbs\n" : "[stereo]\nmode = off\n[trace]\nenabled = 0\n");
+  CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+  Sleep(1500);
+  if (how == "other-pair") {
+    base[0x353e040 + 5] ^= 1;
+    const Opt w = make_options(true, true);
+    frame(w), frame(w);
+    CHECK(calls.size() == 2 && screen.size() == 1 && screen[0].at == kFull);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  CHECK(!patched());  // everything off: the game's code is untouched
+  if (how == "other-bytes") {
+    write_ini("[stereo]\nmode = left\n[trace]\nenabled = 1\n");
+    Sleep(1200);
+    CHECK(!patched());
+    return fails != 0;
+  }
+  const Opt world = make_options(true, true), copy = world;
+  frame(world);
+  CHECK(renders == 1 && ends == 1 && presents == 1 && seen_ptr == world.b);
+
+  write_ini("[stereo]\nmode = left\n[trace]\nenabled = 1\ninterval_ms = 1000\n");
+  Sleep(1200);
+  if (how == "other-build") {
+    CHECK(!patched());
+    return fails != 0;
+  }
+  CHECK(patched());
+  frame(world);
+  CHECK(renders == 2 && ends == 2 && presents == 2);
+  CHECK(seen_ptr != world.b && memcmp(&world, &copy, sizeof world) == 0);
+  CHECK(fabs(field(seen, 0xb0) - (100 - 0.0325)) < 1e-12);                      // position x
+  CHECK(fabs(field(seen, 0xc8 + 8 * 8) - (-0.0325 * 0.9 / 4)) < 1e-12);         // the off-axis term
+  CHECK(seen.b[8] == 1 && seen.b[9] == 1);
+  frames(world, 1500);
+
+  write_ini("[stereo]\nmode = right\nseparation = 50\nconvergence = 0\n[trace]\nenabled = 1\ninterval_ms = 1000\n");
+  Sleep(600);
+  frame(world);
+  CHECK(fabs(field(seen, 0xb0) - 100.05) < 1e-12 && field(seen, 0xc8 + 8 * 8) == 0);
+  frame(make_options(false, true));  // no world: the game's own options
+  CHECK(fabs(field(seen, 0xb0) - 100) < 1e-12);
+  Opt bad = world;
+  bad.b[0x10 + 0x68] ^= 0x55, bad.b[0x10 + 0x6f] = 0x7f;  // a broken pose
+  frame(bad);
+  CHECK(seen_ptr == bad.b);
+  frames(world, 1500);
+
+  test_pair(world);
+
+  write_ini("[stereo]\nmode = off\n[trace]\nenabled = 0\n");
+  Sleep(600);
+  calls.clear();
+  frame(world);
+  CHECK(calls.size() == 1 && screen.size() == 1 && screen[0].at == kFull);
+  frame(world);
+  CHECK(!calls[1].cut);
+  CHECK(seen_ptr == world.b);  // off again: a pass-through
+  puts(fails ? "FAILED" : "PASSED");
+  return fails != 0;
+}

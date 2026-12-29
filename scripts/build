@@ -26,5 +26,9 @@ if [[ ! -f build/build.ninja ]]; then
   cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 fi
+# A game added since the build folder was configured.
+for g in mods/*/CMakeLists.txt; do
+  [[ ! -f $g || -d build/$(dirname "$g") ]] || { cmake -S . -B build >/dev/null; break; }
+done
 cmake --build build "${targets[@]}" "$@"
 ln -sf build/compile_commands.json compile_commands.json

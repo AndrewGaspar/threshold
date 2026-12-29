@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Build fake_game.exe and run it against build/resonant/mod/dxgi.dll under Wine, in a throwaway prefix.
+# No game, no display, no lab instance. Prints aberrant.log of the main case with -v.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../.." && pwd)
+dll=$root/build/resonant/mod/dxgi.dll
+[[ -f $dll ]] || { echo "build first: scripts/build resonant" >&2; exit 2; }
+t=$(mktemp -d)
+export WINEPREFIX=$t/pfx WINEDEBUG=-all WINEDLLOVERRIDES="dxgi=n,b;mscoree,mshtml=" DISPLAY= WAYLAND_DISPLAY=
+trap 'wineserver -k 2>/dev/null || true; rm -rf "$t"' EXIT
+x86_64-w64-mingw32-g++ -std=c++20 -O1 -Wall -static -DUNICODE -D_UNICODE -DNOMINMAX -D__USE_MINGW_ANSI_STDIO=1 \
+  -Wl,--image-base,0x140000000 -Wl,--disable-dynamicbase "$here/fake_game.cpp" -o "$t/fake_game.exe"
+cp "$dll" "$t/"
+rc=0
+for how in main wide other-build other-bytes other-pair; do
+  echo "== $how"
+  (cd "$t" && timeout 120 wine ./fake_game.exe "$how" 2>/dev/null) || rc=1
+  if [[ ${1:-} == -v && $how == main ]]; then cat "$t/aberrant.log"; else grep -E 'game build|engine:|stereo:' "$t/aberrant.log"; fi
+done
+exit $rc

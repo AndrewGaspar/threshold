@@ -1,0 +1,267 @@
+# Aberrant: live runs
+
+**Status: run once, A, B and C passed** (rayblaster, instance `aberrant`, one launch of about four minutes, 1920x1080@60,
+GE-Proton11-12-hypxr-aw2, build 27132321, no network but Quiver's). No Xid, no `NVRM` line, no stall report, no legal
+prompt. The world was reached with a copy of the person's saves in the instance's own prefix (the originals were only read).
+Results come first, the procedure below is the one that was followed. Step 3 is the last section: **all its
+stages passed** on the fourth launch.
+
+## Results
+
+*Measured* = read from the log, the lab verbs or computed from the screenshots' pixels. *By eye* = someone looked at the
+screenshots. No speed was measured: the update rates below were not taken under the GPU lock.
+
+| Step | Result | How |
+|---|---|---|
+| A | known build; `engine: nothing is on: no hooks installed`; the game uses `CreateSwapChain` (not `ForHwnd`): 1920x1080, format 24, 2 buffers, flip-discard, flags 0x842; no factory or swapchain of another class; first frame about 12 s after launch | measured |
+| B | `a:F[wh](E()) P(D)` in 10951 of 10952 updates, all on one thread, trace switched on in the world. The pause menu, for a few seconds, keeps the world flag | measured |
+| B | `view.check=ok`, left-handed, ordinary depth (near 0.2, infinite far: m22 1.00004, m32 -0.2); m00 1.455, later 1.256 and 1.061 (the game changes its field of view) | measured |
+| B | render 1280x720, output 1920x1080; DLSS, Reflex, PCL, DLSS-G and RR *available*, RR not in use, Streamline viewport 1; one camera cut in the whole run | measured |
+| C | 16214 views moved, none left alone; the shift between the eyes grows with separation as it should, and by the predicted amount (below) | measured |
+| C | near things shift one way and far things the other, the HUD doesn't move, no missing objects, no detached shadows, `off` afterwards looks like `off` before | by eye |
+
+**Pixel shift and world scale.** From left to right eye, `shift = 960 * m00 * 2 * separation * (1/4 - 1/depth)`. Solving the
+300 mm pair (m00 1.45501) for depth and predicting the 32.5 mm pair from it, patches matched by correlation:
+
+| Feature | shift at 300 mm | depth it implies | predicted at 32.5 mm | measured at 32.5 mm |
+|---|---|---|---|---|
+| lamp in the far corner | 124.8 px | 9.9 | 13.5 px | 13.5 px |
+| picture frame beside it | 124.8 px | 9.9 | 13.5 px | 13.5 px |
+| large picture on the wall | 88.8 px | 6.9 | 9.6 px | 9.6 px |
+| armchair | 83.8 px | 6.7 | 9.1 px | 8.4 px |
+
+That proves the geometry, not the unit. The unit follows from sizes (`pixels * depth / (960 * m00)`): the lampshade is 0.32
+units wide, its table 0.68 high, the armchair's back 0.86 high, the emblem on the player's jacket (depth 3.8) 0.28 wide.
+**One unit is one metre**, as in Control: an inference from what such things usually measure, good to perhaps 20 %, not a
+reading from the engine.
+
+**Getting into the world:** photosensitivity warning, `Return`; note about the save icon, `Return`; title, `Return`; main
+menu with Continue selected, `Return`; about 30 s of loading.
+
+**Not covered:** the order at the title, main menu, loading, videos and cutscenes; the trace or an eye mode from launch on;
+ray tracing, path tracing, RR and frame generation; ten minutes of play. Walking blind for 2 s moved the view about 24 m down
+into a black frame and back to the start, most likely a fall and respawn, and probably the one cut.
+
+Steps: A, the inert proxy. B, the trace. C, one eye's camera. Each needs the one before it. About 30 minutes.
+Nothing here measures speed.
+
+## Rules
+
+- **Abort at the first** Xid, device loss, hang (no Present for 5 s outside loading) or crash. Don't relaunch
+  to "see if it happens again". Collect the logs (below), `lab down`, report. An Xid can wedge the machine
+  the person is using.
+- One Control or Resonant instance in the world at a time. Check `lab host` first; if the person is playing, stop.
+- **Legal prompts are the person's.** If a licence, privacy, age or online-service agreement appears: press
+  nothing, take a screenshot, `lab kill`, and ask the person to accept it in their own game. Then re-gold the instance.
+- Never touch `control-resonant` (another session's instance), the real install, prefix or saves.
+- Look at a screenshot before every key press in a menu.
+
+## Set up
+
+```sh
+cd ~/code/threshold-wt/aberrant
+export QUIVER_SOURCE=agent:aberrant
+scripts/build resonant && mods/resonant/test/run        # must print PASSED for main, no FAIL anywhere
+L="quiver --machine rayblaster lab"
+$L host                                                 # free VRAM, nobody playing
+$L list                                                 # is there already an `aberrant`? whose?
+$L create steam:3669870 --name aberrant --display 1920x1080@60 --exe CONTROLResonant.exe \
+  --proton GE-Proton11-12-hypxr-aw2
+$L edit aberrant mod_dir=$PWD/build/resonant/mod log_file=run:aberrant.log \
+  'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b \
+  env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1
+$L up aberrant
+```
+
+That Proton is the one the other instance uses. It carries a fix for GPU hangs (Xid 13 and 109) seen in Alan
+Wake II, which would otherwise look like our fault. `create` takes the person's Steam licence through Quiver's
+barrier; Steam must be running there. Don't sign in to anything.
+
+Before every launch, note the time; after every step, look for Xids:
+
+```sh
+T0=$(ssh rayblaster date +%H:%M:%S)
+ssh rayblaster "journalctl -k --since $T0 --no-pager | grep -iE 'xid|nvrm'"      # must print nothing
+```
+
+If the kernel log isn't readable without a password, say so in the report. Don't work around it.
+
+## A. The inert proxy (everything off)
+
+```sh
+$L launch aberrant --wait frame
+$L shot aberrant --settle 2
+$L logs aberrant                    # prints the run folder: aberrant.log, game.log
+```
+
+Expected in `aberrant.log`:
+
+```
+aberrant 0.0.1 (built ...), game image ... size 0x65c3000
+real dxgi: <not 0>
+game build: timestamp 0x6b0f5932, image size 0x65c3000, checksum 0x619a6e2: known (Steam build 27132321)
+engine: nothing is on: no hooks installed
+CreateSwapChainForHwnd(...) = 0x0        (or CreateSwapChain)
+swapchain ...: 1920x1080 ...
+first present
+```
+
+| If | Then |
+|---|---|
+| no `aberrant.log` | the proxy didn't load: look at the DLL override; fallback names are in feasibility.md section 7 |
+| `UNKNOWN` build | the game was updated: stop, the addresses need redoing |
+| no `swapchain` line, but the game draws | Streamline opened the system dxgi before anyone used our exports. Not a blocker for B or C (the letter D will be missing) |
+| `is of another class ... not hooked` | expected if Streamline's wrapper reaches us; note it, go on |
+| the game doesn't start | `$L launch aberrant --no-mod --wait frame`. If that works, it is the proxy: stop and report |
+
+## B. The trace
+
+Getting into the world: wait for the title (`$L wait aberrant frame --stable`), take a screenshot, and press
+`Return` or `Escape` only on a screen you recognise as splash, title or menu. Choose Continue if there is a save. If there
+is none, stop at the main menu: B still gives an answer for menus, and the person decides whether a new game may
+be started or a save copied in as a fixture. The keys are listed under Results.
+
+In the game's display options choose: DLSS Super Resolution or TAA; ray tracing, path tracing, Ray
+Reconstruction and frame generation off; no motion blur. Then:
+
+```sh
+$L set aberrant 'install:aberrant.ini:[trace]enabled=1' --wait
+sleep 3; $L call aberrant calls; $L call aberrant view; $L call aberrant stereo; $L status aberrant
+```
+
+Expected in the log (values will differ):
+
+```
+hooked renderFrame @...12a20      hooked end of render @...12070      hooked present @...173e0
+engine: 3D available; trace complete
+trace: thread a = <id> "<name>"
+trace: new order, update N: a:F[wh](E()) P(D)
+trace: rendering-world
+trace:   view.check=ok
+```
+
+F = renderFrame `[world, HUD]`, E = its end, P = the game's Present, D = the native swapchain's Present.
+
+| Look at | It decides |
+|---|---|
+| the order in the world | `F[wh](E()) P(...)` on one thread: step 3's design stands. Two F per update: the engine already renders twice; find out why first. E outside F, or another thread: the capture has to move |
+| F and `[..]` in menu, pause, video, loading | when 3D must fall back to one call. `rendering-no-world` should be the menu's lab state |
+| D under P, or on another thread, or several | where Streamline presents. With frame generation off, expect one D per P |
+| `view.check` | anything but `ok`: the view's layout is wrong. **Don't do C** |
+| `view.axes`, `view.projection`, `view.pos` | handedness, depth direction; walk about 5 m: `view.pos` should change by about 5 if units are metres |
+| `cuts` in `last_second` | 0 while walking, 1 at a camera cut or teleport: the flag's meaning |
+| `engine.streamline`, `engine.size` | the settings really are what you chose |
+
+Take the same reading at: title, main menu, world, pause menu, a video or loading screen if one comes by. Stop and
+report if the game stutters or stalls at the moment the hooks go in.
+
+## C. One eye's camera
+
+Stand still in a room with something 1 to 2 m away and a wall far behind it.
+
+```sh
+$L shot aberrant $PWD/build/c-off.png --settle 3
+$L set aberrant 'install:aberrant.ini:[stereo]mode=left'  --wait; $L shot aberrant $PWD/build/c-left.png  --settle 3
+$L set aberrant 'install:aberrant.ini:[stereo]mode=right' --wait; $L shot aberrant $PWD/build/c-right.png --settle 3
+$L call aberrant stereo                    # "moved" rises, "left_alone" stays 0
+$L set aberrant 'install:aberrant.ini:[stereo]separation=100' --wait; $L shot aberrant $PWD/build/c-right-wide.png --settle 3
+$L set aberrant 'install:aberrant.ini:[stereo]mode=off' 'install:aberrant.ini:[stereo]separation=32.5' --wait
+$L shot aberrant $PWD/build/c-off2.png --settle 3
+```
+
+| Look at | It decides |
+|---|---|
+| left against right | near things sit further **right** in the left eye's image, far things further **left**, and things about 4 m away don't move. Reversed: the sign or handedness is wrong |
+| how far things move | `shift in pixels = 1920/2 * m00 * 0.065 * (1/4 - 1/distance)` between the eyes at 32.5 mm (m00 from `view`). About right: units are metres |
+| off against off2 | the same picture: nothing sticks |
+| the image edges at 100 mm | missing objects or shadows: culling or shadows still use the game's camera |
+| shadows, reflections, lights | attached to things, not swimming: they follow the moved view |
+| a slow turn of the camera in `left` | as clean as `off`: the previous camera matches the moved one |
+| world markers in the HUD | whether they follow the eye |
+| ten minutes of ordinary play in `left` | stability of the camera change alone |
+
+## Afterwards
+
+```sh
+$L set aberrant 'install:aberrant.ini:[stereo]mode=off' 'install:aberrant.ini:[trace]enabled=0' --wait
+$L logs aberrant; $L kill aberrant; $L down aberrant
+```
+
+Report the order strings per screen, the thread names, `view`, what the screenshots show and any Xid. Correct
+this file and `feasibility.md`. **Go for step 3 if** the order is as expected on one thread, `view.check` is ok, C's
+geometry is right and there was no Xid.
+
+# Step 3: both eyes in one update
+
+**Status: all stages passed** (2026-12-29, half side-by-side, 1920x1080, DLSS, no ray tracing or frame generation), about
+3.5 minutes of walking in one building. Not covered: cutscenes, videos, combat, loading another level, a change of
+resolution, `output = sbs`, HDR, speed. Same rules as above; wait for the GO.
+
+## Second run (2026-12-29, 02:20 to 02:39, two launches, `PROTON_NO_FSYNC=1`)
+
+| | Result | How |
+|---|---|---|
+| launch 1, stage a | 1646 pairs, no fault: section 13's constants fix holds | measured |
+| launch 1, 3D off after stage a | **hang** at the first update with a HUD, in the UI's paint, waiting for a fence. Cause: feasibility.md section 13 | measured, cause static |
+| launch 2, 0 and a | order `F F P` in stage a; 3D off and on five times, no stall | measured |
+| b | halves differ by 0.005 (0 to 1), one picture each, HUD included | measured |
+| c | halves differ by 0.034; far things further left in the left half, near ones further right; nothing missing in one half | measured; by eye |
+| d | two transform stores skipped per pair; no ghosting or one-sided shimmer in stills taken while turning, sharper than c | measured; by eye |
+| e | the effects lists were as expected in every pair; off and on five times; nothing doubled seen in stills | measured; by eye |
+| walking and turning in e, about 3.5 min | three rooms, a fall with fade and respawn, the pause menu in both halves. In the last 76 s: 10314 pairs, 0 single updates, 0 restarts | measured; by eye |
+| graphics driver | no Xid, no `NVRM` line, no `wine client error` in either launch | measured |
+
+Three checks of `step3` were wrong. Two are fixed: it took the order of calls from totals since launch, it compared a part
+of the picture with a moving prop in it (d was called bad; 14 stills each with 3D off and in d show the prop shattering in
+both). One is not: it expects a config reload even when nothing changed (set `mode = off` first).
+
+## First run (2026-12-29, 01:39 to 01:45, two launches)
+
+| | Result | How |
+|---|---|---|
+| stall report | a Present held for 7 s is reported and its end too; without the stack lines (fixed, seen working in the second run) | measured |
+| launch 1, stage a | access violation about 0.4 s after the hooks went in | measured |
+| launch 2, stage 0 (hooks only) | 1618 updates, one call each, no fault | measured |
+| launch 2, stage a | access violation within 7 ms, at `CONTROLResonant.exe+0x323ded4`, reading address 0 | measured |
+| graphics driver | no Xid, no `NVRM` line, no `wine client error` | measured |
+| later stages | not reached | |
+
+Cause and the other things of the same kind: feasibility.md section 13. In launch 2 three menu keys were pressed without a
+look at each screen in between, against the rule above; only the known screens appeared.
+
+## Procedure
+
+About 20 minutes. Nothing here measures speed. Ray tracing, path tracing, RR and frame generation must be off (the mod
+refuses the pair otherwise and says so in the log).
+
+```sh
+scripts/build resonant && mods/resonant/test/run | grep -E 'FAIL|PASSED'     # no FAIL
+P=mods/resonant/lab/step3
+$P pre; $P make; $P saves; $P watch &        # watch takes the instance down on an Xid, a stall, or the person's game
+$P launch; $P stall                          # at the first warning screen: is a stuck Present reported?
+$P shot m1; $P key Return; ...               # look at each picture before each key (list under Results)
+$P walk                                      # in the world, standing still, HUD showing: stages 0, a to e
+$P down
+```
+
+`walk` stops at the first stage whose numbers are wrong, sets `mode = off` and leaves the game up for a look. After a stop,
+don't try later stages.
+
+| Stage | Checked by the script | Look at | If it's bad |
+|---|---|---|---|
+| 0: hooks only | updates count up, no pairs, picture close to the start | anything but the ordinary game | a hook, not the second call |
+| a: draw twice, show one | order `F[wh](E()) F[wh](E()) P(D)`, pairs count up, one frame fence held per pair, output not touched, picture close to the start | flicker, missing objects | a second `renderFrame` doesn't survive or something is used up by the first: find out what before anything else |
+| b: a picture in each half | two draws and one skipped clear per pair, halves equal within 0.02, each half the whole picture | sharpness of the squeezed picture; one half black or cropped | cropped or shifted: the drawing shader uses pixel positions (`drawn` in the output says which of the three paths). Halves differ: something changes between the calls (noise, exposure, particles) |
+| c: each eye's camera | halves differ, each still the scene | near things further right in the left half; objects or shadows missing in one half only (second half: culling results of the first eye) | |
+| d: each eye's history | two transform stores skipped per pair, no restarts after the first | the pictures taken while turning: ghosting, smearing, shimmer in one half only; DLSS sharpness back to that of `off` | one half ghosts: a history not in feasibility.md section 4 |
+| e: queued effects in both | the effect lists were as expected | screen and prop effects made with the engine's effect graphs: in both halves, equal; in d they should be in the left half only (or in none, if the scene has none) | wrong or doubled in e, fine in d: ship d and take the lists apart |
+
+On a fault the log has `fault:` lines (address, registers, stack) and `step3` says whether the process is gone or hung.
+
+The HUD is in both halves at every stage, painted by the first call.
+
+Then, with the person's agreement on time: ten minutes of play in e, a cutscene, a video, a loading screen, a change of
+resolution, and a launch with `output = sbs` (full side-by-side; `hsbs` comes first because it needs nothing from Proton).
+
+**Before any merge to main:** commits ed0778e (one class of DXGI object hooked) and 6261de4 (stall report) also change
+Control's DLL. They need a launch of Control, including its frame generation, first.
