@@ -10,6 +10,7 @@
 #include "core/log.h"
 #include "core/module.h"
 #include "features/render_scale.h"
+#include "features/render_size.h"
 
 namespace th {
 
@@ -87,8 +88,8 @@ bool find_int(const std::string& json, const char* key, size_t& v, size_t& e, lo
 // The game has been seen writing a render resolution larger than its output resolution (2.2x on a
 // 1920x1080 laptop, 3x on a 5120x1440 desktop; the trigger isn't known). The game then renders that
 // size: DLSS refuses it (0xbad00005), VRAM fills (black world, multi-second presents) or system RAM
-// does (an OOM kill at ~25 GB). The game's own menu offers up to 1.5x (DLAA+Supersampling); any larger
-// than the output is put back to the output size. [game] clamp_render_resolution = 0 leaves it alone.
+// does (an OOM kill at ~25 GB). It also keeps the size of another display. The menu's own supersampling sizes
+// stay (render_size.h), anything else above the output is put back to the output size. [game] clamp_render_resolution = 0 leaves it alone.
 void clamp_render_resolution(std::string& json) {
   if (ini_bool(L"game", L"clamp_render_resolution") == 0) return;
   size_t v[4], e[4];
@@ -96,9 +97,11 @@ void clamp_render_resolution(std::string& json) {
   const char* keys[4] = {"m_iOutputResolutionX", "m_iOutputResolutionY", "m_iRenderResolutionX", "m_iRenderResolutionY"};
   for (int i = 0; i < 4; i++)
     if (!find_int(json, keys[i], v[i], e[i], n[i])) return;
-  if (n[0] <= 0 || n[1] <= 0 || (n[2] <= n[0] && n[3] <= n[1])) return;
+  int post = -1;
+  json_get_int(json, "m_ePostProcessQuality", post);
+  if (n[0] <= 0 || n[1] <= 0 || render_size_allowed((int)n[2], (int)n[3], (int)n[0], (int)n[1], post)) return;
   char line[256];
-  snprintf(line, sizeof line, "renderer.ini: render resolution %ldx%ld is larger than the output %ldx%ld; set to %ldx%ld",
+  snprintf(line, sizeof line, "renderer.ini: render resolution %ldx%ld is above the output %ldx%ld and not a size the menu offers; set to %ldx%ld",
            n[2], n[3], n[0], n[1], n[0], n[1]);
   g_report.push_back(line);
   json_set_int(json, keys[2], (int)n[0]);
