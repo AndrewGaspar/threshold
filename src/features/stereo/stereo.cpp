@@ -38,6 +38,7 @@
 #include "core/present.h"
 #include "core/quiver.h"
 #include "features/fg/fg.h"
+#include "features/stereo/astime.h"
 #include "features/stereo/comfort.h"
 #include "features/stereo/engine.h"
 #include "features/stereo/eyestate.h"
@@ -1013,6 +1014,13 @@ void __fastcall hk_rtUpdate(void** p) {
     g_n_rt_upd_skipped++;
     return;
   }
+  if (ast_on() && g_vis_phase.load() == 1) {
+    uint64_t pair = g_pair_seq;
+    int64_t t0 = ast_now();
+    o_rtUpdate(p);
+    ast_update(pair, t0);
+    return;
+  }
   o_rtUpdate(p);
 }
 using BuildTlas_t = void(__cdecl*)(int, void*, int, void*, void*, bool);
@@ -1022,7 +1030,10 @@ void __cdecl hk_buildTlas(int flags, void* inst, int n, void* dst, void* scratch
     g_n_tlas_skipped++;
     return;
   }
+  if (!ast_on()) return o_buildTlas(flags, inst, n, dst, scratch, update);
+  ast_tlas_begin();
   o_buildTlas(flags, inst, n, dst, scratch, update);
+  ast_tlas_end();
 }
 void __fastcall hk_asJob(void** cap) {
   uint8_t* sc = cap && *cap ? static_cast<uint8_t*>(*cap) : nullptr;
@@ -1045,12 +1056,21 @@ void __fastcall hk_asJob(void** cap) {
       g_n_left_builds += n;
       g_n_left_compactions += cnt(0x68);
     }
+    uint64_t pair = g_pair_seq;
+    int64_t t0 = ast_on() ? ast_now() : 0;
+    if (k == 0 && t0) {
+      ast_job_begin(pair, {cnt(0x28), n, cnt(0x68), cnt(0x78)});
+      o_asJob(cap);
+      ast_job_end(pair, t0);
+      return;
+    }
     if (k != 1) return o_asJob(cap);
     uint32_t inst = cnt(0x78);  // > 0 gates the refit/build/compaction/record work in the job
     cnt(0x78) = 0;
     t_tlas_skip = true;
     o_asJob(cap);
     t_tlas_skip = false;
+    if (t0) ast_job_empty(pair, t0);
     if (cnt(0x78) == 0) cnt(0x78) = inst;
     return;
   }
@@ -1444,6 +1464,7 @@ void __fastcall hk_renderWorld(void* r, const void* view, void* a3, void* a4, vo
   g_rand_pos = 0;
   g_as_pair_jobs = 0;
   g_pair_seq++;
+  ast_pair(g_pair_seq);
   g_vis_phase = 1;
   render_eye(r, view, a3, a4, a5, p, -1, !shift_conv, 0);
   g_vis_phase = 2;
@@ -2046,6 +2067,12 @@ void stereo_register() {
       g_shot_files.clear();
       return json_str("grabbing " + g_grab_kind + " " + a[2] + " at the next Present");
     }
+    if (sub == "astime") {  // astime start|stop: what one update's acceleration structures cost, to astime.csv
+      GpuHandles g = gpu_handles();
+      if (a.size() > 1 && a[1] == "stop") return json_str(ast_stop());
+      if (!as_shared()) return json_str("needs the shared acceleration structures (as_once 16)");
+      return json_str(ast_start(static_cast<ID3D12Device*>(g.device), static_cast<ID3D12CommandQueue*>(g.queue)));
+    }
     if (sub == "flares") {
       g_flare_log = a.size() > 1 ? atoi(a[1].c_str()) : 100;
       return json_str("logging the flares of the next pairs to threshold.log");
@@ -2055,7 +2082,7 @@ void stereo_register() {
       return json_str("probing the next eye renders into threshold.log");
     }
     ok = false;
-    return json_str("usage: stereo [status|hyprland|census N|shots N TAG [SKIP]|files|probe N|flares N]");
+    return json_str("usage: stereo [status|hyprland|census N|shots N TAG [SKIP]|files|probe N|flares N|astime start|stop]");
   });
 }
 

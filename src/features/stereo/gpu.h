@@ -37,6 +37,11 @@ bool gpu_duplicate(void* nt, int w, int h);
 // a path ending in ".raw" its texels as they are (header "THRW", w, h, pitch, DXGI format).
 bool gpu_capture(void* nt, const std::string& path);
 uint32_t gpu_eye_width();
+struct GpuHandles {
+  void* device;  // ID3D12Device*
+  void* queue;   // the game's direct ID3D12CommandQueue*
+};
+GpuHandles gpu_handles();
 // One of our command lists for other recording (NGX feature creation); submit returns its fence value.
 void* gpu_list_begin();  // ID3D12GraphicsCommandList*
 uint64_t gpu_list_submit();

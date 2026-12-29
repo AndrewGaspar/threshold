@@ -42,6 +42,7 @@ add_library(threshold SHARED
   src/features/fg/metrics.cpp
   src/features/stereo/stereo.cpp
   src/features/stereo/gpu.cpp
+  src/features/stereo/astime.cpp
   src/features/stereo/eyestate.cpp
   src/features/stereo/window.cpp
   src/features/stereo/ui.cpp

@@ -1006,8 +1006,41 @@ export doesn't match); with 16 active, `load_mono` is inert.
 
 Compared with `load_mono` (r43-r47), where the frame was 2D through each tail (in cafeteria and
 dead-letters for 25 s and more), the pairs now advance through every teleport step (~2000 pairs
-per 25 s step). Not measured: the cost or benefit in frame time of skipping the right eye's RT
-update and AS work (expected to save CPU and GPU time, as nothing RT-related runs twice now).
+per 25 s step).
+
+### Cost of the acceleration structures
+
+**What sharing saves at most (measured as the cost of the left eye's own work; nothing was built twice):** about 0.8 ms of GPU time and
+1.3 ms on the render path plus 2.0 ms on a worker thread per pair, of a 26.5 ms pair.
+
+There is no state to compare with that is known to be safe. `as_once = 0` and 1 faulted the GPU. 5 passed long soaks (r43-r48), but still drops
+the right eye's compactions (above), so the engine can switch an object to storage that was never written. So neither was run. The work that the
+right eye skips is the same kind of work on nearly the same objects, so its cost for the left eye is the estimate of a second build.
+
+**Method (laptop, RTX 5070 Laptop 8 GB, `control` r75, `quiver lab gpu`, GPU 99 % busy at about 2.1-2.3 GHz, 99 W).** 1920x1080 `hsbs`, DLAA, all RT
+effects on (reflections, transparent, indirect diffuse, contact shadows 2, debris 1), frame generation off. Lobby (`entry-lobby`): standing still, and
+walking forward and back while turning the camera, in turn, 6 rounds of 20 s each (about 750 pairs per round), after the same teleport and 6 s.
+`stereo astime start|stop` (dev; hooks nothing before the first start) writes `astime.csv`: the clock around the RT scene update
+(renderer+0xa81b0) and the AS job (+0xa89c0), and three GPU timestamps on the job's own command list: before its first build, before the TLAS, after it.
+vkd3d-proton records collected builds only at the next barrier, so a UAV barrier goes before the last timestamp (without it the TLAS read 0.1 us, r74).
+
+Median of the 6 rounds' medians [lowest..highest round], and the 95th percentile of single pairs, in ms:
+
+| per pair | still | p95 | moving | p95 |
+|---|---|---|---|---|
+| whole pair (render interval) | 26.5 [26.0..26.7] | 28.9 | 27.3 [27.1..28.0] | 30.1 |
+| **GPU, all** | **0.81** [0.78..0.82] | 1.10 | **0.74** [0.71..0.75] | 1.02 |
+| GPU, object structures (BLAS) | 0.38 [0.35..0.39] | 0.89 | 0.33 [0.33..0.35] | 0.78 |
+| GPU, scene structure (TLAS) | 0.42 [0.41..0.43] | 0.47 | 0.40 [0.38..0.41] | 0.49 |
+| **CPU, RT scene update** (the renderer waits for it) | **1.29** [1.25..1.37] | 1.61 | **1.18** [1.16..1.22] | 1.48 |
+| **CPU, AS job** (worker thread) | **2.01** [1.97..2.25] | 2.91 | **1.99** [1.96..2.22] | 2.71 |
+| CPU, the right eye's empty AS job (still paid) | 0.03 | 0.05 | 0.03 | 0.05 |
+
+About 3950 instances still and 3680 moving, 9 skinned objects a pair (up to 37 moving), no compactions.
+
+**Reading.** On the GPU at most 3 % of the pair. The builds are on the async compute queue when the engine uses it, partly beside other work, so the
+frame time gained can be less. The laptop is GPU-bound here, so the CPU time saved hardly shows in the frame rate; it would when the CPU is the limit.
+Not measured: a real second build, a level change (many new builds, compactions), the small copy of the instance list on the graphics queue, and other places or GPUs.
 
 
 ## Left eye only: lens flares (fixed, `flare_replay`)
@@ -1510,4 +1543,4 @@ The 3840x1080 display tests used `quiver lab create gog:2049187585 --name contro
 --display 3840x1080@60 --exe Control_DX12.exe` (renderer.ini `m_eWindowMode` 0 windowed, 1
 borderless, 2 exclusive; output 1920x1080).
 
-Lab verbs: `stereo status | hyprland | census N | shots N TAG [SKIP] | files | probe N | graph | grab KIND I [TAG] | fences N | ui [status|dump N|shot TAG]` (`ui shot`: a HUD dump and the two presented frames around it).
+Lab verbs: `stereo astime start|stop | status | hyprland | census N | shots N TAG [SKIP] | files | probe N | graph | grab KIND I [TAG] | fences N | ui [status|dump N|shot TAG]` (`ui shot`: a HUD dump and the two presented frames around it).

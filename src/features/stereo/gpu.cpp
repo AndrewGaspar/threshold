@@ -628,6 +628,7 @@ bool gpu_capture(void* nt, const std::string& path) {
   return ok;
 }
 
+GpuHandles gpu_handles() { return {g_dev, g_queue}; }
 uint32_t gpu_eye_width() { return g_eye[0].w; }
 
 void* gpu_list_begin() { return g_ring_ok ? g_ring.begin() : nullptr; }
