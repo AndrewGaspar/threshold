@@ -52,17 +52,14 @@ if [[ $HOST == local ]]; then   # the guard, on the lab machine
   X() { "$@"; }
   put() { cp "$1" "$HOME/$2"; }
 else
-  M=(--machine "$HOST")
-  R() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" nice -n19 bash -s -- "$@"; }   # script on stdin
-  X() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "$@"; }
-  put() { scp -q "$1" "$HOST:$2"; }
+  M=(--machine "$HOST"); . "$(dirname "$SELF")/net"
 fi
-Q() { quiver "${M[@]}" lab "$@"; }
+[[ $HOST != local ]] || Q() { quiver lab "$@"; }
 say() { echo "[$(date +%T)] $*"; }
 live() {
-  local a i
-  for i in 1 2 3; do a=$(R "$GD" <<<'if [[ -e $1/out/ABORT ]]; then echo "ABORTED: $(cat "$1/out/ABORT")"; elif kill -0 "$(cat "$1/out/guard.pid")"; then echo fine; else echo "ABORTED: the guard is not running"; fi' 2>/dev/null) && break; sleep 3; done
-  R "$GD" <<<'cat "$1/out/WARN"' 2>/dev/null || true
+  local a
+  a=$(R "$GD" <<<'if [[ -e $1/out/ABORT ]]; then echo "ABORTED: $(cat "$1/out/ABORT")"; elif kill -0 "$(cat "$1/out/guard.pid")"; then echo fine; else echo "ABORTED: the guard is not running"; fi') || a=   # waits out a dropped connection (net)
+  [[ -z $a ]] || R "$GD" <<<'cat "$1/out/WARN" 2>/dev/null' || true
   [[ $a == fine ]] || { say "${a:-no answer from $HOST: nothing done, try again}"; exit 1; }
 }
 # Two sources: programs on the GPU, and Quiver's own record. An answer we can't read counts as playing.

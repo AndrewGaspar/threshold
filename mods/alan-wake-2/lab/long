@@ -12,7 +12,7 @@ set -euo pipefail
 SELF=$(realpath "$0"); L=$(dirname "$SELF"); cd "$L/../../.."
 export INSTANCE=${INSTANCE:-overlap-long} PROTON=${PROTON:-GE-Proton11-12-hypxr-aw2} NOFSYNC= SYNC=ntsync QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
 export OUT=${OUT:-$PWD/build/slot}; mkdir -p "$OUT"; S=${SLOT:-$L/slot}; U=${TICK:-1}   # TICK=0: no waiting, for the test
-Q() { quiver --machine rayblaster lab "$@"; }
+HOST=rayblaster; . "$L/net"
 nap() { sleep "$(( $1 * U ))"; }
 pic() { Q shot "$INSTANCE" "$OUT/$1.png" --settle 0 >/dev/null; }
 folder() { Q logs "$INSTANCE" 2>/dev/null | grep -oE '/[^ ]*rayblaster[^ ]*' | head -1 | sed 's|/overlap.log$||'; }

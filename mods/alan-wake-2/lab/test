@@ -32,7 +32,7 @@ S
 cat >"$T/bin/scp" <<'S'
 #!/usr/bin/env bash
 f() { [[ $1 == *:* ]] && echo "$HOME/${1#*:}" || echo "$1"; }
-[[ $1 == -q ]] && shift; mkdir -p "$(dirname "$(f "$2")")"; cp "$(f "$1")" "$(f "$2")"
+while [[ $1 == -* ]]; do [[ $1 == -o ]] && shift; shift; done; mkdir -p "$(dirname "$(f "$2")")"; cp "$(f "$1")" "$(f "$2")"
 S
 chmod +x "$T"/bin/*; export T PATH=$T/bin:$PATH OUT=$T/out HOME=$T/home
 mkdir -p "$HOME/Games/quiver-lab/instances/overlap" "$T/mod"; echo x >"$T/mod/dxgi.dll"
@@ -56,6 +56,9 @@ ok "a hang: evidence, then down" 'grep -q "nothing presented" "$G/ABORT" && ls "
 reset; cp "$T/dark.png" "$T/screen.png"; guard 25; ok "a black screen is only a warning" '[[ ! -e $G/ABORT ]] && grep -q "black screen" "$G/WARN"'
 reset; LIFE=4 guard 20; ok "its time is limited" 'grep -q "4 s are over" "$G/ABORT" && grep -q "lab down" "$T/calls"'
 echo x >"$G/ABORT"; ok "a step after that refuses" '! "$L/slot" live >"$T/l.log" && grep -q "ABORTED: x" "$T/l.log"'
+export NET_S=6 NET_NAP=1
+reset; touch "$T/nonet"; ( sleep 4; rm "$T/nonet" ) & "$L/slot" key Return >"$T/l.log" 2>&1; r=$?
+ok "a dropped connection is waited out, the step goes on, the key is sent once" '(( r == 0 )) && grep -q "back after" "$T/l.log" && [[ $(grep -c "lab key" "$T/calls") == 1 ]] && ! grep -qE "lab (down|kill)" "$T/calls"'
 reset; touch "$T/nonet"; ok "a step without the network refuses" '! "$L/slot" key Return >"$T/l.log" && grep -q "no answer" "$T/l.log"'; rm "$T/nonet"
 ok "and goes on when it is back" '"$L/slot" live >/dev/null'
 

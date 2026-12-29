@@ -1,0 +1,44 @@
+# Sourced by slot and long on the laptop: the lab machine over a connection that sometimes drops for minutes. A drop is waited out
+# (NET_S, 6 minutes) and isn't a failed check. The guard over there needs none of this. Needs HOST.
+NET_S=${NET_S:-360}
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$HOST")
+net() {   # 0 at once if it answers, 0 after a wait, 1 when it stayed away
+  local t=$SECONDS
+  timeout 20 "${SSH[@]}" true </dev/null 2>/dev/null && return 0
+  echo "[$(date +%T)] no connection to $HOST: waiting up to $NET_S s; the guard there goes on by itself" >&2
+  while (( SECONDS - t < NET_S )); do
+    sleep "${NET_NAP:-5}"
+    timeout 20 "${SSH[@]}" true </dev/null 2>/dev/null && { echo "[$(date +%T)] back after $((SECONDS - t)) s" >&2; return 0; }
+  done
+  echo "[$(date +%T)] NO CONNECTION for $NET_S s" >&2; return 1
+}
+overssh() {   # over ssh, again after a drop (255 is ssh's own failure)
+  local r
+  while :; do
+    r=0; "${SSH[@]}" "$@" || r=$?
+    (( r == 255 )) || return $r
+    net || return 255
+  done
+}
+R() {      # the script on stdin, kept for the next try
+  local in r; in=$(cat; echo x)
+  while :; do
+    r=0; "${SSH[@]}" nice -n19 bash -s -- "$@" < <(printf %s "${in%x}") || r=$?
+    (( r == 255 )) || return $r
+    net || return 255
+  done
+}
+X() { overssh "$@" </dev/null; }
+put() { local i; for i in 1 2 3; do scp -q -o BatchMode=yes -o ConnectTimeout=10 "$1" "$HOST:$2" && return; net || return 1; done; return 1; }
+Q() {   # quiver's lab there. What was typed or clicked, and a launch, are never sent twice: it may have arrived.
+  local r=0 s=90 o; case $1 in launch|create|up|down|rm) s=600;; esac
+  o=$(mktemp); timeout $s quiver --machine "$HOST" lab "$@" >"$o" || r=$?
+  if (( r != 0 )) && ! timeout 20 "${SSH[@]}" true </dev/null 2>/dev/null; then
+    net || { rm -f "$o"; return 1; }
+    case $1 in
+    key|click|mouse|launch|create) echo "[$(date +%T)] 'lab $1' met a dropped connection and isn't repeated: look at the picture" >&2; [[ $1 != launch && $1 != create ]] && r=0 ;;
+    *) r=0; timeout $s quiver --machine "$HOST" lab "$@" >"$o" || r=$? ;;
+    esac
+  fi
+  cat "$o"; rm -f "$o"; return $r
+}
