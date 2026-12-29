@@ -497,9 +497,9 @@ Since the laptop freeze (below) the design is (branch `wip/stereo-ui-pause-fix`)
   counts these frames. In `full` / `sbs` nothing changes: the capture is the left eye only, so that background goes flat.
   Verified (laptop `control` r65, 1920x1080 to 1680x1050 windowed, 2x FG, screenshots): one picture per half, the menu in both, `bg_wide`
   rising; after resuming the world is right, and the next pause uses our copy again. Changing back to the old size in the same pause was not tried.
-- **A darker strip at the right eye's left edge (fixed, `ui_clip`; not run in the game yet).** At 1680x1050 the left 48 pixels
+- **A darker strip at the right eye's left edge (fixed, `ui_clip`).** At 1680x1050 the left 48 pixels
   of the right eye's paused picture were dimmed twice (0.6 x 0.6, live r65), with the resized background and in a fresh
-  pause alike. Cause (static, and the numbers agree; the layer's size at 1680x1050 was not read live): Coherent rounds its
+  pause alike. Cause (static; layer size live, r67: 1728x1088): Coherent rounds its
   full-screen layers up to 64 px (live logs: 1920x1088 for 1920x1080), so 1680 gives 1728, 48 px more than the eye. The UI
   backend (ui+0x32080) draws them into the side-by-side texture with the whole target as viewport (live: 3840x1080), and as scissor when
   the UI asks for none (opcode 10, static), so the left copy ran on into the right half. The right copy's excess falls outside the texture.
@@ -507,6 +507,8 @@ Since the laptop freeze (below) the design is (branch `wip/stereo-ui-pause-fix`)
   offscreen layers are left alone). This also holds for any other UI that reaches past the picture's edge.
   The texture is the same in `full`, `sbs` and `hsbs`, so the fault and the fix are too; `hsbs` halves the strip's width on screen.
   Expected excess without the fix (width rounded up to 64): 1280, 1600, 1920, 2560, 3840: 0; 3440: 16; 1440: 32; 1366: 42; 1680: 48.
+  Verified (laptop `control` r67, paused, the texture with `ui_clip` 1 against 0): the only columns that differ are the right eye's first 48 at
+  1680x1050, 32 at 1440x900 and 42 at 1366x768 (0.60 of the brightness without the fix), none at 1920x1080. 3440 and `full` / `sbs` on screen were not run.
   `ui_clip = 0` (dev, live) is the old behaviour; `stereo status` `ui.clip_draws` counts; `stereo grab sbs 0 TAG` saves the texture.
 - Brightness: the copy is the pre-gamma frame and the engine's background was the back buffer. The
   pause dims the wall to 0.600 (`full`, r21) / 0.599 (`hsbs`, r19) of the world's brightness, as the
@@ -1034,21 +1036,33 @@ call, so both take the same step. `flare_replay = 0` (dev, live) is the old beha
 the left only; with 3D off, at rest and after a camera turn, it looks as in 3D. Camera turned three times so the lamp passes at Jesse's head
 (`stereo flares 900`, dev: each flare's brightness per eye, to the log): both eyes follow the same curve, nothing sticks.
 
-**One visibility result per pair (`flare_share`; not run in the game yet).** While a flare was partly hidden or fading, single pairs
-differed between the eyes by one sample of the ring (0.25 to 0.33 of full brightness), never two pairs in a row (r65).
-Cause (static; that it explains the measured pairs is inferred): each flare has two occlusion queries, visible pixels (+0x90) and all pixels (+0x98), each with one result
-and at most one draw in flight. Every world render polls them (+0x1ab9f0) and draws a query again, with its own camera and depth, once
-the last result is in. So a result can arrive between the two eyes' renders, and it belongs to whichever eye drew it.
+**Another flare's result in one eye (fixed).** While a flare was partly hidden, single pairs differed between the eyes by one sample
+of the ring (0.25 to 0.33 of full brightness, r65). Each flare has two occlusion queries, visible pixels (+0x90) and all pixels
+(+0x98), each with one result and at most one draw in flight. Every world render polls them (+0x1ab9f0) and draws a query again
+once the last result is in. Cause (static, d3d): a query keeps its slot in a query heap, and `getData` (d3d+0x40380) calls it finished when
+the heap's fence value is reached, but that value is only written when the frame's queries are resolved (d3d+0x3fac0). The right eye polled a query the
+left eye had drawn in the same update, before that: the heap still had the value of its last use, so it got what an older query had left in
+the slot, often another flare's (live r67: the lamp's flare, 14/14 visible in 2D, read 0/12 or 4/30). In mono a query is polled one
+frame after its draw at the earliest. Fix: the right eye does not poll a query that the left eye drew in this pair
+(all occlusion queries; `stereo status` `flares.early` counts).
+Live (r68, quarry, four headings): each flare's counts are in the same range as with 3D off, in both eyes.
 
-Letting only the left eye draw the queries would lose a light that only the right eye sees (at the picture's edge, past a
-near object): its left count is 0, so it would show in neither eye. Without that, the timing alone decides which eye draws.
-Instead the eyes take turns to draw (an eye whose turn does not come is passed over after 2 pairs), each eye's last result is
-kept (used for up to 16 pairs), and at the left eye's `FlareEngine` call one eye's results are chosen for both: the eye with more
-visible pixels, then with more in all. A light that either eye sees shows in both. Each eye's result is renewed
-half as often as the engine's one was, so a flare may go out a few pairs later than in 2D. Both calls read the chosen numbers from +0xf4; the
-engine's own are put back after each. Other occlusion queries and renders outside a pair are untouched. `flare_share = 0` (dev, live) is the old behaviour.
-`stereo status` `flares`: `drawn` (per eye), `one_eye` (flare-pairs that only one eye saw). `stereo flares N` adds
-each eye's own `visible/total` pixels (left|right, -1: no recent result).
+**One visibility result per pair (`flare_share`).** A result belongs to the eye that drew the query, and the timing decides which one that is. Letting
+only the left eye draw them would lose a light that only the right eye sees (left count 0). Live (r68): turning the lamp behind Jesse's head, one
+flare is seen by the right eye only at -127 degrees, by neither at -126, by the left only at -125. So the eyes take turns
+to draw (an eye whose turn does not come is passed over after 2 pairs), each eye's last result is kept (used for up to 16 pairs), and at the
+left eye's `FlareEngine` call one eye's results are chosen for both: the eye with more visible pixels, then with more in all. Both calls
+read the chosen numbers from +0xf4; the engine's own are put back after each. `flare_share = 0` (dev, live) turns only this off (not run with the fix above).
+`stereo status` `flares`: `drawn` (per eye), `one_eye` (flare-pairs that only one eye saw). `stereo flares N` logs each eye's own
+`visible/total` pixels (left|right, -1: no recent result), the heading and the time; with 3D off the engine's (`m`), without sharing too (`e`).
+
+**Verified (laptop `control` r68, 1920x1080, `hsbs`, 2x FG, no GPU lock):** left = right in all of about 14,900 logged flare-pairs, but for the 5 of the pair in which the
+log was switched on (its left half was not logged). Flares seen by one eye are lit in both (screenshot at -127).
+Reappearing takes as many updates as with 3D off. Going dark after the lamp is covered (8 turns each): 6 to 9 updates with 3D off (93 to 141 ms at 16 ms per update),
+9 to 11 in 3D (257 to 324 ms at 30 ms): about 3 updates later, because each eye's result is renewed half as often; the rest is the lower frame rate.
+One turn took 29: the right eye did still see the lamp for most of them.
+
+**Open.** A few flares are in one eye's list only (97 of 25,500 more in the right eye's, r67); not looked at, and the comparison above skips them.
 
 ## Left eye only: GfxGraph effects (fixed, `gfxgraph_replay`, `gfxgraph_declare`)
 

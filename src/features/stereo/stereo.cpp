@@ -395,6 +395,12 @@ struct FlareQuery {
   } eye[2];
 };
 std::mutex g_fqmu;  // the poll may run on a job thread
+// The queries the left eye drew in this pair. The right eye must not poll them: until the frame's queries are resolved, their
+// heap still has the fence value of its last use, so getData calls them finished and returns what an older
+// query left in that slot (d3d+0x40380 / +0x3ff40, static). Mono polls a query at the earliest one frame after its draw.
+std::vector<void*> g_queries_left;
+uint64_t g_queries_left_pair = 0;
+std::atomic<uint64_t> g_n_query_early{0};
 std::vector<FlareQuery> g_flare_queries;
 std::atomic<uint64_t> g_n_flare_drawn[2], g_n_flare_one_eye{0};
 constexpr uint64_t kFlareResultPairs = 16;  // an eye's result older than this is not used
@@ -404,12 +410,20 @@ FlareQuery* flare_query(void* q) {  // g_fqmu held
   return nullptr;
 }
 bool __fastcall hk_queryPoll(void* q) {
-  if (!g_flare_share.load(std::memory_order_relaxed)) return o_queryPoll(q);
   std::lock_guard lk(g_fqmu);
-  FlareQuery* e = flare_query(q);
-  if (!e) return o_queryPoll(q);
   int ph = g_vis_phase.load(std::memory_order_relaxed);
   bool eye = ph == 1 || ph == 2;
+  if (g_queries_left_pair != g_pair_seq) g_queries_left.clear(), g_queries_left_pair = g_pair_seq;
+  if (ph == 2 && std::find(g_queries_left.begin(), g_queries_left.end(), q) != g_queries_left.end()) {
+    g_n_query_early++;
+    return false;
+  }
+  FlareQuery* e = g_flare_share.load(std::memory_order_relaxed) ? flare_query(q) : nullptr;
+  if (!e) {
+    bool draw = o_queryPoll(q);
+    if (draw && ph == 1) g_queries_left.push_back(q);
+    return draw;
+  }
   // The other eye's turn, unless it has not come for it (never a query that nobody draws).
   bool turn = !eye || e->last != ph || (e->waiting && g_pair_seq - e->waiting > 2);
   bool was = at<uint8_t>(q, kQueryInFlight) != 0;
@@ -430,6 +444,7 @@ bool __fastcall hk_queryPoll(void* q) {
     return false;
   }
   if (draw) e->drawn_by = eye ? ph : 0;
+  if (draw && ph == 1) g_queries_left.push_back(q);
   // A turn is also over when the engine does not draw (its box crosses the near plane).
   if (eye && turn && (draw || !at<uint8_t>(q, kQueryInFlight))) {
     e->last = ph;
@@ -478,6 +493,7 @@ float flare_level(uint8_t* f) {
   return (3 * a * a - 2 * a * a * a) * sum / float(n);
 }
 std::atomic<int> g_flare_log{0};
+double g_flare_yaw = 0;  // the camera's heading (degrees, as `where` reports it), for that log
 std::vector<FlareState> g_flare_saved;  // renderer thread
 uint64_t g_flare_pair = 0;              // the pair they belong to
 std::atomic<uint64_t> g_n_flares[3], g_n_flare_replays{0};
@@ -539,8 +555,21 @@ void __fastcall hk_flareEngine(void* eng, void* a2, void* list) {
   o_flareEngine(eng, a2, list);
   for (size_t i = put.size(); i-- > 0;)
     if (at<uint32_t>(put[i].q, kQueryPixels) == put[i].use) at<uint32_t>(put[i].q, kQueryPixels) = put[i].was;
-  if (ph == 0 || g_flare_log.load(std::memory_order_relaxed) <= 0) return;
+  if (g_flare_log.load(std::memory_order_relaxed) <= 0) return;
   std::string line;
+  if (ph == 0) {  // 3D off: the engine's own, for comparison
+    for (uint32_t i = 0; i < l.count; i++) {
+      uint8_t* f = l.data[i];
+      float v = flare_level(f);
+      uint32_t n[2] = {at<uint32_t>(at<void*>(f, kFlareQueryVisible), kQueryPixels), at<uint32_t>(at<void*>(f, kFlareQueryTotal), kQueryPixels)};
+      char b[96];
+      snprintf(b, sizeof b, " %p %.4f %.4f m%u/%u", (void*)f, v, v, n[0], n[1]);
+      line += b;
+    }
+    TH_LOG("flares mono %llu @%.2f %llu:%s", (unsigned long long)present_frame(), g_flare_yaw, (unsigned long long)GetTickCount64(), line.c_str());
+    g_flare_log--;
+    return;
+  }
   for (uint32_t i = 0; i < l.count; i++) {
     float v = flare_level(l.data[i]);
     for (auto& s : g_flare_saved) {
@@ -548,14 +577,17 @@ void __fastcall hk_flareEngine(void* eng, void* a2, void* list) {
       if (ph == 1) s.left = v;
       else if (v > 0 || s.left > 0) {
         char b[160];
-        snprintf(b, sizeof b, " %p %.4f %.4f %s", s.flare, s.left, v, s.note.empty() ? "-" : s.note.c_str());
+        char raw[32];  // without flare_share: the engine's own result
+        snprintf(raw, sizeof raw, "e%u/%u", at<uint32_t>(at<void*>(l.data[i], kFlareQueryVisible), kQueryPixels),
+                 at<uint32_t>(at<void*>(l.data[i], kFlareQueryTotal), kQueryPixels));
+        snprintf(b, sizeof b, " %p %.4f %.4f %s", s.flare, s.left, v, s.note.empty() ? raw : s.note.c_str());
         line += b;
       }
       break;
     }
   }
   if (ph != 2) return;
-  TH_LOG("flares pair %llu:%s", (unsigned long long)g_pair_seq, line.c_str());
+  TH_LOG("flares pair %llu @%.2f %llu:%s", (unsigned long long)g_pair_seq, g_flare_yaw, (unsigned long long)GetTickCount64(), line.c_str());
   g_flare_log--;
 }
 
@@ -1342,6 +1374,10 @@ void __fastcall hk_renderWorld(void* r, const void* view, void* a3, void* a4, vo
   g_renderer = r;
   ui_pair_rendered();  // any world render: the pause background (ui.cpp) ends
   g_n_worlds++;
+  if (g_flare_log.load(std::memory_order_relaxed) > 0) {
+    const double* m = reinterpret_cast<const double*>(static_cast<const uint8_t*>(view) + kMViewToWorld);
+    g_flare_yaw = std::atan2(m[6], m[8]) * 57.29577951308232;
+  }
   int nth = g_worlds_this_frame++;
   Params p = params();
   if (census_on()) {
@@ -1750,7 +1786,7 @@ std::string status_json() {
   snprintf(cb, sizeof cb,
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
            "\"cinematic\":%s,\"cinematic_why\":%d,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
-           "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu,\"share\":%s,\"drawn\":[%llu,%llu],\"one_eye\":%llu},"
+           "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu,\"share\":%s,\"drawn\":[%llu,%llu],\"one_eye\":%llu,\"early\":%llu},"
            "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
            g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_cine_why.load(), g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
@@ -1761,6 +1797,7 @@ std::string status_json() {
            (unsigned long long)g_n_flare_replays.load(),
            o_queryPoll && g_flare_share.load() ? "true" : "false", (unsigned long long)g_n_flare_drawn[0].load(),
            (unsigned long long)g_n_flare_drawn[1].load(), (unsigned long long)g_n_flare_one_eye.load(),
+           (unsigned long long)g_n_query_early.load(),
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
            (unsigned long long)g_n_dejitter_odd.load(), (unsigned long long)g_n_upscale.load(),
            g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1);
