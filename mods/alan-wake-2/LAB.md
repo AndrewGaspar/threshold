@@ -427,13 +427,28 @@ Three starts, no black screen like r12's: swapchain after 28, 44 and 38 s, pause
 pointer too deep: `gs:58` is the list of blocks and its first entry the exe's block, which the game uses directly (0x2025567). We took that block's first word, zero, as the block, and read its ready flag at +0x70. No test ran that file.
 Fixed in the build after r16, **not run in the game yet**; `test/engine_test.cpp` runs the real `picture_engine.cpp` under Wine and crashes with the old line put back.
 
-## Next launch: e, flicker, fog (not run yet)
+## Results: e, flicker, fog, r17, 2026-12-29 07:16-07:41 [live]
 
-One launch, about 10 minutes, after Aberrant's. `MOD=$PWD/build/alan-wake-2/mod`, output hsbs.
+Build 9f0c112, output hsbs, otherwise as r14. No fault in the log, no Xid or NVRM line. The laptop's link to rayblaster dropped again and again and its session was killed once (07:27), so the run stood still for minutes at a time, and from 07:35 a script on
+rayblaster itself did the steps. The guard was gone from 07:27 to 07:30 and often had no answer after that.
 
-1. Office save, camera still. One eye: `slot opt mode=left pair=0`, `slot tape one-l`; `stage=c pair=1`, `tape c-l`; `stage=d`, `tape d-l`; `mode=right`, `tape d-r`; `pair=0`, `tape one-r`. Wait 5 s after each switch.
-2. `slot stage e`; `pair=0` / `pair=1` and `mode=off` / `mode=left` several times; pause menu; walk for 3 minutes; `slot pair NAME packed` somewhere empty.
-3. Fog: a spot with visible fog and no turning lamp. `tape` with `pair=0` in each eye, then at e: the fog in each half against the same eye alone.
-4. `lab/flicker TAPES`, `--halves` for e. "back" counts changes undone in the next frame. Pass for d: like `pair=0` in the same spot.
+- **Stage e works.** About 17,600 updates with both eyes in one picture (4.9 minutes), 2,445 with one picture twice (menu, video, loading), failed 0, 60 updates/s. Left eye in the left half, right in the right, squeezed and not cut off, HUD and pause menu in both.
+  Switched ten times (`pair`, `mode`, `stage`), pause menu, about two minutes of walking and turning, one load of another save.
+- **With `pair=0` at stage e the picture is the game's own**, not packed.
+- **Flicker at d: none** beyond one-eye mode. 30 consecutive frames each, office, camera still, right half of the view (`lab/flicker`, change undone in the next frame, of 255):
 
-`slot tape` uses the mod's lab verb `frames` (`src/tape.cpp`): it copies each back buffer just before the present and writes the file at the end. Tested on a real device under Wine (`test/tape_test.cpp`), not in the game.
+| | step | back | worst |
+|---|---|---|---|
+| left, one render | 0.058 | 0.014 | 0.087 |
+| left, c | 0.063 | 0.014 | 0.093 |
+| left, d | 0.060 | 0.013 | 0.090 |
+| right, one render | 0.082 | 0.014 | 0.082 |
+| right, d | 0.061 | 0.014 | 0.093 |
+
+  At e the halves gave 0.015 and 0.016. This says nothing about shadows in motion, and c shows no flicker here either, so the scene doesn't show what d was made for.
+- **Bug: the eye rendered last lacks two effects.** In the Lake House save the wavering distortion of the picture and the glow around the lamp are in the half rendered first only: the right with `mode=left`, the left with `mode=right`. One-eye mode has both. So they
+  follow the order, not the eye. **It was probably already so in r14 at c**: the shown eye lacked the distortion that `pair=0` had. "Like the one-render reference" above holds for the office only.
+- **The shared fog volume isn't visibly off.** Mean level of the half rendered first against the other, same frames, away from the lamp: 0.97 to 1.07 in two places, 1.07 and 1.17 in one nearer the glow. At the lamp 1.24 and 1.55, which includes the missing glow. A dark corner at the right, inside the
+  distortion, gave 1.4 to 1.5. Nearby fog while moving wasn't looked at.
+
+Still open: `output=sbs`, depth of field in a cutscene, frame rate without the 60 Hz limit.

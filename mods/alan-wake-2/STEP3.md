@@ -1,4 +1,4 @@
-# Overlap step 3: both eyes in one frame (stages 0 to d have run in the game, e hasn't)
+# Overlap step 3: both eyes in one frame (all stages have run in the game; one bug open)
 
 2026-12-28. Continues the [feasibility note](../../games/alan-wake-2/feasibility.md), same build (Epic 1.2.11), RVAs in `AlanWake2.exe`.
 **Everything here is static analysis** (disassembly and decompilation) unless marked [inference]. Lab results are in [LAB.md](LAB.md).
@@ -109,7 +109,7 @@ A cross-check: when a frame has no world render, the frame function (0x223b870, 
 | Reset flag from begin | Yes, 0x3b6f3cb |
 | Settings-changed flag | Yes, 0x3b6f7e7. 0x3b6ff45 (resolution) is safe: it leaves the previous camera invalid until the end call, which counts as a cut |
 | SSAO textures by frame number | Not by frame number: swapped once per render at `RI+0x438` (Per-eye state) |
-| Effect command lists emptied by the render | Not at these places: the virtual calls on `RI+0xe0` and `RI+0xe8` in 0x223bf80 are shadow slots, safe twice (next section) |
+| Effect command lists emptied by the render | **Probably somewhere** (r17: distortion and lamp glow only in the first render; place not found). Not at these places: the virtual calls on `RI+0xe0` and `RI+0xe8` in 0x223bf80 are shadow slots, safe twice (next section) |
 
 Also stepping twice, both in 0x223bf80: the free lists of the ray-tracing builder (0x227d790) and nine id pools (0x22f54e0, `RI+0x248` to `+0x280` and `+0xd8`). An id freed by this update could be reused one render early [inference].
 Mesh streaming (`RI+0x1e8`, 0x22dab10) doesn't start again while its jobs run. The last render also decides which picture the HUD is drawn on (`RI+0x448`, set in 0x223bf80): the right eye's.
@@ -148,7 +148,7 @@ All static. This is Aberrant's way (`mods/resonant/src/pair.cpp`): exchange poin
 
 ## Both eyes in one picture (stage e)
 
-Static, and **unverified in the game**: r16 crashed before its first drawing (LAB.md; fixed since). `src/picture.{h,cpp}` holds the order (host test `test/picture_test.cpp`), `src/picture_engine.cpp` the engine's functions (`test/engine_test.cpp`). `test/run` runs all tests.
+Works in the game with hsbs (r17, [LAB.md](LAB.md)); sbs hasn't run. `src/picture.{h,cpp}` holds the order (host test `test/picture_test.cpp`), `src/picture_engine.cpp` the engine's functions (`test/engine_test.cpp`). `test/run` runs all tests.
 
 - Each world render leaves its finished picture at `RI+0x448` (0x223bf80), a texture of the pool at 0x38a6f90, and gives it back at once. The next render would get the same one. So the pool's in-use byte is set after each render, under
   the pool's lock, and cleared by its own release (0x22271d0) after the end of the frame.
@@ -166,8 +166,7 @@ block ourselves, and got it wrong (r16). Taken over: the scissor is set with the
 jumping to 0x2040900 (context, D3D12 viewport), where all viewports of the engine end up, which starts with `mov r11, rsp; sub rsp, 0xf8`. The hook is there. Because of the jump the return address is still that of the end's one call (0x2239c0e),
 so exactly that viewport is doubled, with its scissor, and only while a wide picture is shown.
 
-Open until it has run: whether copy.rfx samples by position in the viewport (else the squeeze is wrong), whether Streamline accepts the wider back buffer, and the pause menu's frozen background (`RI+0x430`), which is made from the shown
-eye and drawn on it only. The composition uses Northlight's own calls, so little of it can be shared; the halves come from `src/stereo_common/output.h`.
+The copy squeezes correctly (r17). Open: whether Streamline accepts the wider back buffer (sbs), and which eye the pause menu's frozen background (`RI+0x430`) shows; both halves had one. The composition uses Northlight's own calls, so little of it can be shared; the halves come from `src/stereo_common/output.h`.
 
 ## From play in Control
 
@@ -193,3 +192,8 @@ The person playing Control reported two things in cutscenes. Both probably apply
   `stereo_common/view.h`.
 - 0x223bbe0 isn't the start of the frame's setup: it only takes GPU captures.
 - The 24-byte signatures there are not unique (0x223b870's matches 138 places). Use those in `src/engine.cpp`: each matches once in `.text`.
+
+## Open bug: effects that only the first render draws
+
+Seen in r17 (and r14 in hindsight): the wavering distortion and the glow around a lamp are missing from the second render. Aberrant met both kinds in its game: lists of effect commands that the first render empties (put back before the second: `Effects` in its
+`src/pair.cpp`), and lens flares whose occlusion query the first render uses up. The same causes are likely here [inference]; the places in `AlanWake2.exe` have to be found. Test: the Lake House save, both halves of one frame, `mode=left` and `right`.
