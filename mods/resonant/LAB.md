@@ -193,11 +193,11 @@ geometry is right and there was no Xid.
 
 # Step 4: the ten-minute session
 
-**Status: main session run; `new` failed once (no depth), its second try had depth but was cut short, and the third passed but for the parts named open below. Then `full`, `perf` and `hdr`.** Wait for the GO. The rules at the top hold.
+**Status: main session run; `new` failed once (no depth), its second try had depth but was cut short, the third passed, and the fourth launch and `hdr` ran. Left: the black left eye at one cut (below), `full` and `perf`.** Wait for the GO. The rules at the top hold.
 `lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
 picture tests on made-up pictures.
 
-## Next launch: `new`, what is left (planned, not run)
+## The fourth launch and `hdr`: the plan (run, results below)
 
 20 minutes at most, half side-by-side, 1920x1080, a frozen package (`MOD=`). Wait for the GO. Every step was rehearsed with `lab/rehearse`, against
 stand-ins for `quiver` and `ssh`; none has met the game. `P=mods/resonant/lab/session`; a look at a picture before each menu key.
@@ -234,6 +234,31 @@ Not `+hyprland` for this one: Quiver's `design/LAB.md` records a hung GPU (Xid 1
 winewayland and HDR. So the lab can't show how that combination behaves with the mod. Rehearsed with `HDR=1 lab/rehearse`.
 
 The recording must start before New Game is confirmed. 3D has to have been on once in the launch, or the mod counts no pictures.
+
+## Results of `new`, fourth launch, and `hdr` (2026-12-29, 14:16 to 14:33, two launches, build f5a13d5)
+
+GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, gamescope, the person's picture settings but for what
+`settings` changes. No Xid, no `NVRM` line, no fault, no stall report. Another session read 43 GB from the disks from about 14:25 to 14:33.
+
+| Part | Result | |
+|---|---|---|
+| depth, `effects_once = 0` | 92 % of 135 tiles shifted, both halves right | measured |
+| depth, `effects_once = 1` | kept (89 % of 141 tiles) | measured |
+| what the new rule holds | **2 of 68 commands**; the other 66 are kept. Harmless and close to useless: stays off | log |
+| effect speed | **can't tell**: 9 moving tiles, no usable fit away from the edge of the range. Nothing in the corridor moves steadily enough; ability 3's glow is too faint | measured |
+| a light one eye sees | `one-eye` stopped at 27 px: 2 lights per pair in one eye's queries only. Four pictures: lamp, its glow and the bright doorway look the same in both halves (means within 4 %). No fault seen | measured, by eye |
+| camera lock | middle button: nothing changes without an enemy | by eye |
+| the ~0.75 s stop at a cut | **not seen again**: the opening scene once in 2D and once in 3D, no picture later than 300 ms in either. The 3D run fell into the disk reads. Why it happened in the first try stays open | log |
+| **a black left eye** | at the cut from the opening scene to play, **the left half is fully black (0 everywhere) while the right one already shows the room**: caught in both 3D runs; the next picture, about 1 s later, is right in both. In 2D the game was fully black at about that moment (one picture). So probably the left eye shows what the game shows, and the right one misses the black. `undrawn` is 0 and there was no pause in the presents | measured; the reading is inferred |
+| `hdr` at 3840x2160 | swapchain A2B10G10R10, HDR10 PQ, gamescope sees HDR. All 966 draws the HDR way; each half is the whole picture (0.98 alike), as bright as in 2D (40 and 40 of 255, tone-mapped), 89 % of 137 tiles shifted; peak 1097 nits, 0.1 % above 203. No repeat in SDR needed | measured |
+| graphics memory | 12.4 GB in use on the whole card at 3840x2160 with 3D on (3.9 GB before the first launch) | measured |
+
+**The black left eye, so far.** Probably not the HUD's composite (`0x353e3c0`): it only reads and runs in both calls [S]. A guess, not
+established: something that blacks out the picture is used up by the first call or skipped in the second, as in section 13 of
+feasibility.md. The mod itself skips the UI paint, both video steps and the transform stores there. To find it: the same cut again
+with those skips switched off one by one. Other fades (falls, deaths, scene ends) weren't checked for it.
+
+Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 

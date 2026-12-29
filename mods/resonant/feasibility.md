@@ -400,7 +400,7 @@ stage that ran in the game. Null textures are safe there: the engine makes the m
 | effect graphs (the first list of `GfxGraphEngine`) | yes: dispatches, swaps, and drawing on top of the last frame's picture | nothing: leaving the steps out broke the picture (below) |
 | lens flares and their occlusion queries | yes | below |
 
-**Effect steps** (`effects.cpp`, `effects_once`): **off, until the rule below has been seen in the game.** The first rule judged a command by what it
+**Effect steps** (`effects.cpp`, `effects_once`): **off: the rule below, seen in the game, is harmless but holds only 2 of 68 commands (LAB.md, fourth launch).** The first rule judged a command by what it
 writes. In the game it left out 32 commands per pair in every scene, and both halves showed the first eye; with it off there is depth [L].
 
 Why, from the code [S]; which of the 32 it was in the game isn't known, since their list wasn't logged:
@@ -470,7 +470,7 @@ All [S]. Neither has been run with the mod.
 |---|---|---|
 | the game's frame generation: DLSS (any multiplier, dynamic) and FSR | **refused in 3D** | half side-by-side: one call, the game's own full picture, no halves, no window tag, one log line. Full side-by-side: the swapchain is twice as wide from launch, so there is no "own picture": **the mod keeps frame generation off** (below), at launch and when it is switched on later, and 3D goes on. One log line |
 | Ray Reconstruction, ray tracing, path tracing | **refused in 3D** | one call, its picture in both halves |
-| HDR output | **passed through, not tested** | the pair is drawn into its halves by the game's own HDR drawing (`0x3085040`) |
+| HDR output | **passed through, seen right at 3840x2160 under gamescope** | the pair is drawn into its halves by the game's own HDR drawing (`0x3085040`) |
 | Reflex, DLSS Super Resolution, DLAA | passed through | DLSS with one viewport per eye |
 
 **Why frame generation can't take our picture.** Streamline has one viewport handle for it. The game tags depth, motion vectors,
@@ -494,9 +494,8 @@ It would take either tags and options per half, or inserting generated frames ou
   or tool adds after present (such as NVIDIA Smooth Motion), which sees two halves as one picture.
 
 **HDR.** End takes the HDR path when the output's flag is on (`0x1d85070`). It binds the back buffer, sets the viewport and draws one full-screen
-pass; the pair hooks that call as they do the two SDR ones, and the HUD was drawn earlier, in the same graph. Not known: whether that
-shader works out positions from the pixel (then a half would show half the picture) and whether the display's 3D mode takes HDR.
-`session hdr` shows both.
+pass; the pair hooks that call as they do the two SDR ones, and the HUD was drawn earlier, in the same graph. Each half holds the
+whole picture [L]. Not known: whether the display's 3D mode takes HDR.
 
 **When end draws nothing.** With SDR, a gamma setting of exactly 1 (`0x5cf9d00`) and the final colour already being the back
 buffer, end skips its draw (`0x3012220`). There would be no halves. Not seen; if it happens ten times running, 3D stops

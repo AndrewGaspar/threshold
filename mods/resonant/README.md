@@ -8,7 +8,7 @@ In the game's display settings:
 
 - **DLSS on** as the upscaler, any quality. With FSR the picture is noisy in 3D.
 - **Off:** path tracing, ray tracing, Ray Reconstruction, frame generation. With any of them on you get the normal flat picture, and `aberrant.log` says which one it was.
-- **HDR off for 3D for now**: HDR in 3D hasn't been tried in the game. This is not a cure for the hang described next.
+- **HDR off for 3D for now**: HDR in 3D has only had a short test in a test setup (3840x2160, where it looked right), not on a real desktop. This is not a cure for the hang described next.
 
 Depth of field, motion blur, film grain, lens distortion and vignette can stay as you like them.
 
@@ -41,7 +41,8 @@ The Development page is for testing; leave it as it is.
 
 - About twice the work for the graphics card. How many frames per second that costs hasn't been measured.
 - No 3D with ray tracing, path tracing, Ray Reconstruction or frame generation.
-- Tried at 1920x1080 and 1280x720 only, not on an ultrawide screen.
+- Tried at 1920x1080, 1280x720 and, briefly, 3840x2160; not on an ultrawide screen.
+- After the opening scene, the left eye can be black for up to about a second while the right one already shows the next picture. Other fades to black may do the same.
 - When a scene cuts to an extreme close-up, there can be too much depth for about a third of a second before the limit catches up.
 - Some effects may play too fast.
 - Conversations, videos in the world and long fights in 3D haven't been checked.
