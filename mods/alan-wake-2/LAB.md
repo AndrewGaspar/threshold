@@ -530,7 +530,7 @@ But the HUD call runs once and draws on the shown eye's picture; up to 0.1.6 we 
 - None of the 290 saved pictures with two halves shows it. They are at least 0.5 s apart, and no cut from the scene to play was caught.
 - **Fix in 0.1.7**: the shapes are drawn on the other eye's picture as well, in the same order (under, UI, over). `test/engine_test.cpp` fails without it. Not run in the game; launch G checks it.
 - `slot strips NAME SECONDS` records 8 lines of every presented frame for up to 30 s and `lab/halves` names each frame with one black half [offline tests only].
-- Not covered: the HUD call also runs a list of registered drawers once (0x21c1b90, `RI+0x1c0`), which look like the video pictures [inference].
+- The HUD call's other single step (0x21c1b90 on `RI+0x1c0`) draws nothing: it calls 0x21c18f0, the video streamer's "next pictures" that we already hook, for location 2, the HUD's videos. The pictures go to textures that both eyes use [static]. Launch G looks at a video in both halves all the same.
 
 ## The next launches, planned 2026-12-29 [not run]
 
@@ -555,7 +555,7 @@ Settings: the build's own, with `mode=sbs` as the only change that touches the p
 In the person's own session (no container; quiver checked read-only that nothing turns ntsync off, not seen in a running session): `for p in $(pgrep -x wineserver); do ls -l /proc/$p/fd | grep -c ntsync; done`. More than 0 = ntsync. 0 = fsync or neither: the freeze of 4 of 4 runs could come back.
 
 Common to all: a frozen build in `build/release/COMMIT`; before each launch `slot check` (nobody plays, build, Proton), then `INSTANCE=... RELEASE=COMMIT lab/slot up`, `run0`, `lab/menus`, one instance at a time, `slot stop` after. An Xid or NVRM line, a hang or a black screen stops the run by
-the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is f since 0.1.6. **Order: P, G, B** (A, D and E are done), each on the coordinator's word, with other games' launches in between.
+the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is f since 0.1.6. **Order: G, P, B** (A, D and E are done), each on the coordinator's word, with other games' launches in between.
 
 ### A. hsbs: effects, moving fog, a cutscene with blur and close-ups
 
@@ -596,9 +596,9 @@ The same instance. The setting must be there at the start: copy the release fold
 
 ### P. Frame times at the person's size (was C)
 
-Script `lab/perf`, rehearsed with stand-ins (`lab/perf-test`), not yet run in the lab. Its own launch and instance (`overlap-perf`), the installed build 3812be8, about 20 minutes, **under the GPU lock**, which slows other instances.
+Script `lab/perf`, rehearsed with stand-ins (`lab/perf-test`), not yet run in the lab. Its own launch and instance (`overlap-perf`), a366e72 (0.1.7, meant to replace the installed build), about 20 minutes, **under the GPU lock**, which slows other instances.
 
-1. `RELEASE=3812be8 lab/perf prep`, `lab/perf start`. Display 3840x2160 at 240 Hz, output 3840x2160, DLSS from 1920x1080, hsbs, the person's picture effects, RT, PT, RR and FG off, vertical sync off, no frame limit (theirs: vertical sync on, 60).
+1. `RELEASE=a366e72 lab/perf prep`, `lab/perf start`. Display 3840x2160 at 240 Hz, output 3840x2160, DLSS from 1920x1080, hsbs, the person's picture effects, RT, PT, RR and FG off, vertical sync off, no frame limit (theirs: vertical sync on, 60).
 2. `lab/menus look` and `do sN` (they shrink the picture to their references), Lake House save, camera still.
 3. `lab/perf run`: 3D judged once, trace off, then 2D, 3D at f and 3D at e in turn, 5 rounds of 20 s. It says DON'T USE at a frame limit, over 3 % between rounds, 2D drifting, or 3D that costs nothing.
 4. If there is time, the same in the forest: more geometry, no lamp effects.
@@ -612,12 +612,13 @@ HDR pictures through our composition haven't been looked at in an HDR display.
 
 ### G. A black half at cuts, a fight, a close-up conversation
 
-One launch, 1080p60, instance `overlap-long`'s settings, the build with the fade's fix (0.1.7) and the strip recorder. If time allows, the first row once with 3812be8 before it: it should show the fault, or the row proves nothing. 30 to 40 minutes. The order puts the surest first.
+One launch, 1080p60, instance `overlap-long`'s settings, the build with the fade's fix (0.1.7) and the strip recorder. The first row once with 3812be8 only if that costs under 8 minutes. 30 to 40 minutes. The order puts the surest first.
 
 | Part | Do | Pass |
 |---|---|---|
 | Cut from a video to the scene, and from the scene to play | first save ("Invitation"): `long ask`, `long scene`, and with it `slot strips cut1 30` from about 55 s on; twice at f, once at e | `lab/halves` ok. A black that both halves have is the game's |
 | The same in 2D | `mode=off`, `slot strips cut2d 30` | Shows where the game itself goes black. Without a black there, the cut can't show the fault |
+| **Videos** | the first save's opening video (`slot strips video 10`, a picture), and a screen in the world if one is near | the same picture in both halves; in the world the screen's picture at the same moment in both |
 | Loading and back into play | `slot strips load 30` over a load from the pause menu | ok |
 | **A fight** | Night Springs save (Load, one of the thumbnails; look at each picture first), else Lake House. Walk on until something attacks, at most 10 minutes per save | the flashlight's flash, hits and muzzle flash in both halves; aiming: the dot and the enemy at a depth one can fuse; the limiter's line while an enemy is close; no fault |
 | Being hit and dying | let it happen, `slot strips death 30` | red edges, fade and reload in both halves |
