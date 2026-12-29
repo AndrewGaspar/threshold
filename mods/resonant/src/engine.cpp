@@ -18,6 +18,7 @@
 #include "game.h"
 #include "live.h"
 #include "pair.h"
+#include "rays.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
 #include "stereo_common/view.h"
@@ -143,7 +144,7 @@ uintptr_t hk_present(void* self) {
 enum class State { idle, on, refused };
 std::atomic<State> g_state{State::idle};
 std::mutex g_install_mu;
-bool g_started = false, g_pair_tried = false, g_ends = false;
+bool g_started = false, g_pair_tried = false, g_ends = false, g_pair_ok = false;
 
 // Install the hooks the first time something needs them; the pair's own ones when sbs does.
 void update() {
@@ -177,7 +178,9 @@ void update() {
       if (ok) pair_hooked();
     }
     TH_LOG("engine: both eyes per update %s", ok ? "available" : "off (a hook is missing)");
+    g_pair_ok = ok;
   }
+  if (g_pair_ok) rays_install();
 }
 
 const char* state_name() {
@@ -275,6 +278,7 @@ void engine_register() {
   cfg_listen("stereo.", changed);
   cfg_listen("trace.", changed);
   cfg_listen("debug.renderer", changed);
+  cfg_listen("debug.rays3d", changed);
   trace_extra(trace_lines);
   lab_verb("stereo", verb_stereo);
 }

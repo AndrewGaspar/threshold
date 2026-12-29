@@ -269,6 +269,34 @@ static void t_shapes_clear() {
   shape_frees_run += int(std::exchange(shapes(0x78), 0));
 }
 
+// The scene for the rays: a mesh is built, its size read two counted renders later, its old memory freed one after that. The
+// graphics card is an update behind, as it may be: work that comes sooner than two updates after its cause is a fault.
+struct RayScene {
+  uint8_t b[0x600];
+  uint64_t& count() { return *reinterpret_cast<uint64_t*>(b + 0x550); }
+};
+static RayScene ray_scene;
+static int ray_begins, ray_updates, ray_faults;
+static bool ray_ready, ray_traced_old;  // built in this update; some eye traced without that
+static uint64_t mesh_count, mesh_update;
+static void t_ray_begin() { ray_begins++; }
+static void t_ray_update() {
+  ray_updates++;
+  if (mesh_update && ray_scene.count() == mesh_count + 2) {
+    ray_faults += at<uint64_t>(0x6172590) < mesh_update + 2;
+    mesh_update = 0;
+  }
+  if (!mesh_update) mesh_count = ray_scene.count(), mesh_update = at<uint64_t>(0x6172590);
+}
+static void t_ray_build() { ray_scene.count()++, ray_ready = true; }
+static void ray_passes() {
+  const float camera[4] = {};
+  game(0x3040040, (void*)&ray_scene);
+  game(0x30411a0, (void*)&ray_scene);
+  game(0x3042820, (void*)&ray_scene, (void*)camera, camera);
+  ray_traced_old |= !ray_ready;
+}
+
 static DWORD slow_ms;
 static void fake_render(void* self, const uint8_t* o) {
   renders++;
@@ -286,6 +314,7 @@ static void fake_render(void* self, const uint8_t* o) {
   if (o[8]) {
     game(0x3000100, self);
     game(0x321f900);
+    if (at<uint8_t>(0x61190f3)) ray_passes();
   }
   if (o[9]) game(0x353e040, self, 0, 0, 0, 0);
   if (o[8] && at<int>(0x5ed7d10 + 5 * 0x10 + 8)) probe_draws();
@@ -415,6 +444,12 @@ static void build_code() {
     q += 4;
     put(q, tail);
   };
+  fn(0x3040040, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 48 89 7c 24 20 41 56 48 83 ec 20 48 8b f1 48 8b 99 00 03 00 00", (void*)t_ray_begin,
+     "48 8b 5c 24 30 48 8b 6c 24 38 48 8b 74 24 40 48 8b 7c 24 48 48 83 c4 20 41 5e c3");
+  fn(0x30411a0, "48 8b c4 53 56 57 41 54 41 55 41 56 41 57 48 81 ec 00 01 00 00 c5 f8 29 70 b8 c5 f8 29 78 a8 4c 8b f1", (void*)t_ray_update,
+     "48 81 c4 00 01 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5b c3");
+  fn(0x3042820, "48 89 5c 24 20 4c 89 44 24 18 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 81 ec 80 00 00 00 48 8b e9 48 8b 81 50 05 00 00", (void*)t_ray_build,
+     "48 81 c4 80 00 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
   uint8_t* t_colour = thunk(scratch + 0x800, (void*)t_draw);
   fn(0x1d714a0, "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 30 48 83 7a 68 00 49 8b f0 48 8b da 48 8b f9 74 32", (void*)t_clear,
      "48 8b 5c 24 40 48 8b 74 24 48 48 83 c4 30 5f c3");
@@ -614,6 +649,7 @@ static double field(const Opt& o, int off) {
 
 static void frame(const Opt& o) {
   fake_begin();
+  ray_ready = false;
   reinterpret_cast<void (*)(void*, const void*, void*, void*)>(base + 0x3012a20)(self_obj, &o, nullptr, nullptr);
   reinterpret_cast<void (*)(void*)>(base + 0x30173e0)(self_obj);
 }
@@ -1146,6 +1182,46 @@ int main(int argc, char** argv) {
     CHECK(applied == 2 && u32(0x610) == 3 && self_obj[0x634] && u32(0x5fc) == 3 && u32(0x664) == 2560 && u32(0x604) == 1 && u32(0x688) == 77);
     for (const char* bad : {"pt7", "pt", "speed1", "render1920", "pt0,,rr0"}) write_ini((ini + bad + "\n").c_str()), Sleep(600), frame(w);
     CHECK(applied == 2 && u32(0x610) == 3 && count_of(read_log(), "isn't known: nothing changed") == 5);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "rays") {  // the scene for the rays: once per update, and only when a development switch lets both eyes trace
+    const std::string on = "[stereo]\nmode = sbs\nseparation = 50\n", off = "[stereo]\nmode = off\n", key = "[debug]\nrays3d = ";
+    uint8_t &rt = at<uint8_t>(0x61190f3), &pt = at<uint8_t>(0x6119109), &rr = at<uint8_t>(0x5cd49f7);
+    auto begin_bytes = [] { return base[0x3040040] == 0x48 && base[0x30411a0] == 0x48 && base[0x3042820] == 0x48; };
+    auto run = [&](int n) {
+      calls.clear(), ray_begins = ray_updates = ray_faults = 0, ray_traced_old = false;
+      const uint64_t from = ray_scene.count();
+      const Opt w = make_options(true, true);
+      for (int i = 0; i < n; i++) frame(w);
+      return ray_begins == n && ray_updates == n && ray_scene.count() == from + n && !ray_faults && !ray_traced_old;
+    };
+    rt = 1;
+    write_ini(on.c_str());
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    CHECK(run(8) && calls.size() == 8 && begin_bytes());  // refused, and none of it touched
+    write_ini((on + key + "rt\n").c_str()), Sleep(600);
+    CHECK(run(12) && calls.size() == 24 && !begin_bytes() && halves(22, 23));
+    CHECK(fabs(calls[22].x - 99.95) < 1e-9 && fabs(calls[23].x - 100.05) < 1e-9);
+    pt = 1;
+    CHECK(run(8) && calls.size() == 8);  // each on its own word
+    write_ini((on + key + "pt\n").c_str()), Sleep(600);
+    CHECK(run(8) && calls.size() == 16);
+    rr = 1;
+    CHECK(run(8) && calls.size() == 8);
+    write_ini((on + key + "pt,rr\n").c_str()), Sleep(600);
+    CHECK(run(8) && calls.size() == 16);
+    write_ini((on + key + "pt,all\n").c_str()), Sleep(600);
+    CHECK(run(8) && calls.size() == 8 && count_of(read_log(), "isn't known (rt, pt, rr)") == 1);
+    pt = rr = 0;
+    write_ini((on + key + "rt\n").c_str()), Sleep(600);
+    for (int i = 0; i < 6; i++) {  // rays off and on in a running pair
+      rt = i % 2;
+      CHECK(run(3) == bool(i % 2) && calls.size() == 6);
+    }
+    write_ini(off.c_str()), Sleep(600);
+    CHECK(run(8) && calls.size() == 8);
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }

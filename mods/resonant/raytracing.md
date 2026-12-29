@@ -30,13 +30,28 @@ bookkeeping for each mesh counts renders: build, read back the size, compact one
 broke those steps. What held was letting the second eye trace the first eye's structures and skipping its whole
 update, counter included [C]. The same must be assumed here.
 
-**Here** [S]: the builder is newer (clusters, skinned templates, `RaytracingTopLevelBuilder`). Known pieces: `0x3042800`/`0x3042820`
-start building from `renderer+0x310` in the lighting pass; three graph passes (`0x3025f40`, `0x3026050`, `0x3026150`) each start a job and
-keep its handle in one global (`0x611bdb8`, `0x611bdc8`, `0x611bdd8`), so a second render replaces the first one's handle; the
-top-level build is given the camera position; clusters rebuild by distance and hit count.
+**Here** [S]: the same machine, newer parts. The builder is `*(renderer+0x310)`. One render calls, in this order:
 
-**To do:** find the update that fills the lists, its counter, the compaction steps and the command list it records; find who waits for the three
-handles. Then skip the update, the build and the counter for the second call, and keep the first one's results alive until the second has used them.
+| what | where | does |
+|---|---|---|
+| begin | `0x3040040`, from the graph pass `0x3026df0` | gives back the instances the last render dropped (`+0x300`, `+0x250`), drops the transient ones (`+0x1e8`) |
+| update | `0x30411a0`, from the pass `0x3028040` | empties the lists of builds, compactions and refits (`+0x320`, `+0x330`, `+0x340`, `+0x4e8`), walks the bit sets of what changed and **clears them**, adds instances |
+| ... its state machine | `0x3049910`, `0x304a970` per mesh | with the render counter: state 0 builds and notes the counter (`mesh+0xd0`), state 1 reads the compacted size back **when the counter is exactly 2 higher**, state 2 frees the big one on the next render |
+| build | `0x3042820`, same pass | **counts the render** (`+0x550`), starts the jobs: `0x3045a80` (uploads, builds), `0x3044100` (refits by 1024; the last one builds the top level into `+0x530`) |
+| wait | `0x3042ad0`, from the pass `0x3025b30` | waits for the jobs (`+0x510`), submits their command lists (`+0x520`), empties both, makes the graphics queue wait for the fence `+0x540` |
+
+Two renders per update make "2 higher" one update: the size is read before the graphics card wrote it. That is Control's crash. The
+update number `0x6172590`, which picks the refits of far objects, counts updates, so it needs nothing.
+
+Corrected: `0x3042800` only copies a switch (which queue the jobs record for), and the three handles `0x611bdb8`, `0x611bdc8`, `0x611bdd8` aren't the
+scene build and have no reader but the passes that write them (levels of detail and instances).
+
+**Built, never run in the game:** `rays.cpp`. In the second call begin, update and build are skipped if the first call of the same update did them;
+the wait runs, finds empty lists and a fence that has passed. Off unless `[debug] rays3d` in `aberrant.ini` names `rt`, `pt` or `rr`: each lifts
+its refusal in 3D, and only when all three hooks are in, so there is no way to build twice. On the stand-in (`test/run`, case `rays`):
+one begin, update and build per update, also when rays go off and on in a running pair.
+
+The next update's refits write in place, but their queue first waits for a fence of that update's graphics work, so they come after the second eye's rays.
 The structures are culled for the first eye with a margin ("Culling view expansion"): Control's 6.5 cm between the eyes made
 no visible difference [C]. Hit counts would come from one eye only, or from both: harmless either way [G].
 
@@ -94,5 +109,5 @@ dropping the idea in Assassin's Creed, cheap ray tracing without reservoirs, doe
 
 ## Unknown
 
-Every frame time and memory figure; the counter and compaction of the new builder; where the light grids are centred; whether a
+Every frame time and memory figure; where the light grids are centred; whether a
 second Ray Reconstruction viewport behaves; whether the headset or display can hide the noise at low resolution.

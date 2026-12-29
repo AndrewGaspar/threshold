@@ -23,6 +23,7 @@
 #include "flares.h"
 #include "game.h"
 #include "probe.h"
+#include "rays.h"
 #include "stereo_common/options.h"
 #include "stereo_common/output.h"
 
@@ -209,9 +210,10 @@ std::string refusal(const Frame& f, bool* refused) {
     std::lock_guard lk(g_why_mu);
     if (!g_trip.empty()) return g_trip;
   }
-  if (global<uint8_t>(kPathTracing)) return "path tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
-  if (global<uint8_t>(kRayTracing)) return "ray tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
-  if (global<uint8_t>(kSlFlags + 7)) return "Ray Reconstruction is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  const RaysAllowed may = rays_allowed();
+  if (global<uint8_t>(kPathTracing) && !may.pt) return "path tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  if (global<uint8_t>(kRayTracing) && !may.rt) return "ray tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  if (global<uint8_t>(kSlFlags + 7) && !may.rr) return "Ray Reconstruction is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (g_frame_gen) return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   *refused = false;
   if (!f.options[kOptWorld] || g_now.stage == '0' || !g_world_seen) return "-";
@@ -583,6 +585,7 @@ void pair_presented() {
 void pair_register() {
   effects_register();
   probe_register();
+  rays_register();
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
     if (id == "stereo.stage") {
       bool ok = v.size() == 1 && (v[0] == '0' || (v[0] >= 'a' && v[0] <= kLastStage));
@@ -692,7 +695,7 @@ std::string pair_json() {
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
            g_videos_skipped.load(), g_shapes_again.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
   return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"closeup\":" + closeup_json() +
-         ",\"probe\":" + probe_json() +
+         ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
          ",\"display\":" + hypr_status() + "}";
 }
 

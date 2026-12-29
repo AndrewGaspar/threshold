@@ -258,7 +258,7 @@ for a few minutes in one place.
 
 Inside the `renderFrame` hook, on the renderer thread, when the options ask for the world, the view passes the check, a
 world frame has been seen, and ray tracing, path tracing, RR and frame generation are off. Any other update is one call
-whose picture goes into both halves.
+with the game's own picture (when that still goes into both halves: "Telling the display" below).
 
 | | left call | right call |
 |---|---|---|
