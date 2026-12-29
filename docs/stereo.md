@@ -773,7 +773,7 @@ other way in each eye.
 - Without DLSS, convergence is now the image shift even with `[fg]` on (nothing to generate from there); the
   game's TAA takes its jitter from the projection too (static). Live: shift [-12, 12], image looks right.
 
-### The close-up limit (`max_crossed`, `comfort.h`)
+### The close-up limit (`max_crossed`, `src/stereo_common/comfort.h`)
 
 A surface at depth z has a disparity between the eyes of `separation * m00 * (1/z - 1/convergence)` of the image
 width. Cutscene cameras are telephoto (m00 3.1 in the Ahti conversation, 5.9 in the close-up of Jesse's eyes,
