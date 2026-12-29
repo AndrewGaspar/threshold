@@ -97,7 +97,7 @@ $L logs aberrant                    # prints the run folder: aberrant.log, game.
 Expected in `aberrant.log`:
 
 ```
-aberrant 0.0.1 (built ...), game image ... size 0x65c3000
+aberrant <version> (built ...), game image ... size 0x65c3000
 real dxgi: <not 0>
 game build: timestamp 0x6b0f5932, image size 0x65c3000, checksum 0x619a6e2: known (Steam build 27132321)
 engine: nothing is on: no hooks installed
@@ -191,6 +191,77 @@ Report the order strings per screen, the thread names, `view`, what the screensh
 this file and `feasibility.md`. **Go for step 3 if** the order is as expected on one thread, `view.check` is ok, C's
 geometry is right and there was no Xid.
 
+# Step 4: the ten-minute session
+
+**Status: written and dry-run, not run in the game.** Wait for the GO. The rules at the top hold.
+`lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
+picture tests on made-up pictures.
+
+**Before.** `scripts/build resonant && mods/resonant/test/run`, then `P=mods/resonant/lab/session; $P pre; $P make; $P saves; $P watch &`.
+`watch` takes the instance down on an Xid or `NVRM` line, a stall, or the person's own game.
+
+**Saves.** Use the copy of the person's saves (`$P saves`) first: they allowed copies in the lab, the originals are only read, and what is in
+them stays out of notes and chat. Pick the save that is closest to a fight or a scene.
+Only if none is, consider a downloaded one, as an **untrusted file**:
+
+- a new empty folder per download, listed before it is unpacked; keep only files with the names and rough sizes of
+  the game's own saves; no programs, scripts, links, or "trainers"
+- a separate instance (`INSTANCE=aberrant-saves $P make`), never beside the person's copy, never into the person's folders,
+  `net=quiver-only`, deleted afterwards. A crash there on load says nothing about the mod until it also happens with `--no-mod`
+- not into the repo, not onto other sites; a save tied to another account that the game refuses is left at that
+
+**The session (one launch, about ten minutes in the world).** Look at a screenshot before each key press in a menu.
+
+| Minute | Part | Commands | Passes if |
+|---|---|---|---|
+| 0 | 3D as a player has it | `launch`, keys into the world, `ready` | pairs, no refusal |
+| 1 | the floor highlight | stand by a shiny floor, still: `glint` (about 1 minute), again with its crop if the tile isn't the highlight | VIEW, or no difference. ORDER: note whether stage f removes it |
+| 2.5 | in motion | `walk-look`: turning and walking, in e and in f | by eye: no light or fog that trails or sits differently in one half; f no worse than e |
+| 3 | effect speed | a looping effect fills the crop: `rate WxH+X+Y` (about 1.5 minutes) | d left and e both near 1. e near 2: effects run at double speed, as feared in feasibility.md section 13: ship d or repair it. CAN'T TELL: another effect |
+| 4 | pause menus | `mark pause`, open and leave each page and the map, `check pause` | HUD and menus in both halves; no stop |
+| 5 | combat | `mark combat`, a fight of a minute or two, two or three `shot`s, `check combat` | effects in both halves, no `effects_lost`, no ghosts in one eye |
+| 7 | cutscene | `mark cutscene`, let one play, a `shot` at a close-up and one with a blurred background, `check cutscene` | faces and the edge of the background blur fit in both halves (Control's cutout was shifted), close-ups can be looked at |
+| 8 | level load | `mark load`, load a checkpoint or travel, `check load` | single updates while loading, then pairs again |
+| 9 | resolution | `mark resolution`, change the resolution or DLSS quality in the menu, back, `check resolution` | restarts of the histories, then pairs; both halves right |
+| 10 | off | `off`, `down` | the ordinary picture, no log line about a stall or a fault |
+
+If the save has no scene or fight near, that row is **not covered**, and the report says so.
+
+**Runs of their own**, each a relaunch, only if the session passed:
+
+- `full`: 3840 wide with `output = sbs`, in a nested Hyprland, so it also shows the window tag (`check full` prints it).
+- `hdr`: an HDR display; the picture in each half must be whole, `drawn` must count under `hdr`.
+- `perf-launch`, then `perf`: off, 3D (e), 3D (f), five rounds of 20 s each, **under the GPU lock**, from one spot, vertical sync and frame
+  limits off. About eight minutes. Quote the numbers with the lock, the resolution, the DLSS mode and the card.
+- `restore` puts the instance back.
+
+**Afterwards:** `down` prints any kernel lines. Write down what each `check` said, what wasn't covered, and what was judged by eye.
+
+# Control: before these commits reach main
+
+`main` merges cleanly (`git merge-tree`, 2026-12-29). Four commits on this branch change Control's DLL:
+
+| Commit | Changes in Control |
+|---|---|
+| 1d10ade | id, name and version come from the manifest (`product.h`): log and ini names, the Quiver surface, the version shown |
+| ed0778e | only the first class of DXGI factory and swapchain is hooked, a second one is logged and left alone |
+| 6261de4 | stall report: plain line first, module list made earlier, on a thread of its own |
+| 1e090cb | stall report: finds the presenting thread's stack; the fault log in the same commit isn't switched on by Control |
+
+`src/stereo_common` and `mods/` aren't in Control's build. `src/core/hyprland` is unchanged.
+
+The check, about ten minutes on Control's own instance, with a build of the merged tree:
+
+1. Launch. `threshold.log` and `threshold.ini` have their names, the version is the manifest's, Quiver lists the surface `threshold` and a live
+   option change arrives.
+2. The log has the swapchain and `first present`, and **no** `is of another class` line. One there means Control creates
+   a second kind of swapchain and ed0778e must not go in as it is.
+3. In the world: `lab call control stall 7000`. The report names a presenting thread and "presenting again" follows. No false report in the
+   minutes around it, a level load included.
+4. Frame generation on, 2x and the highest multiplier: base and shown frame rate as before the merge; off and on once.
+5. 3D on in half side-by-side, with ray tracing, once with frame generation; a jump to another level; a resolution change; full screen and back.
+6. `quiver mods gog:2049187585 options lint build/mod`: no error (unchanged now: 0 errors).
+
 # Step 3: both eyes in one update
 
 **Status: all stages passed** (2026-12-29, half side-by-side, 1920x1080, DLSS, no ray tracing or frame generation), about
@@ -254,14 +325,10 @@ don't try later stages.
 | b: a picture in each half | two draws and one skipped clear per pair, halves equal within 0.02, each half the whole picture | sharpness of the squeezed picture; one half black or cropped | cropped or shifted: the drawing shader uses pixel positions (`drawn` in the output says which of the three paths). Halves differ: something changes between the calls (noise, exposure, particles) |
 | c: each eye's camera | halves differ, each still the scene | near things further right in the left half; objects or shadows missing in one half only (second half: culling results of the first eye) | |
 | d: each eye's history | two transform stores skipped per pair, no restarts after the first | the pictures taken while turning: ghosting, smearing, shimmer in one half only; DLSS sharpness back to that of `off` | one half ghosts: a history not in feasibility.md section 4 |
-| e: queued effects in both | the effect lists were as expected | screen and prop effects made with the engine's effect graphs: in both halves, equal; in d they should be in the left half only (or in none, if the scene has none) | wrong or doubled in e, fine in d: ship d and take the lists apart |
+| e: queued effects in both (the default) | the effect lists were as expected | screen and prop effects made with the engine's effect graphs: in both halves, equal; in d they should be in the left half only (or in none, if the scene has none) | wrong or doubled in e, fine in d: ship d and take the lists apart |
 
 On a fault the log has `fault:` lines (address, registers, stack) and `step3` says whether the process is gone or hung.
 
 The HUD is in both halves at every stage, painted by the first call.
 
-Then, with the person's agreement on time: ten minutes of play in e, a cutscene, a video, a loading screen, a change of
-resolution, and a launch with `output = sbs` (full side-by-side; `hsbs` comes first because it needs nothing from Proton).
-
-**Before any merge to main:** commits ed0778e (one class of DXGI object hooked) and 6261de4 (stall report) also change
-Control's DLL. They need a launch of Control, including its frame generation, first.
+What comes next is step 4, above.
