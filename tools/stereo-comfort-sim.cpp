@@ -79,6 +79,12 @@ int main() {
     snprintf(n, sizeof n, "sway 0.8-1.2 m at %.2f Hz", hz);
     scenario(n, 40, [=](double t, int) { return In{.z = 1 + 0.2 * std::sin(t * 6.2832 * hz)}; }, 8);
   }
+  scenario("aiming 1.5 s every 8 s: her back at 0.88 m, m00 1.86", 40, [=](double t, int) {
+    bool aim = t > 3 && every(t, 8, 1.5);
+    return In{.z = aim ? 0.88 : 2.4, .m00 = aim ? 1.86 : 1.43};
+  });
+  scenario("standing against something at 0.35 m for 4 s, every 15 s", 45,
+           [=](double t, int) { return In{.z = t > 3 && every(t, 15, 4) ? 0.35 : 2.4}; });
   scenario("engine cut in play (teleport), 2.5 m", 10, [](double t, int i) { return In{.z = 2.5, .x = t > 5 ? 50. : 0, .cut = i == 300}; });
   auto srs = [](double t, int i, bool flag) {  // A 2.2 s, B 2.8 s, m00 3.1, faces at 1.0 / 1.4 m
     double u = std::fmod(t, 5);

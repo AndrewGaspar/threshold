@@ -1023,6 +1023,7 @@ stereo_comfort::Limiter g_limit;
 using InputQuery_t = bool(__fastcall*)(void*);
 InputQuery_t g_playerControl, g_conversation;
 void* const* g_inputMgr;
+std::atomic<int> g_cine_why{0};  // status: 1 no player control, 2 a conversation
 void cinematic_start() {
   g_inputMgr = static_cast<void* const*>(module_export(kInput, kExpInputInstance, "stereo"));
   void* pc = module_export(kInput, kExpPlayerControl, "stereo");
@@ -1038,11 +1039,17 @@ void cinematic_start() {
 // A cinematic (the player has no control) or a conversation, not play.
 bool in_cinematic() {
   void* im = g_inputMgr ? *g_inputMgr : nullptr;
-  return im && (!g_playerControl(im) || g_conversation(im));
+  if (!im) return false;
+  bool control = g_playerControl(im), conv = g_conversation(im);
+  g_cine_why = (control ? 0 : 1) | (conv ? 2 : 0);
+  return !control || conv;
 }
 constexpr int kDepthRows = 18, kDepthStep = 32;  // 18 x 60 samples at 1920x1080
 constexpr double kNearFraction = 0.05;           // near over 5 % of the image
 uint64_t g_depth_want = 0;                       // the pair whose depth Present reads (0: none)
+// stereo.near_poll_ms (dev, live): the time between depth readings, 0 = every frame; every frame in any
+// case while a cinematic's new shot has none.
+std::atomic<double> g_near_poll_ms{100};
 std::atomic<uint64_t> g_n_depth_read{0}, g_n_depth_miss{0}, g_n_limited{0}, g_n_snap{0};
 uint64_t g_depth_lag = 0;
 double limited_separation(const Params& p, const void* view, uint64_t id) {
@@ -1071,9 +1078,13 @@ double limited_separation(const Params& p, const void* view, uint64_t id) {
       g_n_depth_read++;
       g_depth_lag = id - tag;
     }
-    g_depth_want = id;
   }
   double e = g_limit.update(f);
+  if (p.max_crossed > 0) {
+    static double since = 1e9;  // ms
+    since += f.dt * 1000;
+    if (g_limit.waiting() || since >= g_near_poll_ms.load(std::memory_order_relaxed)) g_depth_want = id, since = 0;
+  }
   if (e < f.separation) g_n_limited++;
   // A step of the separation is a camera cut for the engine: its own flag, cleared by its `end`.
   if (g_limit.snapped() && p.max_crossed > 0 && !rglob<uint8_t>(kRvaCameraCut)) {
@@ -1528,10 +1539,10 @@ std::string status_json() {
   char cb[512];
   snprintf(cb, sizeof cb,
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
-           "\"cinematic\":%s,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
+           "\"cinematic\":%s,\"cinematic_why\":%d,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
            "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
-           g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
+           g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_cine_why.load(), g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
            (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_snap.load(), (unsigned long long)g_n_depth_read.load(),
            (unsigned long long)g_n_depth_miss.load(), (unsigned long long)g_depth_lag,
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
@@ -1673,6 +1684,8 @@ void stereo_register() {
       g_p.convergence_m = atof(v.c_str());
     } else if (id == "stereo.max_crossed") {
       g_p.max_crossed = v.empty() ? Params().max_crossed : atof(v.c_str());
+    } else if (id == "stereo.near_poll_ms") {
+      g_near_poll_ms = v.empty() ? 100 : atof(v.c_str());
     } else if (id == "stereo.depth_dejitter") {
       g_depth_dejitter = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.swap_eyes") {

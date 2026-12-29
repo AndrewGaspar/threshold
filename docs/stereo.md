@@ -760,16 +760,19 @@ against 1.57 in play; session log), so at 32.5 mm the close-up is about 36 % (co
 - **What it does**: when the nearest 5 % of the image would exceed the limit, the separation of the whole
   image is lowered until it fits. The screen plane stays where it is.
 - **Near depth**: 18 rows x 60 samples of the left eye's linear depth, read back without waiting (2 frames
-  old in the lab).
+  old in the lab). Read every 100 ms (dev: `near_poll_ms`), and every frame while a cinematic's new shot has no reading.
 - **Cinematics and conversations: quick.** Known by `input::InputManager`: no player control (live: off through the
   opening cinematic, on in play, re/levels.md) or `isConversationOn` (static: set by the exe's conversation HUD,
-  exe+0x5fb9c2; **not seen live yet**). On a cut (the engine's flag renderer+0x802923, or a jump of the camera or
+  exe+0x5fb9c2; live: in a hub conversation control is off from the start and it is on once the choices show).
+  Control stayed on through the pause menu, the map, aiming, shooting, throwing, dashing and jumping (live, no enemies). On a cut (the engine's flag renderer+0x802923, or a jump of the camera or
   zoom beyond what a slow frame explains) the separation starts from the depth last measured for a similar shot
   (camera within 0.5 m, 15 degrees and 10 % of zoom; the last 8 shots), else from what a surface at 0.8 m allows,
   and eases (0.12 s) to the first measurement. Only a cut the engine did not report raises its flag; the
   measurement never does, so history is reset once per cut. No measurement in 6 frames: back to the user's
   separation. Later changes ease: down 0.1 s, up 0.5 s after 0.4 s with room for it.
-- **Play: slow, and only for what stays.** The limit must be exceeded without a break for 0.5 s; then the
+- **Play: slow, only for what stays, and 2.5 times the limit** (7.5 %). At 3 % every aim counted: her back is at 0.86 to
+  0.92 m with m00 1.86, 5.4 % (live, r42 and r45), and the depth of the picture went to 18 mm and back with each one.
+  The limit must be exceeded without a break for 0.5 s; then the
   separation eases down (0.5 s) to what that whole half second allows. It comes back (1.5 s) after 5 s with 15 % of
   room. No guess, no step and no reset; an engine cut starts again from the user's separation. So a near thing
   can exceed the limit for a moment.
@@ -791,8 +794,21 @@ Measured before the split into play and cinematics (45ec36c):
 | the same, matched between the captured eyes | 9.9 to 11.6 % | 2.4 to 2.8 % | 1.6 to 1.9 % |
 | opening cinematic, one sample (0.58 m, m00 2.2): status | 10.5 % | 2.94 % (9.1 mm) | |
 
-Not checked: the Ahti scene itself, the Odyssey 3D, aiming a weapon (the lab save has none), how the first
-two frames after a cut look in 3D, frame-time cost, and anything of the play/cinematic split in the game. The limit does not cover things *behind* the
+After the split (live, laptop, hsbs with 2x frame generation):
+
+- Conversation with a hub employee, 12 cuts (r42, play limit still 3 %): separation 4.6 to 32.5 mm, at most 3.4 % where the
+  unlimited value reached 20.9 %, no extra history reset; a shot that came back started at its remembered value.
+- Play with 5 teleports, 199 s (r48, final code): 30.5 to 32.5 mm, no extra reset, no failed depth reading, no stall
+  once in the world.
+- Aiming and throwing for 45 s (r46): 32.5 mm throughout. A cluttered room for 90 s: 22.8 to 32.5 mm.
+- Frame time under the GPU lock (r44, DLAA, about 40 fps): 24.73 ms without the limit, 24.72 with it, 24.76 reading every
+  frame. No measurable cost.
+- `dlss.render_scale` changed live between performance and quality (r42): both eyes' DLSS and frame generation
+  features were made again without failures and the limit went on.
+
+Not checked: the Ahti scene itself, the Odyssey 3D, a fight with enemies, and how the first two frames after a cut look
+in 3D. Run r44 ended by itself with exit code 1, 1 to 2 s after a live change of `max_crossed` and `near_poll_ms`;
+cause unknown, not seen again in 444 such changes (r45). The limit does not cover things *behind* the
 screen: at m00 5.9 the far background is 4.8 % behind at full separation (computed).
 
 ## Options (`[stereo]`, Quiver page "Stereoscopic 3D")
@@ -805,6 +821,7 @@ screen: at m00 5.9 the far background is 4.8 % behind at full separation (comput
 | `convergence` | 4 | screen plane in m, 0 = parallel. Live |
 | `max_crossed` | 3 | the close-up limit: most crossed disparity, % of the image width; 0 = off. Live |
 | `swap_eyes` | 0 | live |
+| dev: `near_poll_ms` | 100 | time between depth readings, 0 = every frame. Live |
 | dev: `depth_dejitter` | 1 | output-size depth without the convergence term (0 = the shifted depth-of-field edges). Live |
 | `hyprland_tag` | 1 | tag the window `stereo-sbs` / `stereo-hsbs` over Hyprland's IPC |
 | `per_eye` | 1 | per-eye temporal state (0 = shared, for comparison) |

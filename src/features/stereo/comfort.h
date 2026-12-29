@@ -51,6 +51,8 @@ struct Settings {
   double jump_zoom = 1.25;    // so is a projection scale changing by this factor ...
   double jump_zoom_rate = 2;  // ... plus this per second of the frame
   // Play. Times are rounded to Limiter::kBucket.
+  double play_slack = 2.5;     // the limit in play, times max_crossed: the character's back while aiming (0.9 m,
+                               // 5.4 % at 32.5 mm and 4 m) must not count, or every aim changes the depth
   double play_dwell = 0.5;     // s the limit must be exceeded without a break
   double play_release = 5.0;   // s of room before the separation comes back
   double play_down = 0.97;     // exceeded: less room than this share of the separation in use
@@ -151,6 +153,8 @@ class Limiter {
   double effective() const { return e_; }
   bool limiting() const { return last_.separation > 0 && e_ < last_.separation; }
   uint64_t cuts() const { return cuts_; }
+  // A cinematic's cut whose depth is not in yet: worth a reading every frame.
+  bool waiting() const { return last_.cinematic && !(z_ > 0); }
   bool cinematic_now() const { return last_.cinematic; }
   // The near depth's disparity with the user's separation and with the one in use.
   double requested_disparity() const { return disparity(last_.separation, last_.m00, z_, last_.screen); }
@@ -160,7 +164,7 @@ class Limiter {
   // The separation at which depth z reaches the limit (unbounded behind the screen, or unknown).
   double allowed(const Frame& f, double z) const {
     double per_m = disparity(1, f.m00, z, f.screen);
-    return per_m > 1e-9 ? s.max_crossed / per_m : 1e9;
+    return per_m > 1e-9 ? s.max_crossed * (f.cinematic ? 1 : s.play_slack) / per_m : 1e9;
   }
   void ease(double tau, double dt) { e_ += (goal_ - e_) * (tau > 0 ? 1 - std::exp(-dt / tau) : 1); }
 

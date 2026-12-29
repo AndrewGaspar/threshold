@@ -261,7 +261,7 @@ apply = "live"
 [option."stereo.max_crossed"]
 type = "float"
 label = "Close-up limit"
-help = "How far close-ups may come out of the screen, as a percentage of its width. When something large is nearer than that, the whole picture gets less depth until it fits."
+help = "How far close-ups may come out of the screen, as a percentage of its width. When a cutscene or conversation goes nearer, the whole picture gets less depth until it fits."
 min = 0
 max = 10
 step = 0.5
