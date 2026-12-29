@@ -124,7 +124,7 @@ Candidates here in section 9.
 | meshlet visibility and occlusion from the last frame | `g_bMeshletVisibilityPrevious`, `main_camera_occlusion` | shared use may cull objects in one eye [Str][G] |
 | auto exposure | `this+0x180` | takes one step per update by itself: section 14 [S] |
 | jitter index, frame number, random seed | `0x617258c`, `0x6172590` | same for both eyes [S][G] |
-| simulation in the graph (effect graphs, vector blur) | commands queued once per update | section 14: the second eye leaves the steps out [S] |
+| simulation in the graph (effect graphs, vector blur) | commands queued once per update | section 14: two steps per update [S] |
 
 Completeness is not established. The list comes from names and the functions read so far.
 
@@ -339,7 +339,7 @@ on engine objects aren't followed**, so a consumption behind one can be missing 
 
 Stage e runs those commands twice. They draw, dispatch, clear, resize or swap textures (vtables `0x52063f0` to `0x5206960`),
 so an effect that swaps its textures takes two whole steps per update: right in form, twice as fast. That is why e is the
-last stage. Not seen as wrong in stills [L]; speed wasn't looked at. **Since then the second eye leaves the steps out:** section 14. The list at `+0x58` (particles into textures) is left at once per update.
+last stage. Not seen as wrong in stills [L]; speed wasn't looked at. Leaving the steps out for the second eye was tried and failed: section 14. The list at `+0x58` (particles into textures) is left at once per update.
 
 **The reverse trap: work that must be taken once per update.** The game queues a UI frame per update, and `0x353e040` paints
 all that are queued. Each takes the next slot of a small ring of upload buffers and waits for the fence of its last use
@@ -390,17 +390,19 @@ stage that ran in the game. Null textures are safe there: the engine makes the m
 
 ### What takes a step per render
 
-All [S], checked against the stand-in program, **not run in the game yet**. World and real time advance once per update, in begin
+[S], checked against the stand-in program; what ran in the game is marked [L]. World and real time advance once per update, in begin
 (`0x300b820`, `0x300b8c0`); particles are simulated by the game on the CPU, also once per update. Inside the part called twice:
 
 | What | Twice per update? | What the mod does |
 |---|---|---|
 | auto exposure | **no**: `0x323eb90` reads slot N&1 and writes the other, N the update number, so both eyes step from the same old value. An earlier version of these notes had this wrong | nothing |
 | videos (`0x2f2cc70` in the world, `0x2f2cd90` in the HUD) | yes, those with manual timing: `0x2f2f120` adds the frame's time at each call. Others follow Bink's clock, but could change picture between the eyes | the second eye skips the call and shows the first one's picture |
-| effect graphs (the first list of `GfxGraphEngine`) | yes: dispatches, swaps, and drawing on top of the last frame's picture | the second eye's list leaves out the steps (below) |
+| effect graphs (the first list of `GfxGraphEngine`) | yes: dispatches, swaps, and drawing on top of the last frame's picture | nothing: leaving the steps out broke the picture (below) |
 | lens flares and their occlusion queries | yes | below |
 
-**Effect steps** (`effects.cpp`, `effects_once`). A command is judged by the resources it writes, found through its handles in the resource table
+**Effect steps** (`effects.cpp`, `effects_once`): **off, because it takes the picture along.** In the game 32 commands per pair were left out in
+every scene, and both halves showed the first eye; with the option off there is depth [L]. So the game's own picture seems to pass through commands that
+look like a simulation's (which ones wasn't traced), and effects made this way run two steps per update again. The rule, for whoever repairs it: A command is judged by the resources it writes, found through its handles in the resource table
 (`0x61727f8`): *lasting* ones keep their contents, *passing* ones are of this render. Commands that share a lasting output form a
 group. A group with a dispatch, a swap, or a draw onto a lasting texture nobody clears is a simulation: the second eye leaves
 it out and uses the first one's result. If the group also writes something passing, it stays whole, since the second eye needs that output:
@@ -411,7 +413,7 @@ number, so the second eye found all of them "new" and dark. It now starts from t
 queries with four results in flight. **A stale result is possible, as in Control:** the fence a poll waits for is set only by the next update's begin
 (`0x1d674f0`), so a poll after a draw in the same update returns what an older query left. Hence one poll and one draw per
 update for each query. Where both eyes have the light they take turns drawing it, and both use the result of the eye that saw
-more, up to 16 updates old: a light that only one eye sees has its flare in both.
+more, up to 16 updates old: a light that only one eye sees has its flare in both. The flares are equal in both halves in the game [L].
 
 ### The close-up limit
 

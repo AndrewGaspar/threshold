@@ -629,6 +629,10 @@ static void test_steps(const Opt& world) {
   const std::vector<int> all{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
   queued_commands = all;
   calls.clear();
+  frame(world);
+  CHECK(calls.size() == 2 && calls[1].steps == all);  // the default: the game's picture passes through such steps
+  sbs('e', "effects_once = 1\n");
+  calls.clear();
   frame(world), frame(world);
   CHECK(calls.size() == 4 && calls[0].steps == all && calls[2].steps == all);
   CHECK((calls[1].steps == std::vector<int>{6, 7, 8, 10, 11, 12, 13}) && calls[3].steps == calls[1].steps);
@@ -644,6 +648,7 @@ static void test_steps(const Opt& world) {
   CHECK(calls.size() == 2 && calls[0].steps.size() == 2 && calls[1].steps.empty() && calls[1].particles == 1);
   for (int i = 0; i < 16; i++) memset(&commands[i], 0, sizeof commands[i]);
   queued_commands = {0, 1, 2};
+  sbs('e', "effects_once = 0\n");
 }
 
 // The close-up limit. There is no depth to read here (rows_test.cpp does that): a cutscene's cut assumes 0.8 m for a few

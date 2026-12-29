@@ -193,9 +193,28 @@ geometry is right and there was no Xid.
 
 # Step 4: the ten-minute session
 
-**Status: main session run (results next). Next: `new`, a launch in half side-by-side for what was written since, then `full`, `perf` and `hdr`.** Wait for the GO. The rules at the top hold.
+**Status: main session run; `new` run once and failed (no depth, results next): it has to be repeated with the repaired build. Then `full`, `perf` and `hdr`.** Wait for the GO. The rules at the top hold.
 `lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
 picture tests on made-up pictures.
+
+## Results of `new`, first try (2026-12-29, 09:07 to 09:20, one launch, half side-by-side, 1920x1080, build 37b3baf)
+
+**Failed: no depth in 3D.** Both halves showed the first eye's picture (mean difference 0.3 to 0.6 of 255, no shift in any tile, also at 200 mm
+between the eyes). The build of the main session had depth. Cause, measured: `effects_once = 1`. With it at 0, in the same launch and place, the halves differ
+by 4.1 to 4.5 and are shifted. 32 commands per pair were left out all the time, in every scene; by inference the game's picture passes
+through them. It went unseen during the run because every counter was right; `check` now measures the shift in its picture.
+`effects_once` is 0 by default since. No crash, hang, Xid or `NVRM` line.
+
+| Part | Result | How |
+|---|---|---|
+| lens flares | **both halves, equally bright** (within 3 %, four pictures on the bridge with real depth). A light only one eye sees: counted 362 times, not seen in a picture | measured |
+| cutscene signal | came with the opening scene (all three flags) and went when play began | measured |
+| near depth | read ten times a second, 2 pairs old, none missed; 0.29 m at an extreme close-up, 3.8 to 4 m for the character in play. Metres: plausible, **not confirmed** | measured |
+| limit, the numbers | in the scene the separation went down to 2.0 mm and back to 32.5; in play unchanged while attacking, and down only when a face stayed at 0.4 m | measured |
+| limit, the picture | **not tested**: there was no depth to limit | |
+| the wall | **not tested**, same reason | |
+| effect speed | not answered. A burning glow and sparks looked alike in all three modes; `mixed` counted 10942 commands in the opening | by eye |
+| conversations, aiming, videos | not covered | |
 
 ## Results of the main session (2026-12-29, 06:50 to 07:15, one launch, half side-by-side, 1920x1080, DLSS Quality, main v16 merged)
 
@@ -270,7 +289,7 @@ If the save has no scene or fight near, that row is **not covered**, and the rep
 
 **`new`, before all of these: what was written after the main session** (all of it has only met the stand-in program). One launch in half side-by-side,
 10 to 12 minutes, with a frozen package: `MOD=<copy of build/resonant/mod>` for every `session` command; note its commit and hash. `mark` and `check` around each; `check` prints
-the counters named here. If the game faults or a picture is wrong, first `effects_once = 0`, then `max_crossed = 0`, to see which part it is.
+the counters named here. If a picture is wrong, set `max_crossed = 0` to see whether it is the limit.
 
 | Part | Do | Passes if |
 |---|---|---|
@@ -281,7 +300,7 @@ the counters named here. If the game faults or a picture is wrong, first `effect
 | the same in a conversation | any conversation | `cutscene`; if `play`, the signal misses conversations: note `signal` |
 | the same in play | `closeup 60` while aiming and letting go several times, walking, standing by walls | aiming leaves `separation mm` at the setting; no pulsing |
 | a video | one that plays in the world or while loading, 3D on and off | same speed, same picture in both halves; `video steps skipped` counts up |
-| effect speed | `rate` on a slow, steady effect; then `effects_once = 0` for comparison | e near 1; no effect missing in the right half; `held` counts up. `mixed` above 0: some effects still run twice as fast. **An effect that stops or is slower than with 3D off: `effects_once` becomes 0 by default** |
+| effect speed | `rate` on a slow, steady effect; with `effects_once = 0` | e near 1. Near 2: effects run at double speed, and leaving their steps out needs a rule that spares the picture |
 | the wall | the same shot with `max_crossed` 3 and 0, and with `swap_eyes = 1` | the smooth side changes halves with the eyes: it is the view. It stays: an effect of the order |
 
 **Afterwards:** `down` prints any kernel lines. Write down what each `check` said, what wasn't covered, and what was judged by eye.

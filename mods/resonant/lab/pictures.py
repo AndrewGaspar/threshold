@@ -5,7 +5,8 @@ glint DIR [WxH+X+Y]   Does a difference between the halves follow the eye's came
                       DIR holds normal-*, swap-*, zero-* and, if made, fzero-*; the crop is in one half's pixels
 rate DIR WxH+X+Y      How fast does an effect run in 3D? DIR holds off-*, d-*, e-* with their times in times.txt;
                       the crop is in full-width pixels of the picture with 3D off
-selftest              both on made-up pictures
+depth FILE            Do the halves show two views? Shift between them by tile; fails if it is 0 everywhere (a menu may be)
+selftest              all on made-up pictures
 """
 import glob, os, re, sys, tempfile
 import numpy as np
@@ -76,6 +77,31 @@ def glint(d, crop=None):
     return r.split(":")[0]
 
 
+def depth(path, reach=40):
+    """The halves of one picture: how far each tile with detail is shifted, in pixels of a half."""
+    im = np.asarray(Image.open(path).convert("L"), dtype=float)
+    w, found = im.shape[1] // 2, []
+    left, right = im[:, :w], im[:, w:]
+    for y in range(int(im.shape[0] * .2), int(im.shape[0] * .8) - 48, 48):  # the HUD sits near the edges
+        for x in range(int(w * .2), int(w * .8) - 48, 48):
+            a = left[y:y + 48, x:x + 48] - left[y:y + 48, x:x + 48].mean()
+            if a.std() < 1.5: continue
+            fit = {}
+            for s in range(-min(reach, x), min(reach, w - x - 48) + 1):
+                b = right[y:y + 48, x + s:x + s + 48]
+                b = b - b.mean()
+                fit[s] = (a * b).sum() / max(np.sqrt((a * a).sum() * (b * b).sum()), 1e-9)
+            s = max(fit, key=fit.get)
+            if fit[s] > .8: found.append(s)
+    if len(found) < 5:
+        print("depth: CAN'T TELL: too little detail")
+        return True
+    moved = np.mean(np.array(found) != 0)
+    print(f"depth: {len(found)} tiles, shifts {min(found)} to {max(found)} px, {moved:.0%} shifted: "
+          + ("ok" if moved > .1 else "BAD: both halves show the same view"))
+    return bool(moved > .1)
+
+
 def curve(shots, times):  # mean picture difference against the time between two shots
     dt, dd = [], []
     for i in range(len(shots)):
@@ -144,6 +170,10 @@ def selftest():
                         (l if n == "normal" else r)[600:720, 300:420] += .2
                     save(f"{d}/{n}-{i}.png", np.hstack([l, r]))
             assert glint(d) == want, kind
+    with tempfile.TemporaryDirectory() as d:
+        for shift in (0, 7):
+            save(d + "/x.png", np.hstack([base, np.roll(base, shift, 1)]) + .002 * rng.standard_normal((1080, 1920)))
+            assert depth(d + "/x.png") == (shift > 0)
     with tempfile.TemporaryDirectory() as d, open(d + "/times.txt", "w") as f:
         yy, xx = np.mgrid[0:200, 0:400]
         look = lambda t: .4 + .3 * np.sin(xx / 25 + t * .8)  # drifts slowly
@@ -168,5 +198,7 @@ if __name__ == "__main__":
         glint(a[1], crop_of(a[2]) if len(a) == 3 else None)
     elif a[:1] == ["rate"] and len(a) == 3:
         rate(a[1], crop_of(a[2]))
+    elif a[:1] == ["depth"] and len(a) == 2:
+        sys.exit(not depth(a[1]))
     else:
         sys.exit(__doc__)

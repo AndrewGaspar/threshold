@@ -15,7 +15,7 @@ namespace {
 
 using namespace th;
 
-std::atomic<bool> g_once{true};
+std::atomic<bool> g_once{false};  // on, it takes the picture itself along: both halves show the first eye (LAB.md)
 std::atomic<uint32_t> g_repeated{0}, g_lost{0}, g_held{0}, g_mixed{0};
 
 template <typename T>
@@ -177,7 +177,7 @@ void Effects::again() const {
 
 void effects_register() {
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
-    if (id == "stereo.effects_once") g_once = !(v == "0" || v == "false" || v == "off" || v == "no");
+    if (id == "stereo.effects_once") g_once = v == "1" || v == "true" || v == "on" || v == "yes";
   });
 }
 

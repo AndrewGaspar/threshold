@@ -4,8 +4,9 @@
 #include <vector>
 
 // The effect commands an update queued (GfxGraph effects, particle draws), for the second eye's render.
-// The first render empties the lists; again() fills them as they were, without the simulation steps:
-// a step that ran twice would play the effect at double speed (feasibility.md section 14).
+// The first render empties the lists; again() fills them as they were. With effects_once it leaves the simulation steps
+// out, which would play effects at their own speed, but the game's picture passes through such steps too: both
+// halves then show the first eye (feasibility.md section 14). Off until those are told apart.
 namespace aberrant {
 
 struct EngineList {

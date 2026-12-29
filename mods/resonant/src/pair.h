@@ -16,7 +16,7 @@
 //   c  each eye's camera, with the close-up limit (closeup.h)
 //   d  each eye's own history: previous camera and jitter, the graph's kept textures, the Streamline
 //      viewport, previous object transforms stored once; the cut flag is the game's again
-//   e  the effects the update queued (graph effects, particle draws) in both eyes, one step of each (default)
+//   e  the effects the update queued (graph effects, particle draws) in both eyes (default)
 //   f  the histories kept outside the graph: volumetric lighting, volumetric light blur and TAA. Written
 //      from the binary, not yet run in the game
 // From stage a on, what one update makes for one render is there for the second one too: begin's

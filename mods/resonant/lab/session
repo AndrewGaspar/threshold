@@ -30,7 +30,7 @@ shots() {  # NAME COUNT SETTLE: NAME-00.png … as fast as the lab takes them, w
     tar -C \"\$d\" -c ." | tar -x -C "$DIR" || return 1
   cat "$DIR/$n.times" >>"$DIR/times.txt"
 }
-defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5' '[stereo]convergence=4' '[stereo]swap_eyes=0' '[stereo]max_crossed=3' '[stereo]effects_once=1' '[trace]enabled=0'; }
+defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5' '[stereo]convergence=4' '[stereo]swap_eyes=0' '[stereo]max_crossed=3' '[stereo]effects_once=0' '[trace]enabled=0'; }
 fresh() { DIR=$OUT/$1; rm -rf "${OUT:?}/$1"; mkdir -p "$DIR"; }
 relaunch() {  # instance settings…: down, set, up, launch
   ready; person_plays && exit 1
@@ -82,6 +82,7 @@ print(f"close-up limit: readings {sub('closeup', 'readings')} ({c['lag']} pairs 
 print("BAD: " + "; ".join(bad) if bad else "ok by the numbers: look at the picture too")
 sys.exit(bool(bad))
 PY
+  rc=$?; run "$here/pictures.py" depth "$OUT/$n.png" || rc=1; exit $rc
   ;;
 glint)
   ready; fresh glint; defaults; conf '[stereo]max_crossed=0'; sleep 6; shots normal 4 .3 || exit 1
