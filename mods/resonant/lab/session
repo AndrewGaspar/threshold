@@ -21,6 +21,8 @@
 #   cut-launch           a launch with the probe (lab/debug.ini): what one eye lacks at a cut
 #   cut NAME SECONDS [part=value…]   from now on that long: when a half was black or darker, and what differed; parts as in lab/debug.ini
 #   perf-launch, perf    a launch of its own at 3840x2160 with HDR; in the world, camera still: 2D against 3D under the GPU lock
+#   exact-launch         MOD= as it is, nothing added, in an instance made for it (INSTANCE=): 3840x2160 with HDR; says which file runs
+#   burst NAME SECONDS   screenshots from several loops at once, in the background there; then burst-fetch NAME: the halves' brightness
 #   restore              the instance's display and environment as `make` set them (after full, hdr, perf)
 set -uo pipefail
 OUT=${OUT:-$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)/build/lab/session}
@@ -236,7 +238,23 @@ perf-launch)
   sync_ok || abort "not on ntsync"
   log | grep -aE 'swapchain|game build'
   echo "vertical sync and frame limit off in the game's menu, go into the world, stand still, then: $0 perf" ;;
+exact-launch)
+  "$0" watch "${MINUTES:-7}" || exit 1; ready
+  launch --mod "$MOD" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  [[ -n ${DRY:-} ]] || for f in dxgi.dll aberrant.ini; do
+    a=$(sha256sum <"$MOD/$f"); b=$(S "sha256sum <$R/install/$f")
+    [[ $a == "$b" ]] && echo "$f: ${a:0:12}, the file given" || abort "$f in the game isn't the one given"
+  done
+  conf '[stereo]mode=sbs'; log | grep -aE 'swapchain|game build|engine:' ;;
+burst)
+  ready; S "mkdir -p $G && cat >$G/burst.py" <"$here/burst.py" || exit 1
+  S "cd $G; rm -rf burst; setsid nohup python3 -I burst.py $I ${3:?seconds} >burst.log 2>&1 </dev/null &" ;;
+burst-fetch)
+  d=$OUT/burst-${2:?name}; rm -rf "$d"; mkdir -p "$d"
+  "${SSH[@]}" "cd $G; while pgrep -f '[b]urst.py $I' >/dev/null; do sleep .3; done; tar -c burst burst.log" </dev/null | tar -x -C "$d" --strip-components=0
+  cat "$d/burst.log" ;;
 restore)
   L down $I; L edit $I display=1920x1080@60 display.hdr=off sight=off env.PROTON_ENABLE_WAYLAND= env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN= ;;
-*) sed -n 2,27p "$0"; exit 2 ;;
+*) sed -n 2,29p "$0"; exit 2 ;;
 esac

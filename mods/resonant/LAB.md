@@ -257,6 +257,16 @@ GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, ga
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
+## The last start before the person gets it (6 minutes, waits for the GO)
+
+The package's exact files (`mod-dbebe92`), nothing added, in an instance made for it: `aberrant-fresh`, empty prefix and shader cache, the
+person's picture settings at 3840x2160 with HDR, a copy of their saves; the game has never run there. The guard ends it after 7 minutes.
+`INSTANCE=aberrant-fresh OUT=build/lab/fresh MOD=…; P=mods/resonant/lab/session`; a look before each menu key.
+1. `$P pre; $P exact-launch`: compares the files in the game's folder with those of the package, then turns 3D on as the options page would.
+2. Into the save, with `$P burst load 8` just before the last key; `$P hdr-check hdr` in the world; `$P burst-fetch load`.
+3. `$P burst exit 5`, Exit to Menu, `$P burst-fetch exit`; a picture of the menu; `$P down`.
+A fade is black for 40 to 90 ms, so pictures may miss it. `shapes_again` in the state counts regardless.
+
 ## Results of the black-eye slot and `perf` (2026-12-29, 15:02 to 15:24, three launches)
 
 GE-Proton11-19-hypxr-r2 with ntsync, gamescope. No Xid, no `NVRM` line, no fault, no stall report. Every presented picture was read back

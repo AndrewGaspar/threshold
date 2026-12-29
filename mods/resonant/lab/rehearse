@@ -8,6 +8,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
 trap 'rm -rf "$t"' EXIT
 export LOST=${LOST:-} REAL_HOME=$HOME HOME=$t FAKE=$t
+unset INSTANCE MOD OUT  # those of a run being prepared in the same shell
 I=aberrant; at=drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant
 inst=$t/Games/quiver-lab/instances/$I; theirs=$t/.local/share/Steam/steamapps/compatdata/3669870/pfx/$at
 mkdir -p "$t"/.local/bin "$inst"/{lab/runs/r1,install} "$inst/prefix/$at" "$theirs" "$t/.cache/aberrant-guard"

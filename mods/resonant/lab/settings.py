@@ -19,6 +19,7 @@ if sys.argv[3:] != ["hdr"]:
     new["m_eHdrQuality"] = 0
 elif not theirs.get("m_eHdrQuality"):
     sys.exit("the person has HDR off")
+os.makedirs(os.path.dirname(lab), exist_ok=True)  # a new instance: the game has never run there
 with open(lab + ".new", "w", newline="") as f:
     json.dump(new, f, indent="\t")
 old = json.load(open(lab)) if os.path.exists(lab) else {}
