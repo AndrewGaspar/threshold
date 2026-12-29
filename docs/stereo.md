@@ -830,6 +830,7 @@ screen: at m00 5.9 the far background is 4.8 % behind at full separation (comput
 | dev: `graph_cross` | 0 | with bit 1: per-eye lists, but entry content copied from the other eye's latest (1 `lineardepthcopy`, 2 `colorBufferCopy-2`); bisecting only |
 | dev: `as_once` | 21 | mask: **16 the right eye shares the left eye's acceleration structures** ("Shared acceleration structures": its RT scene update and AS work are skipped; level changes stay in 3D); without 16 (or if its hooks don't match): 1 the right eye's AS job skips the build/compaction entries the left eye's job ran in this pair, 4 it still runs the build entries only it has, 8 also those compactions, 2 also skips its refit list; 0 runs everything twice. The right eye's job is the pair's second, by order |
 | dev: `gfxgraph_replay` | 1 | the right eye re-records the left eye's GfxGraph render-to-pass and particle commands (0 = they draw in the left eye only). Live |
+| dev: `flare_replay` | 1 | the right eye starts each lens flare from the left eye's state (0: flares in the left eye only). Live |
 | dev: `gfxgraph_declare` | 1 | the right eye's graph re-declares the left eye's GfxGraph commands (offscreen passes: outlines); 2 without swaps and compute dispatches (untested); 0 off. Live |
 | dev: `gfxgraph_eye_view` | 1 | GfxGraph draw-objects (the targeting outline's mask) drawn from the rendering eye instead of the centre camera. Live |
 | dev: `load_mono` | 1 (inert with `as_once` 16) | render mono (both halves) while the engine changes level (jump points, episode reloads, onIsLoading) and until BLAS-build bursts settle: with `as_once` 4 the right eye's new builds hung the first teleport (r41, r42) |
@@ -875,7 +876,7 @@ Origins ran 20 minutes this way on the G90XF.
 - **HypXRland end to end** (window tag applied, `auto` resolving to sbs/hsbs) is untested here: the
   lab has no Hyprland. The code path is TB's (core/hyprland.cpp, shared).
 - The ambient probe now runs in both eyes' renders (twice per update), so its own temporal
-  smoothing, if it has any, advances twice as fast; not measured. Lens-flare occlusion queries and other GPU-side per-render state were not checked.
+  smoothing, if it has any, advances twice as fast; not measured. Lens flares: see "Left eye only: lens flares". Other GPU-side per-render state was not checked.
 - No pass-2 shortcuts (shadow maps, probes reused by the second eye): sbs costs a full second
   world render. Same-update vs frame-sequential under a pan (`test_pan`) was not measured.
 
@@ -983,6 +984,31 @@ dead-letters for 25 s and more), the pairs now advance through every teleport st
 per 25 s step). Not measured: the cost or benefit in frame time of skipping the right eye's RT
 update and AS work (expected to save CPU and GPU time, as nothing RT-related runs twice now).
 
+
+## Left eye only: lens flares (`flare_replay`; **fix unverified**)
+
+Seen in the lab (laptop, main 566059f): the flare of the quarry's lamp is in the left eye only.
+
+**Cause (static, renderer; not confirmed live).** `FlareEngine` (renderer+0x21cac0, called by the pass renderer+0x13e3a0 once per
+world render) keeps a ring of visibility samples per flare (+0xb0, index +0xa0, filled +0xa4) and draws with its mean. It
+empties the ring when the flare was not seen at `frame counter - 1` (+0xf4 against renderer+0x8029d0). The counter
+advances once per update, so the right eye always found the left eye's stamp (`counter`, not `counter - 1`),
+emptied the ring, got a mean of 0 and drew nothing. The left eye then started each update from one sample, so the
+smoothing over the ring was lost there too, and the fade (+0xbc) moved twice per update.
+
+The occlusion queries themselves are not the cause: their pixel counts are read back asynchronously and kept
+(renderer+0x1ab9f0), and both eyes read the same ones.
+
+**Other effects.** All 56 references to the frame counter were read (static): no other one resets on `counter - 1` in the
+right eye. The two that step an object once per update (skinning +0x1b5d30, level of detail +0x1c8d40) return early in
+the right eye and keep the left eye's result. The GfxGraph effects below had another cause (lists emptied by the first render).
+
+**Fix.** Each flare's index, filled count, fade and stamp from before the left eye are put back before the right eye's
+call, so both take the same step. `flare_replay = 0` (dev, live) is the old behaviour. `stereo status` `flares`:
+`seen` (flares per phase: mono, left, right) and `replays`.
+
+**Check that would prove it:** at the quarry lamp, `hsbs`, one shot; `stereo.flare_replay=0`, one shot. Expected: the flare
+in both halves, then in the left only; `replays` equal to `seen[2]`.
 
 ## Left eye only: GfxGraph effects (fixed, `gfxgraph_replay`, `gfxgraph_declare`)
 

@@ -354,6 +354,56 @@ void __fastcall hk_videoUpdate(void* self, float t, int where) {
   o_videoUpdate(self, t, where);
 }
 
+// Lens flares (engine.h kRvaFlareEngine). The engine steps each flare's visibility history once per world
+// render and empties it when the frame counter is not one above the last time. Both eyes render under
+// the same counter, so the right eye always found it off by one, emptied the history and drew no flare. Each flare's
+// state from before the left eye is put back for the right eye: both take the same step from the same state,
+// and the history advances once per update as in mono.
+using FlareEngine_t = void(__fastcall*)(void* eng, void* a2, void* list);
+FlareEngine_t o_flareEngine;
+std::atomic<bool> g_flare_replay{true};  // stereo.flare_replay (dev, live): 0 = left eye only, as before
+struct FlareState {
+  void* flare;
+  uint64_t ring, fade;
+  uint32_t seen;
+};
+std::vector<FlareState> g_flare_saved;  // renderer thread
+uint64_t g_flare_pair = 0;              // the pair they belong to
+std::atomic<uint64_t> g_n_flares[3], g_n_flare_replays{0};
+void __fastcall hk_flareEngine(void* eng, void* a2, void* list) {
+  int ph = g_vis_phase.load(std::memory_order_relaxed);
+  if (ph < 0 || ph > 2) ph = 0;
+  struct {
+    uint8_t** data;
+    uint32_t count;
+  } l{};
+  if (list) memcpy(&l, list, 12);
+  if (!l.data) l.count = 0;
+  g_n_flares[ph] += l.count;
+  if (ph == 1) {
+    g_flare_saved.clear();
+    g_flare_pair = g_pair_seq;
+    for (uint32_t i = 0; i < l.count; i++) {
+      uint8_t* f = l.data[i];
+      g_flare_saved.push_back({f, at<uint64_t>(f, kFlareRing), at<uint64_t>(f, kFlareFade), at<uint32_t>(f, kFlareSeen)});
+    }
+  } else if (ph == 2 && g_flare_pair == g_pair_seq && g_flare_replay.load(std::memory_order_relaxed)) {
+    // Only flares in this render's own list are touched (a saved pointer is compared, not followed).
+    for (uint32_t i = 0; i < l.count; i++) {
+      uint8_t* f = l.data[i];
+      for (const auto& s : g_flare_saved) {
+        if (s.flare != f) continue;
+        at<uint64_t>(f, kFlareRing) = s.ring;
+        at<uint64_t>(f, kFlareFade) = s.fade;
+        at<uint32_t>(f, kFlareSeen) = s.seen;
+        g_n_flare_replays++;
+        break;
+      }
+    }
+  }
+  o_flareEngine(eng, a2, list);
+}
+
 // GfxGraph effects (engine.h kRvaGfxGraphRecord): the game's node-graph VFX (Polaris, the Hiss'
 // damage / cloak / shield effects) reach the renderer as two lists the render thread fills once per
 // update from RendererThreading messages, and each world render's GfxGraphEngine pass records them
@@ -1536,15 +1586,19 @@ std::string status_json() {
            (unsigned long long)present_frame(), hypr_display_stereo(), gpu_status().c_str(),
            eyestate_status().c_str(), window_status().c_str(), (unsigned long long)g_n_pause_sbs.load(),
            ui_status().c_str());
-  char cb[512];
+  char cb[1024];
   snprintf(cb, sizeof cb,
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
            "\"cinematic\":%s,\"cinematic_why\":%d,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
+           "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu},"
            "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
            g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_cine_why.load(), g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
            (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_snap.load(), (unsigned long long)g_n_depth_read.load(),
            (unsigned long long)g_n_depth_miss.load(), (unsigned long long)g_depth_lag,
+           o_flareEngine && g_flare_replay.load() ? "true" : "false", (unsigned long long)g_n_flares[0].load(),
+           (unsigned long long)g_n_flares[1].load(), (unsigned long long)g_n_flares[2].load(),
+           (unsigned long long)g_n_flare_replays.load(),
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
            (unsigned long long)g_n_dejitter_odd.load(), (unsigned long long)g_n_upscale.load(),
            g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1);
@@ -1711,6 +1765,8 @@ void stereo_register() {
       g_gfx_eye_view = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.gfxgraph_replay") {
       g_gfx_replay = !(v == "0" || v == "false" || v == "off");
+    } else if (id == "stereo.flare_replay") {
+      g_flare_replay = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.load_mono") {
       g_load_mono = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.rt_async_build") {
@@ -1870,6 +1926,10 @@ void stereo_start() {
              !hook_fn(gg, (void*)hk_gfxRecord, (void**)&o_gfxRecord, "GfxGraphEngine pass (stereo: GfxGraph effects in both eyes)")) {
     TH_LOG("stereo: GfxGraph hooks failed: GfxGraph effects in the left eye only");
   }
+  if (void* fe = reinterpret_cast<void*>(g_rimg.at(kRvaFlareEngine));
+      !sig_match(fe, kSigFlareEngine) ||
+      !hook_fn(fe, (void*)hk_flareEngine, (void**)&o_flareEngine, "FlareEngine (stereo: lens flares in both eyes)"))
+    TH_LOG("stereo: flare engine not matched or hooked: lens flares in the left eye only");
   if (HMODULE crt = GetModuleHandleW(L"ucrtbase.dll")) {
     void* r = (void*)GetProcAddress(crt, "rand");
     if (!r || !hook_fn(r, (void*)hk_rand, (void**)&o_rand, "ucrtbase!rand"))
