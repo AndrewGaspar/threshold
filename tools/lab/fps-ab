@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Frame rates of two builds, alternating launches (A B A B), in the lobby:
+#   fps-ab A_MOD B_MOD [OUT] [INSTANCE]     about 3 minutes a launch; six launches
+# The first four have [fg] enabled = 1 and measure 2D and 3D (hsbs), each with frame generation off and at 2x;
+# the last two (A B) have [fg] enabled = 0 and measure 2D and 3D. Each launch is measured under the lab's GPU lock.
+# A run in which something was compiling (cargo, rustc, ninja, a compiler) before, during or after is marked BUSY and
+# doesn't count. renderer.ini and the saves are put back. Stops if the person starts a game.
+set -uo pipefail
+cd "$(dirname "$(readlink -f "$0")")/../.."
+self=$PWD/tools/lab/fps-ab
+export QUIVER_SOURCE=${QUIVER_SOURCE:-agent:fps-ab} QUIVER_LAB_OWNER=${QUIVER_LAB_OWNER:-agent:fps-ab}
+q() { quiver lab "$@"; }
+idle() { q limits | grep '^now:' | grep -q 'none of your games is running'; }
+busy() { ps -eo comm=,pcpu= | awk '$1 ~ /^(cargo|rustc|ninja|cc1|cc1plus|clang|clang\+\+|ld|lld|ld\.lld|mold|java|.*-g\+\+.*)$/ && $2 > 5 {print $1}' | sort -u | tr '\n' ' '; }
+if [[ ${1:-} == measure ]]; then  # NAME INSTANCE FG OUT, under the lock
+  name=$2 N=$3 fg=$4 O=$5
+  set_() { q set "$N" "install:threshold.ini:$1" --wait >/dev/null 2>&1; }
+  row() {  # LABEL: 5 windows of 4 s of game updates and pairs
+    local w; w=$(for _ in 1 2 3 4 5 6; do
+      q call "$N" stereo status --timeout 20 | python3 -c 'import json,sys,time; s=json.load(sys.stdin); print(time.monotonic(), s["worlds"], s["pairs"], s["present"])'
+      sleep 4; done | python3 -c '
+import sys, statistics as st
+r = [list(map(float, l.split())) for l in sys.stdin]
+d = [[y - x for x, y in zip(a, b)] for a, b in zip(r, r[1:])]
+upd = [x[1] / x[0] for x in d]  # worlds: one a game update, a pair included
+print("%.1f %.1f %.1f pairs %.1f" % (st.median(upd), min(upd), max(upd), st.median(x[2] / x[0] for x in d)))')
+    w+=" shown $(q call "$N" fg --timeout 20 | tr -d ' \n' | grep -oE '"presents_per_s":[0-9.]+' | cut -d: -f2)"
+    echo "$name $1 $w load $(cut -d' ' -f1 /proc/loadavg) busy[$(busy)]" | tee -a "$O/rows.txt"
+  }
+  for m in off sbs; do
+    set_ "[stereo]mode=$m"
+    if [[ $fg == 1 ]]; then
+      set_ "[fg]active=0"; sleep 8; row "$m-fgoff"
+      set_ "[fg]active=1"; set_ "[fg]count=2"; sleep 8; row "$m-fg2x"
+    else sleep 8; row "$m-fgdisabled"; fi
+  done
+  exit
+fi
+A=$1 B=$2 O=${3:-$HOME/.cache/threshold/scratch/fps-ab} N=${4:-control}
+I=$HOME/Games/quiver-lab/instances/$N V="$HOME/Games/quiver-lab/instances/$N/prefix/drive_c/users/steamuser/Documents/My Games/Control/Saves"
+no() { echo "fps-ab: $*" >&2; exit 3; }
+idle || no "the person is playing (or no answer)"
+q list | grep "^$N " | grep -q ' down ' || no "$N is not down"
+[[ -e $O ]] && no "$O exists: move it away"
+mkdir -p "$O/keep" && cp "$I/install/renderer.ini" "$O/keep/" && cp -r "$V" "$O/keep/Saves" || no "no backup"
+restore() {
+  trap - EXIT
+  timeout 90 quiver lab down "$N" | tail -1
+  q list | grep "^$N " | grep -q ' down ' || no "$N is not down: files NOT restored, copies in $O/keep"
+  cp "$O/keep/renderer.ini" "$I/install/renderer.ini"; cp "$O/keep/Saves/"* "$V/"
+  cmp "$O/keep/renderer.ini" "$I/install/renderer.ini" && diff -r "$O/keep/Saves" "$V" && echo "$N down, files restored"
+}
+trap restore EXIT
+trap 'exit 1' INT TERM
+run() {  # NAME MOD FG
+  idle || { echo "the person plays: stop"; exit 1; }
+  rm -rf "$O/mod"; cp -r "$2" "$O/mod"
+  sed -i -e "/^\[fg\]/,/^\[/ s/^enabled = .*/enabled = $3/" -e '/^\[stereo\]/,$ { s/^mode = .*/mode = off/; s/^output = .*/output = hsbs/ }' "$O/mod/threshold.ini"
+  cp "$O/keep/renderer.ini" "$I/install/renderer.ini"
+  timeout 180 quiver lab up "$N" | tail -1
+  timeout 400 tools/lab/continue "$N" --mod "$O/mod" >"$O/$1.continue.txt" 2>&1 || { tail -3 "$O/$1.continue.txt"; exit 1; }
+  sleep 15
+  timeout 900 quiver lab gpu --for "$N" -- "$self" measure "$1" "$N" "$3" "$O"
+  tr -d '\r' <"$(ls -d "$I"/lab/runs/r* | sort -V | tail -1)/threshold.log" >"$O/$1.log"
+  timeout 90 quiver lab down "$N" | tail -1
+}
+run A1 "$A" 1; run B1 "$B" 1; run A2 "$A" 1; run B2 "$B" 1; run A3 "$A" 0; run B3 "$B" 0
+echo "build/state: game updates/s (median min max), pairs/s, shown/s (fg verb)"; column -t "$O/rows.txt"
