@@ -405,15 +405,15 @@ void issue(ID3D12GraphicsCommandList* cl, UINT count, UINT start, INT base, F&& 
     o_setsc(cl, 1, &sc0);
     return;
   }
-  bool moved = d.shift[0] != 0 || d.shift[1] != 0;
+  bool clip = d.clip || d.shift[0] != 0 || d.shift[1] != 0;
   if (!dup) {
     issue_at(cl, d.shift[0], 0, 0, draw);
     return;
   }
-  issue_at(cl, d.shift[0], 0, moved ? d.dx : 0, draw);
+  issue_at(cl, d.shift[0], 0, clip ? d.dx : 0, draw);
   if (!t_vp_set) return;
   if (cb) cb(cl, 1, d);
-  issue_at(cl, float(d.dx) + d.shift[1], moved ? d.dx : 0, moved ? 2 * d.dx : 0, draw);
+  issue_at(cl, float(d.dx) + d.shift[1], clip ? d.dx : 0, clip ? 2 * d.dx : 0, draw);
   if (cb) cb(cl, 2, d);
   g_n_dup_draws++;
 }

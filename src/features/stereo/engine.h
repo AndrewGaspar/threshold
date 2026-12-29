@@ -172,6 +172,16 @@ constexpr size_t kFlareRing = 0xa0;   // {i32 index, i32 filled}
 constexpr size_t kFlareFade = 0xb8;   // {i32 on, float fade}
 constexpr size_t kFlareSeen = 0xf4;   // u32
 constexpr size_t kFlareSamples = 0xb0;  // float*, the ring
+// Their occlusion queries (static): rend::OcclusionQuery* at flare+0x90 (depth tested: the visible pixels) and
+// +0x98 (no depth test: all pixels in the picture). Each world render polls every query in its visible list with
+// 0x1ab9f0(query) -> bool: a finished result goes to +0xf4 (+0xf0 = 1: there is one) and clears +0xef (in flight); with
+// none in flight it sets +0xef and returns 1, and the caller (0x1b1920 or 0x1b2160) draws the query with this render's
+// camera and depth. One in flight per query, so a result belongs to whichever eye's render drew it.
+constexpr size_t kFlareQueryVisible = 0x90, kFlareQueryTotal = 0x98;
+constexpr uintptr_t kRvaQueryPoll = 0x1ab9f0;
+constexpr char kSigQueryPoll[] =
+    "48 89 5c 24 10 57 48 81 ec c0 00 00 00 48 8b d9 e8 ?? ?? ?? ?? 33 ff 40 38 bb ef 00 00 00 74 57";
+constexpr size_t kQueryInFlight = 0xef, kQueryHasResult = 0xf0, kQueryPixels = 0xf4;
 
 // GfxGraph effects (the game's node-graph VFX: Polaris, the Hiss' damage / cloak / shield effects;
 // static, renderer). rend::GfxGraphEngine (instance renderer+0x802898) keeps
