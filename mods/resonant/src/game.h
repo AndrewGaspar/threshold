@@ -67,6 +67,20 @@ constexpr size_t kSelfCulling = 0xc8;    // per-view culling results
 constexpr size_t kViewPrevious = 0x3b0;  // in rend::View: two matrices and, at +0x490, a valid byte
 constexpr size_t kViewPreviousSize = 0x491 - kViewPrevious;
 constexpr size_t kSsaoHistory = 0x148;  // in rend::SSAO: two pairs of textures, indexed by the frame number's last bit
+// Histories the engine keeps in objects of its own rather than in the graph (feasibility.md section 14):
+// `bytes` at `at` in the object the renderer points to at `object`. A null texture is one it makes anew.
+struct History {
+  size_t object, at, bytes;
+};
+constexpr History kHistories[] = {
+    {0x168, 0x20, 0x2d0},          // rend::SSAA (TAA): three frames by frame number, each a view and,
+    {0x168, 0x20 + 0x2d8, 0x2d0},  // after it, the picture's texture; the views' vtables stay
+    {0x168, 0x20 + 0x5b0, 0x2d0},
+    {0x110, 0x10, 0x08},  // VolumetricLight: the last blurred picture
+    {0x110, 0x38, 0x30},  //   and the camera it was made with
+    {0x1b0, 0x00, 0x20},  // ViewVolumeLighting: the four filtered volumes the next frame blends with
+    {0x1b0, 0x81, 0x01},  //   and whether they hold anything
+};
 // In GfxGraphEngine: {pointer, u32 count, u32 capacity} of command pointers, filled by the update's
 // messages, emptied by the first render: all commands, those that draw in a pass, particle draws.
 constexpr size_t kEffectLists[] = {0x28, 0x38, 0x48};
