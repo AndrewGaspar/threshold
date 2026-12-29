@@ -21,7 +21,8 @@ std::string hypr_status();
 // Start the background poll (window tag, display state) if running under Hyprland. Idempotent.
 void hypr_start();
 // Whether the game's monitor (its window's, else the focused one) is a HypXRland side-by-side
-// stereo output: 1 yes, 0 no, -1 unknown (not Hyprland, no answer yet). Updated each second;
+// stereo output: 1 yes ("sbs"), 2 the Odyssey 3D's "sr" mode (half side-by-side only), 0 no, -1 unknown
+// (not Hyprland, no answer yet). Updated each second;
 // hypr_display_stereo_now() asks right away (for start-up decisions, before the window exists).
 int hypr_display_stereo();
 int hypr_display_stereo_now();

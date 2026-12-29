@@ -747,6 +747,20 @@ use (`PROTON_ENABLE_WAYLAND=1` and `WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN=1`), else
 `none`, or `full` when `mode = sbs` is forced. `mode = auto` is side-by-side while the output is
 packed and the game's monitor is a stereo output (core/hyprland.cpp, polled each second).
 
+**Samsung Odyssey 3D (G90XF).** HypXRland reports its stereo mode as `"stereo": "sr"`, and Auto treats
+that as `hsbs` at the monitor's mode: 3840x2160, 1920x2160 per eye, left eye in the left half. The
+window still needs the `stereo-hsbs` tag; an untagged window is shown flat. This was confirmed by the
+HypXRland session against the source of the build running on rayblaster (5b400c468, 2026-12-28), and
+Origins ran 20 minutes this way on the G90XF.
+- The packed frame must fill the window. Side bars break the split; top and bottom bars are harmless.
+- A full-width 7680x2160 buffer with `stereo-sbs` should also work by the code, but is untested. It
+  isn't worth it at the user's `view_scale = 0.5`.
+- The display is a monitor at desk distance, not glasses: keep pop-out modest, especially at the
+  edges, since large disparities show more ghosting.
+- Quiver writes `mode = sbs`, `output = hsbs` for its "Play on … · 3D" starts (Quiver fe31d218), so
+  Auto matters only without Quiver's choice.
+- Threshold's own handling of "sr" is static: not run on the display yet.
+
 ## Open issues
 
 - **Stereo + FG** (works, measured above, including 20 level changes, and with all RT effects on,

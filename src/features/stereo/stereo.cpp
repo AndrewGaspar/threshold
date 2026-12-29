@@ -71,7 +71,7 @@ Params params() {
     std::lock_guard lk(g_pmu);
     p = g_p;
   }
-  if (p.mode == Mode::Auto) p.mode = g_packed.load() && hypr_display_stereo() == 1 ? Mode::Sbs : Mode::Off;
+  if (p.mode == Mode::Auto) p.mode = g_packed.load() && hypr_display_stereo() >= 1 ? Mode::Sbs : Mode::Off;
   if (g_disabled.load()) p.mode = Mode::Off;
   return p;
 }
@@ -1346,9 +1346,10 @@ void apply_output_locked() {
   if (v == "auto") {
     int ds = g_p.mode == Mode::Auto || g_p.mode == Mode::Sbs ? hypr_display_stereo_now() : -1;
     if (ds == 1) v = larger_swapchain_ok() ? "sbs" : "hsbs";
+    else if (ds == 2) v = "hsbs";  // the Odyssey 3D ("sr"): half side-by-side at the monitor's mode
     else v = g_p.mode == Mode::Sbs ? "full" : "none";
     TH_LOG("stereo: output auto -> %s (display %s, larger-swapchain Proton %s)", v.c_str(),
-           ds == 1 ? "stereo" : ds == 0 ? "mono" : "unknown", larger_swapchain_ok() ? "yes" : "no");
+           ds == 1 ? "stereo" : ds == 2 ? "stereo sr" : ds == 0 ? "mono" : "unknown", larger_swapchain_ok() ? "yes" : "no");
   }
   if (v == "half") v = "hsbs";
   if (v == g_output_now) return;
