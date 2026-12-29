@@ -770,8 +770,64 @@ other way in each eye.
 - Frame generation itself is not involved: rendered frames had the same fault with `fg.active` 0.
   Generated frames can't be captured and were not looked at.
 - Vector blur reads the same depth (static), so the same fix applies; not measured. Bloom reads colour only.
-- Without DLSS, convergence is now the image shift even with `[fg]` on (nothing to generate from there); the
-  game's TAA takes its jitter from the projection too (static). Live: shift [-12, 12], image looks right.
+- Without DLSS, convergence was the image shift even with `[fg]` on, because the game's TAA takes its jitter
+  from the projection too (static). Now corrected there as well: next section.
+
+### The black band at each eye's inner edge (fixed)
+
+Seen in the lab on main's stereo code (r78, 1920x1080 hsbs, `[fg]` on, DLSS off): the left eye's right edge and
+the right eye's left edge are black, 5 whole columns of the squeezed 960 (`w1.png`, `e1`-`e3.png`).
+
+- **Cause** (static, `shift` live): convergence was applied by moving each finished eye image, and the columns the
+  move uncovers are cleared to black (`hk_renderHUD`). `stereo status` in r78: `shift [-11, 11]` at m00 1.4281; 11
+  columns squeezed 2:1 are the 5.5 seen. They are the "uncovered columns" of r4.
+- **When** (code): whenever DLSS was off, and **also with DLSS on while `[fg]` was off** (the shipped default). The
+  shift comes after the upscaler, so DLSS did not hide it (r4 shows the columns with DLSS on). Only DLSS with
+  `[fg]` on was free of it: there convergence is in the projection (r78, 1920 and 1680 wide: 0 black columns).
+- **Width** per eye: `separation * m00 / convergence / 2` of the image width (computed; it agrees with r78 and r4).
+  In play (m00 1.57), and it grows with zoom (m00 2.8 in Photo Mode: 1.8 times as much):
+
+  | columns per eye, eye width | 1280 | 1680 | 1920 | 2560 | 3840 |
+  |---|---|---|---|---|---|
+  | separation 32.5, convergence 4 (default) | 8 | 11 | 12 | 16 | 24 |
+  | separation 32.5, convergence 2 | 16 | 21 | 24 | 33 | 49 |
+  | separation 65, convergence 4 | 16 | 21 | 24 | 33 | 49 |
+
+- **Fix**: convergence goes into each eye's projection always, so both eyes are rendered to their edges; nothing
+  extra is rendered. With DLSS that is the path `[fg]` already used. Without DLSS the TAA's compute resolve
+  (renderer+0x1477c0, live while "SSAA:Use new CS" is 1, its default) uses its view only for the jitter
+  (`g_vSSAAJitterOffset`, `g_vSSAATopLeftOffsetInSourcePixels`) and stores it in the history ring (static): it now gets
+  the view without the eye's convergence term, as the depth upscale does. If the resolve isn't matched or the
+  tweakable is 0, the image shift stays.
+- **Culling at the inner edges** (static, then live). The engine culls for the centre camera only, and tightly: a
+  picture panned 8 degrees past it has holes. With convergence in the projection each eye sees the band's width further
+  than that at its inner edge, so small things could be missing there. **`[fg]` with DLSS already had this.** Shown at
+  convergence 0.5 (a strip of 98 px): an exit sign in the lobby and part of a railing in the quarry were missing from
+  one eye and are there with the fix (r81). Fix: the throwaway view the engine builds for its culling query
+  (`VisibilitySystem::launchAsyncQuery`) is made wider by the strip, 1.3 % at the defaults; `cull_widen` (dev, live, 1).
+  At convergence 4 nothing was missing at either place, with or without it.
+- **Measured** (`tools/lab/edge-band`, laptop, 1920x1080, `[fg]` off, r80 DLSS on (DLAA), r81 DLSS off; Photo Mode, frozen,
+  f/1.4 focused on Jesse at 2 m, shift exactly 16 px, DLSS's debug text masked). Against main's way
+  (`convergence_shift = 1`), mean |diff| /255, left / right eye:
+
+  | | DLSS on | DLSS off |
+  |---|---|---|
+  | black columns at the inner edge, before -> after | 16 -> 0 | 16 -> 0 |
+  | picture: main's way against its repeat (noise, film grain) | 1.300 / 1.303 | 1.018 / 1.021 |
+  | picture: main's way against the new one | 1.305 / 1.308 | 1.023 / 1.022 |
+  | control, `depth_dejitter = 0` | 1.329 / 1.326, along Jesse's outline (the cutout) | 4.453 / 4.476, everywhere |
+  | pan 0.2 degrees per image, 8 images: noise | 1.301 / 1.303 | 1.030 / 1.032 |
+  | the same against the new one | 1.383 / 1.383 | 1.044 / 1.045 |
+  | change from image to image, before | 3.042 / 3.046 | 2.596 / 2.605 |
+  | after | 3.041 / 3.044 | 2.591 / 2.604 |
+  | last moving image against the held one, before | 1.462 / 1.453 | 1.190 / 1.184 |
+  | after | 1.483 / 1.488 | 1.188 / 1.183 |
+
+  So depth of field, shadows, reflections, ghosting and shimmer are as before; with DLSS on the images of the pan differ
+  6 % more than the noise, with no more shimmer. The offset between the two ways is 0.02 px or less.
+- **Close-up limit**: near depth 2.227 m both ways (DLSS on), 2.186 / 2.193 m (off). With the limit acting the separation
+  settles at the same value (24.09 mm in r80, 15.41 mm in r81).
+- r81 had four stalls of 5 to 6 s, three of them in the teleport's loads, each with its end. Frame rate not measured.
 
 ### The close-up limit (`max_crossed`, `src/stereo_common/comfort.h`)
 
@@ -846,7 +902,8 @@ screen: at m00 5.9 the far background is 4.8 % behind at full separation (comput
 | `max_crossed` | 3 | the close-up limit: most crossed disparity, % of the image width; 0 = off. Live |
 | `swap_eyes` | 0 | live |
 | dev: `near_poll_ms` | 100 | time between depth readings, 0 = every frame. Live |
-| dev: `depth_dejitter` | 1 | output-size depth without the convergence term (0 = the shifted depth-of-field edges). Live |
+| dev: `cull_widen` | 1 | the culling query as wide as both eyes' pictures (0 = the centre camera's). Live |
+| dev: `depth_dejitter` | 1 | output-size depth without the convergence term (0 = the shifted depth-of-field edges, and the TAA's jitter without DLSS). Live |
 | `hyprland_tag` | 1 | tag the window `stereo-sbs` / `stereo-hsbs` over Hyprland's IPC |
 | `per_eye` | 1 | per-eye temporal state (0 = shared, for comparison) |
 | `dlss_per_eye` | 1 | a DLSS feature per eye |
@@ -866,7 +923,7 @@ screen: at m00 5.9 the far background is 4.8 % behind at full separation (comput
 | `ui_pause` | 1 | the pause menu's background per eye. Live (from the next pause) |
 | dev: `ui_clip` | 1 | each eye's UI draws are kept inside its half of the side-by-side texture. Live |
 | `hdr_hud_wide` (dev) | 1 | start-up: HDR UI target allocated 2W so the HUD reaches both eyes (r3, r15, r18) |
-| dev: `rand_replay`, `convergence_shift`, `test_pan` | 1, 1, 0 | rand replay; image-shift convergence in sbs (0 = projection; with frame generation and DLSS always the projection); synthetic yaw °/update |
+| dev: `rand_replay`, `convergence_shift`, `test_pan` | 1, 0, 0 | rand replay; image-shift convergence in sbs, with black inner edges (0 = projection; with frame generation and DLSS always the projection); synthetic yaw °/update |
 
 `output = auto` (start-up): on a HypXRland stereo display `sbs` if the larger-swapchain Proton is in
 use (`PROTON_ENABLE_WAYLAND=1` and `WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN=1`), else `hsbs`; elsewhere
@@ -1511,4 +1568,4 @@ The 3840x1080 display tests used `quiver lab create gog:2049187585 --name contro
 --display 3840x1080@60 --exe Control_DX12.exe` (renderer.ini `m_eWindowMode` 0 windowed, 1
 borderless, 2 exclusive; output 1920x1080).
 
-Lab verbs: `stereo status | hyprland | census N | shots N TAG [SKIP] | files | probe N | graph | grab KIND I [TAG] | fences N | ui [status|dump N|shot TAG]` (`ui shot`: a HUD dump and the two presented frames around it).
+Lab verbs: `stereo status | hyprland | census N | shots N TAG [SKIP] | files | probe N | graph | grab KIND I [TAG] | pan RATE FIRST N TAG | fences N | ui [status|dump N|shot TAG]` (`ui shot`: a HUD dump and the two presented frames around it).

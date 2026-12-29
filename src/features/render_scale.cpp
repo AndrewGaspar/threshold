@@ -14,6 +14,7 @@
 #include "core/lab.h"
 #include "core/log.h"
 #include "core/module.h"
+#include "core/quiver.h"
 #include "features/dlss.h"
 #include "features/render_size.h"
 #include "features/rsettings.h"
@@ -278,11 +279,9 @@ void __fastcall hk_dispatch(void* win) {
   o_dispatch(win);  // pushes the new settings to the renderer in this same frame
 }
 
-// Hooked the first time a mode is chosen, so "game" costs nothing.
-void install() {
-  std::lock_guard lk(g_install_mu);
-  if (!g_started || g_tried || g_mode.load() == kGame) return;
-  g_tried = true;
+// The engine functions a live change needs; false when one isn't as expected.
+void* g_dispatch = nullptr;
+bool resolve() {
   struct Fn { const char* name; const char* sig; void* p; } f[] = {
       {"?getUserRendererSettings@GameWindow@coregame@@QEAA?AUUserRendererSettings@rend@@XZ",
        "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 48 83 ec 20 48 8b fa 48 8b e9 ff 15 ?? ?? ?? ?? 8b f0 39 85 40 01 00 00", nullptr},
@@ -298,12 +297,21 @@ void install() {
     if (x.p && sig_match(x.p, x.sig)) continue;
     if (x.p) TH_LOG("render_scale: signature mismatch at %s", x.name);
     TH_LOG("render_scale: live changes disabled: the option applies at launch only");
-    return;
+    return false;
   }
   g_get = (Get_t)f[0].p;
   g_set = (Set_t)f[1].p;
   g_needs_sync = (NeedsSync_t)f[2].p;
-  g_hooked = hook_fn(f[3].p, (void*)hk_dispatch, (void**)&o_dispatch, "GameWindow::dispatchPreRenderingBeginCalls");
+  g_dispatch = f[3].p;
+  return true;
+}
+
+// Hooked the first time a mode is chosen, so "game" costs nothing.
+void install() {
+  std::lock_guard lk(g_install_mu);
+  if (!g_started || g_tried || !g_dispatch || g_mode.load() == kGame) return;
+  g_tried = true;
+  g_hooked = hook_fn(g_dispatch, (void*)hk_dispatch, (void**)&o_dispatch, "GameWindow::dispatchPreRenderingBeginCalls");
 }
 
 // The record as it was before render_scale_early changed it.
@@ -395,11 +403,14 @@ void render_scale_register() {
 }
 
 void render_scale_start() {
+  bool ok;
   {
     std::lock_guard lk(g_install_mu);
+    ok = resolve();
     g_started = true;
   }
   install();
+  if (ok) quiver_live({"dlss.render_scale"});
 }
 
 }  // namespace th

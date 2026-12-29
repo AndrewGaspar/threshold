@@ -73,7 +73,12 @@ void quiver_init() {
     }).detach();
 }
 
-void quiver_live(const char* id) { quiver_handle_option(g_q, id); }
+void quiver_live(std::initializer_list<const char*> ids) {
+  std::string ok, refused;
+  for (const char* id : ids) (quiver_handle_option(g_q, id) ? ok : refused).append(" ").append(id);
+  if (!ok.empty()) TH_LOG("quiver SDK: options applied live:%s", ok.c_str());
+  if (!ok.empty() && !refused.empty()) TH_LOG("quiver SDK: options not announced:%s", refused.c_str());
+}
 
 void quiver_stereo_layout(const char* layout) {
   if (g_layout == layout) return;

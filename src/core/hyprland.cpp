@@ -289,7 +289,7 @@ void step() {
              ", tag " + (want.empty() ? "(none)" : want) + ", compositor stereo: " + (me->stereo.empty() ? "?" : me->stereo);
     return;
   }
-  if (!g_applied.empty()) tag_request("-" + g_applied, g_address);
+  if (!g_applied.empty() && tag_request("-" + g_applied, g_address).empty()) return;  // no answer: again next second
   std::string r = want.empty() ? "ok" : tag_request("+" + want, g_address);
   if (loud)
     TH_LOG("hyprland: window %s (\"%s\", %dx%d): tag %s -> %s", me->address.c_str(), me->title.c_str(), me->w, me->h,

@@ -159,11 +159,9 @@ the world, from the NGX overlay in screenshots:
 | r36 | 3840x2160 `hsbs` after 5120x1440 (main menu) | Quality 2560x1440, Performance 1920x1080, Balanced 2227x1253, Ultra Perf 1280x720, each the intended mode |
 | r37 | in the world, mono, 1920x1080 output, file at 2400x1350 (1.25x): quality, performance, game, quality, game through the lab verb `option` | the clamp left 2400x1350 alone; 1280x720, 960x540 and 2400x1350 again, each applied live. At 2400x1350 the picture was wrong, see below |
 
-The lab verb `option ID VALUE` sets a value with the call the Quiver SDK callback uses (`cfg_set`). The
-lab's SDK channel carries no option values, so a real SDK `set` can't be tested there. At home Quiver sends
-one only for options a mod declares with `quiver_handle_option`; Threshold declares none, so a change on
-Quiver's Options page reaches the running game as an edit of threshold.ini, the path of r25-r36 (read in
-Quiver's source, `deliver_live`).
+The lab verb `option ID VALUE` sets a value with the call the Quiver SDK callback uses (`cfg_set`). r25-r36 changed
+threshold.ini instead, the way Quiver reached a running game while Threshold announced no options. It now announces this one: see
+[quiver-live.md](quiver-live.md).
 
 (The wrong picture in r37 was Threshold's old way of refusing Ray Reconstruction, fixed since: see "The Ray Reconstruction
 crash" above, run r62.)

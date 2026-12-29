@@ -57,7 +57,7 @@ struct Params {
   double convergence_m = 0.0;   // 0 = parallel
   bool swap = false;
   bool hud_both = true;       // draw the HUD into each half (else the left half only)
-  int conv_shift = 1;         // full sbs convergence: 1 = shift the finished eye images, 0 = projection
+  int conv_shift = 0;         // sbs convergence: 0 = projection, 1 = shift the finished eye images (black edges)
   double max_crossed = 3.0;   // % of the image width: the close-up limit (comfort.h), 0 = off
 };
 std::mutex g_pmu;
@@ -1210,7 +1210,7 @@ void make_eye_view(const void* src, ViewBuf& dst, double off, double conv_ndc) {
 // the edges of the depth of field's blur, the motion blur's depth. While an eye renders, g_eye_ndc is that
 // eye's convergence term; the two places that take the jitter get it without the term.
 double g_eye_ndc = 0;                          // renderer thread
-std::atomic<bool> g_depth_dejitter{true};      // stereo.depth_dejitter (dev, live): 0 = the fault
+std::atomic<bool> g_depth_dejitter{true};      // stereo.depth_dejitter (dev, live): 0 = the faults (depth, TAA)
 std::atomic<uint64_t> g_n_dejitter{0}, g_n_dejitter_odd{0}, g_n_upscale{0};
 using UpscaleDepth_t = void(__fastcall*)(void** cap, void* data);
 UpscaleDepth_t o_upscaleDepth;
@@ -1243,7 +1243,33 @@ void __fastcall hk_buildGraph(void* r, void* view, void* jview, void* a4, void* 
   }
   o_buildGraph(r, view, jview, a4, a5, a6);
 }
+// The same in the game's TAA (engine.h kRvaTaaResolve). Its history ring gets the view without the term
+// too, so each past frame's jitter reads right whatever its convergence was.
+std::atomic<uint64_t> g_n_taa_dejitter{0}, g_n_taa_odd{0};
+using TaaResolve_t = void(__fastcall*)(void* ssaa, void* view, void* out, void* in, void* depth);
+TaaResolve_t o_taaResolve;
+void __fastcall hk_taaResolve(void* ssaa, void* view, void* out, void* in, void* depth) {
+  double ndc = g_eye_ndc;
+  if (ndc == 0 || !view || !g_depth_dejitter.load(std::memory_order_relaxed)) return o_taaResolve(ssaa, view, out, in, depth);
+  double keep = at<double>(view, kMViewClip20);
+  if (std::fabs(keep - ndc) > 0.05) {
+    g_n_taa_odd++;  // not this eye's view
+    return o_taaResolve(ssaa, view, out, in, depth);
+  }
+  at<double>(view, kMViewClip20) = keep - ndc;
+  o_taaResolve(ssaa, view, out, in, depth);
+  at<double>(view, kMViewClip20) = keep;
+  g_n_taa_dejitter++;
+}
+// Convergence can be in the projection without DLSS: the resolve that runs is the corrected one.
+bool taa_takes_projection() { return o_taaResolve && rglob<uint8_t>(kRvaTaaUseCs) != 0; }
 void dejitter_start() {
+  void* taa = reinterpret_cast<void*>(g_rimg.at(kRvaTaaResolve));
+  if (!sig_match(taa, kSigTaaResolve) ||
+      !hook_fn(taa, (void*)hk_taaResolve, (void**)&o_taaResolve, "TAA resolve (stereo: jitter per eye)")) {
+    o_taaResolve = nullptr;
+    TH_LOG("stereo: TAA resolve not matched: without DLSS each eye's inner edge has a black band");
+  }
   void* ud = reinterpret_cast<void*>(g_rimg.at(kRvaUpscaleDepth));
   void* bg = reinterpret_cast<void*>(g_rimg.at(kRvaBuildGraph));
   g_setProvider = reinterpret_cast<SetProvider_t>(module_export(kD3D, kExpSetProviderData, "stereo"));
@@ -1251,6 +1277,40 @@ void dejitter_start() {
       !hook_fn(ud, (void*)hk_upscaleDepth, (void**)&o_upscaleDepth, "TAA and Upscale Depth pass (stereo: depth per eye)") ||
       !hook_fn(bg, (void*)hk_buildGraph, (void**)&o_buildGraph, "render graph build (stereo: dejitter per eye)"))
     TH_LOG("stereo: depth upscale not matched: depth of field edges shifted in each eye with frame generation");
+}
+
+// Culling. The engine culls for the centre camera; with convergence in the projection each eye sees
+// `separation * m00 / convergence` (NDC) further at its inner edge, where small things would be missing until
+// they reach the centre's picture. The culling query's own view is made that much wider.
+std::atomic<bool> g_cull_widen{true};  // stereo.cull_widen (dev, live)
+std::atomic<uint64_t> g_n_cull_wide{0};
+SetM43_t g_rendSetViewToClip, g_rendSetViewToWorld;
+using LaunchQuery_t = void(__fastcall*)(void* vis, void* view, void* sun, bool now);
+LaunchQuery_t o_launchQuery;
+void __fastcall hk_launchQuery(void* vis, void* view, void* sun, bool now) {
+  Params p = params();
+  if (view && p.mode != Mode::Off && p.convergence_m > 0 && !p.conv_shift && g_cull_widen.load(std::memory_order_relaxed)) {
+    double c[16], w[12];
+    memcpy(c, static_cast<uint8_t*>(view) + kViewM + kMViewToClip, sizeof c);
+    memcpy(w, static_cast<uint8_t*>(view) + kViewM + kMViewToWorld, sizeof w);
+    // The user's separation: the close-up limit only lowers it.
+    double ndc = c[0] > 0.05 && c[0] < 50 ? p.separation_mm / 1000.0 * c[0] / p.convergence_m : 0;
+    if (ndc > 0 && ndc < 1) {
+      c[0] /= 1 + ndc;
+      g_rendSetViewToClip(view, c);
+      g_rendSetViewToWorld(view, w);  // as the callers do, after the projection
+      g_n_cull_wide++;
+    }
+  }
+  o_launchQuery(vis, view, sun, now);
+}
+void cull_start() {
+  void* f = module_export(kRenderer, kExpLaunchQuery, "stereo");
+  g_rendSetViewToClip = reinterpret_cast<SetM43_t>(module_export(kRenderer, kExpRendSetViewToClip, "stereo"));
+  g_rendSetViewToWorld = reinterpret_cast<SetM43_t>(module_export(kRenderer, kExpRendSetViewToWorld, "stereo"));
+  if (!f || !g_rendSetViewToClip || !g_rendSetViewToWorld || !sig_match(f, kSigLaunchQuery) ||
+      !hook_fn(f, (void*)hk_launchQuery, (void**)&o_launchQuery, "culling query (stereo: both eyes' inner edges)"))
+    TH_LOG("stereo: culling query not matched: small things can be missing at each eye's inner edge");
 }
 
 // The close-up limit (comfort.h): the separation this frame renders with. The near depth comes from
@@ -1417,13 +1477,12 @@ void __fastcall hk_renderWorld(void* r, const void* view, void* a3, void* a4, vo
     return;
   }
   int w = rglob<int>(kRvaOutputSize), h = rglob<int>(kRvaOutputSize + 4);
-  // Convergence: by default a shift of each finished eye image (after TAA/DLSS, which would partly
-  // undo a projection shift; Torchbearer measured that), else in the projection.
-  // With frame generation the projection (its per-eye DLSS-G features are sized to the eye; an image
-  // shift would re-size them whenever the game's zoom moves the shift; measured equal, docs/stereo.md).
-  // Without DLSS there is nothing to generate from, and the game's TAA takes its jitter from the projection
-  // like the depth upscale (static, renderer+0x146a20): the image shift again.
-  bool shift_conv = p.conv_shift != 0 && !(g_fg_linked && (!g_dlss_on || *g_dlss_on));
+  // Convergence: in each eye's projection, so both eyes are rendered to their edges. The places that read
+  // the jitter back out of the projection are corrected (above). A shift of the finished eye images leaves
+  // `shift` black columns at each eye's inner edge; it is kept for comparison (convergence_shift, not with
+  // frame generation, whose per-eye features are sized to the eye) and for a TAA that can't be corrected.
+  bool dlss = !g_dlss_on || *g_dlss_on;
+  bool shift_conv = dlss ? p.conv_shift != 0 && !g_fg_linked : p.conv_shift != 0 || !taa_takes_projection();
   // Close-ups: everything below (both eyes, convergence, the UI) uses the limited separation. While it
   // eases, the previous cameras (eyestate) stay the ones the previous images were rendered with, so
   // history reprojects to where it really was; a step is a camera cut (limited_separation).
@@ -1651,6 +1710,15 @@ std::string g_shot_tag, g_shot_dir;
 std::vector<std::string> g_shot_files;
 std::string g_grab_kind, g_grab_tag;  // a pending `stereo grab`
 int g_grab_i = 0;
+// `stereo pan`: the synthetic pan from yaw 0, the side-by-side texture of images FIRST .. FIRST+N-1 (image k is
+// turned by k * rate), then the last yaw held and captured once more when history has settled. It starts on a
+// multiple of 32 presents, so two runs see the same jitter phases.
+struct PanSeq {
+  int left = 0;  // images still to come, 0 = idle; < 0 = waiting for the start
+  int k = 0, first = 0, n = 0;
+  double rate = 0;
+} g_seq;
+constexpr int kSeqHold = 96;
 
 LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep);
 void on_present(IDXGISwapChain* sc, uint64_t frame) {
@@ -1690,6 +1758,16 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
       else TH_LOG("stereo grab %s %d: no texture", g_grab_kind.c_str(), g_grab_i);
       g_grab_kind.clear();
     }
+    if (g_seq.left > 0 && gpu_ready()) {
+      bool moving = g_seq.k >= g_seq.first && g_seq.k < g_seq.first + g_seq.n, held = g_seq.left == 1;
+      if (moving || held) {
+        char name[512];
+        if (held) snprintf(name, sizeof name, "%s\\pan_%s_held.raw", g_shot_dir.c_str(), g_grab_tag.c_str());
+        else snprintf(name, sizeof name, "%s\\pan_%s_%02d.raw", g_shot_dir.c_str(), g_grab_tag.c_str(), g_seq.k - g_seq.first);
+        if (g_end_composed && g_sbs && gpu_capture(gpu_native(g_sbs), name)) g_shot_files.push_back(name);
+        else TH_LOG("stereo pan: image %d is not a pair", g_seq.k);
+      }
+    }
     if (g_shot_skip > 0) {
       g_shot_skip--;
     } else if (g_shots_left > 0 && bb && gpu_ready()) {
@@ -1709,6 +1787,14 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
     g_pan_frame = frame;
     double rate = g_pan_rate.load();
     g_pan_rad = rate != 0 ? g_pan_rad + rate * M_PI / 180.0 : 0;
+    std::lock_guard lk(g_cmu);
+    if (g_seq.left < 0 && frame % 32 == 0) g_seq.left = g_seq.first + g_seq.n + kSeqHold, g_seq.k = -1;
+    if (g_seq.left > 0) {
+      if (g_seq.k >= 0) g_seq.left--;
+      g_seq.k++;
+      g_pan_rad = g_seq.left > 0 ? std::min(g_seq.k, g_seq.first + g_seq.n - 1) * g_seq.rate * M_PI / 180.0 : 0;
+      if (g_seq.left == 0) TH_LOG("stereo pan: done (%s)", g_grab_tag.c_str());
+    }
   }
 }
 
@@ -1725,6 +1811,8 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
 std::string g_output_req, g_output_now;  // req empty until the config names it (then auto by default)
 std::string g_tag_layout;
 bool g_tag_on = true;
+bool g_output_fixed = false;   // stereo_start ran: its hooks and the swapchain's width follow g_output_start
+std::string g_output_start;
 bool larger_swapchain_ok() {
   return process_env("WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN") == "1" && process_env("PROTON_ENABLE_WAYLAND") == "1";
 }
@@ -1743,10 +1831,14 @@ void apply_output_locked() {
            ds == 1 ? "stereo" : ds == 2 ? "stereo sr" : ds == 0 ? "mono" : "unknown", larger_swapchain_ok() ? "yes" : "no");
   }
   if (v == "half") v = "hsbs";
+  // Later on only hsbs can go to none and back (the same swapchain); anything else would pack, tag and report a
+  // layout the swapchain doesn't have.
+  if (g_output_fixed) {
+    std::string can = g_output_start != "hsbs" ? g_output_start : v == "none" ? v : "hsbs";
+    if (can != v) TH_LOG("stereo: output %s takes effect at the next launch: %s until then", v.c_str(), can.c_str());
+    v = can;
+  }
   if (v == g_output_now) return;
-  if (!g_output_now.empty() && present_frame() > 0)
-    TH_LOG("stereo: output %s -> %s takes effect at the next launch (the swapchain exists)", g_output_now.c_str(),
-           v.c_str());
   g_output_now = v;
   bool wide = v == "full" || v == "sbs";
   bool packed = (wide || v == "hsbs") && !g_disabled.load();
@@ -1787,7 +1879,7 @@ std::string status_json() {
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
            "\"cinematic\":%s,\"cinematic_why\":%d,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
            "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu,\"share\":%s,\"drawn\":[%llu,%llu],\"one_eye\":%llu,\"early\":%llu},"
-           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
+           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d,\"taa\":%llu,\"taa_odd\":%llu},\"cull_wide\":%llu}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
            g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_cine_why.load(), g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
            (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_snap.load(), (unsigned long long)g_n_depth_read.load(),
@@ -1800,7 +1892,8 @@ std::string status_json() {
            (unsigned long long)g_n_query_early.load(),
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
            (unsigned long long)g_n_dejitter_odd.load(), (unsigned long long)g_n_upscale.load(),
-           g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1);
+           g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1, (unsigned long long)g_n_taa_dejitter.load(),
+           (unsigned long long)g_n_taa_odd.load(), (unsigned long long)g_n_cull_wide.load());
   std::string s = b;
   if (!s.empty() && s.back() == '}') s.pop_back(), s += cb;
   return s;
@@ -1939,6 +2032,8 @@ void stereo_register() {
       g_p.max_crossed = v.empty() ? Params().max_crossed : atof(v.c_str());
     } else if (id == "stereo.near_poll_ms") {
       g_near_poll_ms = v.empty() ? 100 : atof(v.c_str());
+    } else if (id == "stereo.cull_widen") {
+      g_cull_widen = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.depth_dejitter") {
       g_depth_dejitter = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.swap_eyes") {
@@ -2046,6 +2141,19 @@ void stereo_register() {
       g_shot_files.clear();
       return json_str("grabbing " + g_grab_kind + " " + a[2] + " at the next Present");
     }
+    if (sub == "pan" && a.size() > 4) {  // pan RATE FIRST N TAG (degrees per image)
+      std::lock_guard lk(g_cmu);
+      g_seq = {};
+      g_seq.rate = atof(a[1].c_str());
+      g_seq.first = std::clamp(atoi(a[2].c_str()), 0, 600);
+      g_seq.n = std::clamp(atoi(a[3].c_str()), 1, 64);
+      g_seq.left = -1;
+      g_grab_tag = a[4];
+      const char* d = getenv("QUIVER_LAB_RUN_DIR");
+      g_shot_dir = d ? d : ".";
+      g_shot_files.clear();
+      return json_str("panning; `stereo files` lists the captures");
+    }
     if (sub == "flares") {
       g_flare_log = a.size() > 1 ? atoi(a[1].c_str()) : 100;
       return json_str("logging the flares of the next pairs to threshold.log");
@@ -2063,6 +2171,8 @@ void stereo_start() {
   {
     std::lock_guard lk(g_pmu);
     if (g_output_now.empty()) apply_output_locked();  // no [stereo] output key: auto
+    g_output_start = g_output_now;
+    g_output_fixed = true;
   }
   if (!check_build()) {
     std::lock_guard lk(g_pmu);
@@ -2094,6 +2204,7 @@ void stereo_start() {
   }
   eyestate_start(g_rimg);
   dejitter_start();
+  cull_start();
   cinematic_start();
   g_dlss_on = reinterpret_cast<const bool*>(module_export(kRenderer, kExpDLSSEnabled, "stereo"));
   if (g_pack.load() != 0) {
@@ -2162,6 +2273,10 @@ void stereo_start() {
   }
   g_hooked = true;
   TH_LOG("stereo: hooks installed (output %s)", g_output_now.c_str());
+  // Started without a packed output, 3D can't come on before the next launch, so none of these does anything.
+  if (g_pack.load() != 0)
+    quiver_live({"stereo.mode", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes",
+                 "stereo.ui_markers", "stereo.ui_reticle", "stereo.ui_pause", "stereo.per_eye", "stereo.dlss_per_eye"});
 }
 
 }  // namespace th

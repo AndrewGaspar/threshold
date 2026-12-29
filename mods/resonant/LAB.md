@@ -379,6 +379,19 @@ By eye, afterwards: the screenshots (two whole pictures), and that the save has 
 The script itself printed FAIL for points 1, 2 and 5. Those were its own bugs (an early closed pipe, CRLF line ends), fixed since; the
 verdict on those three comes from reading the run's log, and the fixed script hasn't been run again as a whole.
 
+**Main 020d4a1 (Threshold v16) against dccc9ff: covered by v16 against v17.** v17 (dxgi.dll a178fb8f, `wip/v17`) contains
+dccc9ff. Measured 2026-12-29 with `tools/lab/fps-ab` on the laptop, alternating launches, each under the GPU lock, 1920x1080, ray
+tracing on, lobby; game updates/s, two launches of each build:
+
+| | v16 | v17 |
+|---|---|---|
+| 2D, frame generation off / 2x | 80.2, 77.5 / 66.1, 64.7 | 78.5, 79.0 / 65.4, 65.4 |
+| 3D, frame generation off / 2x | 40.1, 38.9 / 36.2, 35.3 | 39.4, 39.6 / 35.7, 35.7 |
+| `[fg] enabled = 0`: 2D / 3D | 80.0, 78.8 / 40.4, 39.6 | 78.8, 79.8 / 39.4, 39.9 |
+
+The same build differs by up to 3 % between launches; the builds' means differ by less than 1 %. The earlier check (r76, r77) may have
+run beside a compile and doesn't count.
+
 Frame rates, rendered / shown, one run each under the GPU lock:
 
 | Frame generation | main | merged |
