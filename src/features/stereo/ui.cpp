@@ -19,6 +19,7 @@
 #include "core/module.h"
 #include "core/present.h"
 #include "features/stereo/engine.h"
+#include "features/stereo/eyestate.h"
 #include "features/stereo/gpu.h"
 
 namespace th::stereo {
@@ -57,9 +58,6 @@ constexpr char kSigCapture[] = "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 70 48 
 // game camera's 16:9 projection; an off-screen point is clamped to the safe-area edge (returns true).
 constexpr uintptr_t kRvaHudProject = 0x5edb50;
 constexpr char kSigHudProject[] = "48 8b c4 55 57 41 56 48 8d a8 d8 fc ff ff 48 81 ec 10 04 00 00 48 c7 45 80 fe ff ff ff";
-// The render graph's persisted "lineardepthcopy" (R16_FLOAT, render size; read next frame as
-// previouslineardepth): the left eye's after a pair (eyestate swaps the right eye's list back).
-constexpr uint64_t kHashLinearDepthCopy = 0xca970354dafdca24ull;
 
 using SetConst_t = void(__fastcall*)(int type, const void* data);
 using BindTex_t = void(__fastcall*)(unsigned slot, void* nt);
@@ -311,27 +309,13 @@ void build_markers() {
   g_n_markers += g_mk.size();
 }
 
-void* linear_depth() {
-  const uint8_t* hdr = reinterpret_cast<const uint8_t*>(g_ren.at(kRvaGraphPrev));
-  auto* data = *reinterpret_cast<uint8_t* const*>(hdr);
-  uint32_t n = *reinterpret_cast<const uint32_t*>(hdr + 8);
-  for (uint32_t i = 0; i < n && data && i < 64; i++) {
-    uint8_t* e = data + size_t(i) * kGraphEntry;
-    if (*reinterpret_cast<uint64_t*>(e) == kHashLinearDepthCopy && *reinterpret_cast<int*>(e + kGraphEntryType) == 0) {
-      void* t = *reinterpret_cast<void**>(e + kGraphEntryRes);
-      return t ? g_eng.native(t) : nullptr;
-    }
-  }
-  return nullptr;
-}
-
 // On the engine's list at the HUD's first draw (after both eyes): the left eye's linear depth where
 // each marker's anchor appears in the left eye.
 void probe_markers(ID3D12GraphicsCommandList* cl) {
   g_probed = true;
   ProbeMeta& pm = g_pm[g_pass_ring];
   pm.n = 0;
-  void* depth = linear_depth();
+  void* depth = eyestate_linear_depth();
   if (!depth || g_f.w <= 0) return;
   int rw = nt_w(depth), rh = nt_h(depth);
   for (auto& m : g_mk) {

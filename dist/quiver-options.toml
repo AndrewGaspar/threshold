@@ -15,12 +15,12 @@ reload = "poll"
 [[page]]
 id = "general"
 title = "General"
-options = ["game.skip_intro", "dlss.legacy_model"]
+options = ["game.skip_intro", "dlss.render_scale", "dlss.legacy_model"]
 
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.hyprland_tag", "stereo.separation", "stereo.convergence", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.output", "stereo.hyprland_tag", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes"]
 
 [[page.group]]
 title = "HUD in 3D"
@@ -170,6 +170,26 @@ label = "Skip intro videos"
 default = true
 apply = "restart"
 
+[option."dlss.render_scale"]
+type = "enum"
+label = "DLSS render resolution"
+help = "The DLSS mode: how much of the output resolution the game renders before DLSS upscales it (per eye in 3D; needs the game's DLSS on). A render resolution picked in Control's menu wins until this option or the output size changes; back on Game, your own last choice returns."
+values = [
+  { value = "game", label = "Game (Control's menu)" },
+  { value = "dlaa", label = "DLAA (100%)" },
+  { value = "quality", label = "Quality (66.7%)" },
+  { value = "balanced", label = "Balanced (58%)" },
+  { value = "performance", label = "Performance (50%)" },
+  { value = "ultra_performance", label = "Ultra Performance (33.3%)" },
+]
+default = "game"
+apply = "live"
+
+# Quiver's DLSS Super Resolution scale tweak drives the option above.
+[provides."dlss.sr.scale"]
+option = "dlss.render_scale"
+map = { app = "@keep", dlaa = "dlaa", quality = "quality", balanced = "balanced", performance = "performance", ultra_performance = "ultra_performance", custom = "@keep" }
+
 [option."dlss.legacy_model"]
 type = "bool"
 label = "DLSS legacy (CNN) model"
@@ -236,6 +256,18 @@ step = 0.5
 unit = "m"
 special = [{ value = 0, label = "Parallel" }]
 default = 4.0
+apply = "live"
+
+[option."stereo.max_crossed"]
+type = "float"
+label = "Close-up limit"
+help = "How far close-ups may come out of the screen, as a percentage of its width. When a cutscene or conversation goes nearer, the whole picture gets less depth until it fits."
+min = 0
+max = 10
+step = 0.5
+unit = "%"
+special = [{ value = 0, label = "Off" }]
+default = 3.0
 apply = "live"
 
 [option."stereo.swap_eyes"]
