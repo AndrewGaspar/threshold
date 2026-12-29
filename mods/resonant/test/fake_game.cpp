@@ -101,9 +101,60 @@ static int ui_queue, ui_worst;                  // UI frames queued by the updat
 static void (*between)();                       // runs after the next first eye, before the second
 static bool nothing_to_draw;                    // end leaves the back buffer as it is
 static bool scene_reset, settings_changed;  // for the next update
+
+// Lens flares as the engine does them (LAB.md, Results of the main session): a sample per render, but the time counted
+// in updates; and their occlusion queries, polled before and drawn after.
+struct Query {
+  uint64_t f[0x20];
+  uint64_t drawn_in;
+  uint32_t& pixels() { return *reinterpret_cast<uint32_t*>(f + 0x10); }
+  uint64_t& polled() { return f[0x11]; }
+};
+struct Flare {
+  uint8_t b[0x90];
+  float samples[4];
+  Query* query;
+  uint64_t& index() { return *reinterpret_cast<uint64_t*>(b + 0x48); }
+  uint64_t& held() { return *reinterpret_cast<uint64_t*>(b + 0x50); }
+  float& fade() { return *reinterpret_cast<float*>(b + 0x6c); }
+  uint64_t& seen() { return *reinterpret_cast<uint64_t*>(b + 0x80); }
+};
+struct List {
+  uint64_t count;
+  void* data;
+};
+static Query queries[3];
+static Flare flares[3];
+static std::vector<int> flares_in[2];  // which are in view for odd and even calls (left and right eye in a pair)
+static std::vector<float> light[3];    // each flare's brightness, per time it was drawn
+static int polled_early, query_draws[3];
+static void t_poll(Query* q) {
+  polled_early += q->drawn_in == at<uint64_t>(0x6172590);  // the game would get an older query's result
+  if (q->drawn_in) q->pixels() = 100;
+}
+static void t_flares(void*, void*, uint64_t n, Flare** list) {
+  const uint64_t now = at<uint64_t>(0x6172590);
+  for (uint64_t i = 0; i < n; i++) {
+    Flare& f = *list[i];
+    f.samples[f.index()] = f.query->polled() == now ? f.query->pixels() / 100.f : 0;
+    f.index() = (f.index() + 1) % 4, f.held() = std::min<uint64_t>(f.held() + 1, 4);
+    if (f.seen() != now - 1) f.index() = f.held() = 0, std::fill(f.samples, f.samples + 4, 0.f);
+    f.seen() = now;
+    f.fade() = std::min(f.fade() + .25f, 1.f);
+    float sum = 0;
+    for (uint64_t k = 0; k < f.held(); k++) sum += f.samples[k];
+    light[&f - flares].push_back(f.held() ? f.fade() * sum / f.held() : 0);
+  }
+}
+static void t_draw_queries(void*, void*, List* l) {
+  for (uint64_t i = 0; i < l->count; i++) {
+    Query* q = static_cast<Query**>(l->data)[i];
+    q->drawn_in = at<uint64_t>(0x6172590), query_draws[q - queries]++;
+  }
+}
 static uint32_t& fx_count(int off) { return *reinterpret_cast<uint32_t*>(fx_obj + off + 8); }
 static void fake_begin() {
-  ++at<uint32_t>(0x5ed7400);
+  ++at<uint32_t>(0x5ed7400), ++at<uint64_t>(0x6172590);
   ui_queue++;
   at<void*>(0x6172618) = constants_obj;
   at<uint8_t>(0x611975b) = std::exchange(scene_reset, false);
@@ -178,6 +229,15 @@ static void fake_render(void* self, const uint8_t* o) {
     game(0x321f900);
   }
   if (o[9]) game(0x353e040, self, 0, 0, 0, 0);
+  if (o[8]) {
+    std::vector<Flare*> in;
+    std::vector<Query*> q;
+    for (int i : flares_in[calls.size() % 2]) in.push_back(&flares[i]), q.push_back(flares[i].query = &queries[i]);
+    for (Query* x : q) game(0x30ae3a0, x);
+    List l{in.size(), in.data()}, lq{q.size(), q.data()};
+    game(0x31c90f0, self, self, &l);
+    game(0x30aea50, self, self, &lq);
+  }
   c.stores = stores - c.stores, c.paints = paints - c.paints;
   if (at<uint8_t>(0x611975e)) at<uint8_t>(0x611975e) = 0, at<uint8_t>(0x611975d) = 1;
   c.constants = at<void*>(0x6172618) == constants_obj;
@@ -321,6 +381,12 @@ static void build_code() {
   put(p, "48 83 c4 28 48 8b 5c 24 08 c3");
   fn(0x353e040, "48 89 5c 24 20 44 89 44 24 18 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 60", (void*)t_paint,
      "48 83 c4 60 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
+  fn(0x30ae3a0, "40 53 48 83 ec 20 48 8b 05 e3 41 0c 03 48 8b d9 48 89 81 88 00 00 00 48 8b 49 08 48 39 0b 48 8b cb", (void*)t_poll,
+     "48 83 c4 20 5b c3");
+  fn(0x31c90f0, "48 89 54 24 10 48 89 4c 24 08 53 56 57 41 56 41 57 48 81 ec 90 02 00 00 49 8b 70 08 33 ff 4d 8b 00 4c 8b ce",
+     (void*)t_flares, "48 81 c4 90 02 00 00 41 5f 41 5e 5f 5e 5b c3");
+  fn(0x30aea50, "48 8b c4 48 89 50 10 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 e8 f8 ff ff 48 81 ec d8 07 00 00",
+     (void*)t_draw_queries, "48 81 c4 d8 07 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5b 5d c3");
   // Its 7th and 8th arguments become the body's 2nd and 3rd.
   p = base + 0x3018de0;
   put(p, "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 60 41 8b f1 45 8b e0 44 8b ea "
@@ -743,6 +809,21 @@ int main(int argc, char** argv) {
   frames(world, 1500);
 
   test_pair(world);
+
+  // Lens flares: 0 in both eyes, 1 only in the left eye's view, 2 only in the right one's.
+  write_ini("[stereo]\nmode = off\n"), Sleep(600), frame(world);
+  sbs('e');
+  frame(world);
+  calls.clear();
+  flares_in[0] = {0, 1}, flares_in[1] = {0, 2};
+  polled_early = 0;
+  for (int i = 0; i < 12; i++) frame(world);
+  CHECK(calls.size() == 24 && light[0].size() == 24 && light[1].size() == 12 && light[2].size() == 12);
+  bool same = true;
+  for (size_t i = 0; i < 24; i += 2) same &= light[0][i] == light[0][i + 1];
+  CHECK(same && light[0][22] == 1 && light[1][11] == 1 && light[2][11] == 1);
+  CHECK(polled_early == 0 && query_draws[0] == 12 && query_draws[1] == 12 && query_draws[2] == 12);
+  CHECK(flares[0].index() == flares[1].index());  // one step per update, as in 2D
 
   write_ini("[stereo]\nmode = off\n[trace]\nenabled = 0\n");
   Sleep(600);

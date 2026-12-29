@@ -90,6 +90,14 @@ constexpr History kHistories[] = {
 constexpr size_t kEffectLists[] = {0x28, 0x38, 0x48};
 constexpr size_t kParticleCount = 0x648;  // u32 in a particle command: recording it appends up to here
 
+// rend::Flare. Its function (0x31c90f0) puts one visibility sample per render into a ring and draws with the ring's mean. It
+// empties the ring if the flare wasn't seen at the update before: kUpdateNumber - 1, whatever the eye.
+constexpr uintptr_t kUpdateNumber = 0x6172590;  // u64: begin counts it up (0x300b7eb), once per update
+constexpr size_t kFlareRing = 0x48;    // u64 x2: next index, samples held (samples at +0x58)
+constexpr size_t kFlareFade = 0x68;    // u32 on, f32 fade
+constexpr size_t kFlareSeen = 0x80;    // u64: kUpdateNumber when last drawn
+constexpr size_t kQueryPolled = 0x88;  // u64, in rend::OcclusionQuery: kUpdateNumber when last polled; other results count as 0
+
 // RenderFrameOptions: 0x2e8 bytes, copied by value into the renderer thread's packet.
 constexpr size_t kOptionsSize = 0x2e8;
 constexpr size_t kOptWorld = 8, kOptHud = 9, kOptView = 0x10;

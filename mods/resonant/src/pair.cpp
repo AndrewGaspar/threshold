@@ -84,6 +84,13 @@ constexpr Target kEffectsDeclare{"declare effects", 0x31b0eb0,
 constexpr Target kEffectsRecord{"record effects", 0x31b1380,
                                 "48 8b c4 48 89 58 10 48 89 68 18 48 89 70 20 57 41 54 41 55 41 56 41 57 48 81 ec 50 01 00 "
                                 "00 4c 8b fa 4c 8b e9"};
+// Lens flares: (query), (engine, view, List*) twice.
+constexpr Target kPollQuery{"poll occlusion query", 0x30ae3a0,
+                            "40 53 48 83 ec 20 48 8b 05 ?? ?? ?? ?? 48 8b d9 48 89 81 88 00 00 00 48 8b 49 08 48 39 0b"};
+constexpr Target kFlares{"lens flares", 0x31c90f0,
+                         "48 89 54 24 10 48 89 4c 24 08 53 56 57 41 56 41 57 48 81 ec 90 02 00 00 49 8b 70 08 33 ff 4d 8b 00"};
+constexpr Target kDrawQueries{"draw occlusion queries", 0x30aea50,
+                              "48 8b c4 48 89 50 10 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 e8 f8 ff ff"};
 
 // --- state ---------------------------------------------------------------------------------------------
 constexpr char kLastStage = 'f', kDefaultStage = 'e';  // f hasn't run in the game yet
@@ -94,7 +101,7 @@ std::atomic<uint64_t> g_pairs{0}, g_mono{0}, g_tripped_at{0};
 std::atomic<uint32_t> g_first_ms{0}, g_second_ms{0};  // longest calls since the mode was chosen
 std::atomic<uint32_t> g_draw_gamma{0}, g_draw_colour{0}, g_draw_hdr{0}, g_clears_skipped{0}, g_stores_skipped{0},
     g_paints{0}, g_paints_skipped{0}, g_restarts{0}, g_fences_dropped{0}, g_resets_repeated{0}, g_effects_repeated{0},
-    g_effects_lost{0}, g_undrawn{0};
+    g_effects_lost{0}, g_undrawn{0}, g_flares[2]{}, g_flares_again{0};
 std::atomic<bool> g_frame_gen{false};  // DLSS or FSR frame generation is on, as of this update
 std::atomic<uint32_t> g_fg_refused{0};
 std::atomic<bool> g_no_halves{false};  // end doesn't draw the way we know: the game's own picture
@@ -194,6 +201,13 @@ void say_why(const std::string& why) {
   g_why = why;
   static int said = 0;
   if (!why.empty() && why != "-" && why != g_trip && said++ < 30) TH_LOG("stereo: no 3D: %s", why.c_str());
+}
+
+template <typename T>
+T field(const void* object, size_t offset) {
+  T v;
+  memcpy(&v, static_cast<const uint8_t*>(object) + offset, sizeof v);
+  return v;
 }
 
 // --- frame generation ------------------------------------------------------------------------------------
@@ -305,6 +319,66 @@ void hk_paint_ui(void* self, int a, int b, int c, char d) {
   o_paint_ui(self, a, b, c, d);
 }
 
+// --- lens flares ---------------------------------------------------------------------------------------------
+// The engine takes one step per render, but counts updates (game.h, kFlareRing): the second eye found every flare
+// "seen in this update, not in the last", emptied its samples and drew none. So the second eye starts from what the
+// first one started from, and both take the same step. The visibility is the first eye's for both: a second draw of a
+// query in one update would use up its four results in flight, and a poll right after the draw can return
+// what an older query left (as in Control, docs/stereo.md there).
+struct List {
+  uint64_t count;
+  uint8_t** data;
+};
+struct FlareState {
+  uint8_t* flare;
+  uint8_t ring[16], fade[8], seen[8];
+};
+std::vector<FlareState> g_flare_states;  // from before the first eye; the pair in progress
+std::vector<uint8_t*> g_queries_drawn;   // by the first eye
+
+void (*o_poll_query)(uint8_t*);
+void hk_poll_query(uint8_t* query) {
+  if (g_eye == 2 && field<uint64_t>(query, kQueryPolled) == global<uint64_t>(kUpdateNumber)) return;
+  o_poll_query(query);
+}
+void (*o_flares)(void*, void*, List*);
+void hk_flares(void* engine, void* view, List* list) {
+  const int eye = g_eye;
+  if (eye) g_flares[eye - 1] += uint32_t(list->count);
+  if (eye == 1) g_flare_states.clear();
+  for (uint64_t i = 0; eye && i < list->count; i++) {
+    uint8_t* f = list->data[i];
+    if (eye == 1) {
+      FlareState s{f};
+      memcpy(s.ring, f + kFlareRing, sizeof s.ring);
+      memcpy(s.fade, f + kFlareFade, sizeof s.fade);
+      memcpy(s.seen, f + kFlareSeen, sizeof s.seen);
+      g_flare_states.push_back(s);
+      continue;
+    }
+    for (const FlareState& s : g_flare_states) {
+      if (s.flare != f) continue;
+      memcpy(f + kFlareRing, s.ring, sizeof s.ring);
+      memcpy(f + kFlareFade, s.fade, sizeof s.fade);
+      memcpy(f + kFlareSeen, s.seen, sizeof s.seen);
+      g_flares_again++;
+      break;
+    }
+  }
+  o_flares(engine, view, list);
+}
+void (*o_draw_queries)(void*, void*, List*);
+void hk_draw_queries(void* engine, void* view, List* list) {
+  const int eye = g_eye;
+  if (eye == 1) g_queries_drawn.assign(list->data, list->data + list->count);
+  if (eye != 2) return o_draw_queries(engine, view, list);
+  std::vector<uint8_t*> rest;
+  for (uint64_t i = 0; i < list->count; i++)
+    if (std::find(g_queries_drawn.begin(), g_queries_drawn.end(), list->data[i]) == g_queries_drawn.end()) rest.push_back(list->data[i]);
+  List l{rest.size(), rest.data()};
+  o_draw_queries(engine, view, &l);
+}
+
 // --- the pair ------------------------------------------------------------------------------------------------
 uint8_t* view_previous(void* self) {
   uint8_t* view;
@@ -318,12 +392,6 @@ void save(void* self, EyeState& s) {
 void load(void* self, const EyeState& s) {
   memcpy(view_previous(self), s.previous, sizeof s.previous);
   memcpy(static_cast<uint8_t*>(self) + kSelfJitter, &s.jitter, sizeof s.jitter);
-}
-template <typename T>
-T field(const void* object, size_t offset) {
-  T v;
-  memcpy(&v, static_cast<const uint8_t*>(object) + offset, sizeof v);
-  return v;
 }
 void swap_kept(void* self) {
   Kept k = global<Kept>(kGraphKept);
@@ -424,6 +492,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   std::optional<Effects> effects;
   if (stage >= 'e') effects.emplace(f.self);
   g_history_reset = false;
+  g_flare_states.clear(), g_queries_drawn.clear();  // the first eye may have none
   g_own_state = own;
   for (int eye : {1, 2}) {
     Frame e = f;
@@ -541,7 +610,8 @@ bool pair_install() {
   bool ok = true;
   for (const Target* t : {&kClear, &kBind, &kDrawGamma, &kDrawColour, &kDrawHdr, &kContext, &kViewport, &kScissor,
                           &kCullReset, &kStoreObjects, &kStoreOthers, &kPaintUi, &kKeepBuffer, &kPushFence, &kFreeFrames,
-                          &kEffectsDeclare, &kEffectsRecord, &kTaa, &kVolumeMake, &kVolumeFilter, &kLightBlur, &kSwapchainMode})
+                          &kEffectsDeclare, &kEffectsRecord, &kTaa, &kVolumeMake, &kVolumeFilter, &kLightBlur, &kSwapchainMode,
+                          &kPollQuery, &kFlares, &kDrawQueries})
     ok &= target_ok(*t);
   if (!ok) return false;
   return target_hook(kSwapchainMode, (void*)hk_swapchain_mode, (void**)&o_swapchain_mode) &&
@@ -551,7 +621,10 @@ bool pair_install() {
        target_hook(kDrawHdr, (void*)hk_draw_hdr, (void**)&o_draw_hdr) &&
        target_hook(kStoreObjects, (void*)hk_store_objects, (void**)&o_store_objects) &&
        target_hook(kStoreOthers, (void*)hk_store_others, (void**)&o_store_others) &&
-       target_hook(kPaintUi, (void*)hk_paint_ui, (void**)&o_paint_ui);
+       target_hook(kPaintUi, (void*)hk_paint_ui, (void**)&o_paint_ui) &&
+       target_hook(kPollQuery, (void*)hk_poll_query, (void**)&o_poll_query) &&
+       target_hook(kFlares, (void*)hk_flares, (void**)&o_flares) &&
+       target_hook(kDrawQueries, (void*)hk_draw_queries, (void**)&o_draw_queries);
 }
 
 void pair_hooked() {
@@ -613,12 +686,12 @@ std::string pair_json() {
            "{\"hooked\":%s,\"stage\":\"%c\",\"output\":\"%s\",\"packed\":%s,\"pairs\":%llu,\"single\":%llu,"
            "\"longest_ms\":[%u,%u],\"restarts\":%u,\"drawn\":{\"gamma\":%u,\"colour\":%u,\"hdr\":%u},\"clears_skipped\":%u,"
            "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"fences_held\":%u,\"resets_repeated\":%u,"
-           "\"effects_repeated\":%u,\"effects_lost\":%u,\"undrawn\":%u,\"frame_generation\":%s,\"fg_kept_off\":%u,\"stopped\":%s,\"why\":",
+           "\"effects_repeated\":%u,\"effects_lost\":%u,\"undrawn\":%u,\"flares\":[%u,%u],\"flares_again\":%u,\"frame_generation\":%s,\"fg_kept_off\":%u,\"stopped\":%s,\"why\":",
            g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), now_from_config().packed ? "true" : "false",
            (unsigned long long)g_pairs.load(), (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(),
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
-           g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
+           g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load(), g_flares[0].load(), g_flares[1].load(), g_flares_again.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
   return b + json_str(why) + ",\"display\":" + hypr_status() + "}";
 }
 
