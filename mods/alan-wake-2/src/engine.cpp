@@ -65,7 +65,7 @@ constexpr Sig kSigs[] = {
      "48 81 ec 30 02 00 00 c5 f8 29 70 b8"},
     {rva::kDrawQueries, "draw occlusion queries",
      "48 8b c4 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 88 fc ff ff 48 81 ec 38 04 00 00 "
-     "c5 f8 29 70 a8 c5 f8 29 78 98"},
+     "c5 f8 29 70 a8 c5 f8 29 78 98 c5 78 29 40 88"},
     {rva::kVideos, "videos",
      "48 89 5c 24 18 88 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 40 c5 f8 29 74 24 30 c5 f8 28 f2"},
     {rva::kTimelineCameras, "timeline cameras",
