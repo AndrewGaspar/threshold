@@ -197,6 +197,24 @@ geometry is right and there was no Xid.
 `lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
 picture tests on made-up pictures.
 
+## Next launch: `new`, what is left (planned, not run)
+
+20 minutes at most, half side-by-side, 1920x1080, a frozen package (`MOD=`). Wait for the GO. Every step was rehearsed with `lab/rehearse`, against
+stand-ins for `quiver` and `ssh`; none has met the game. `P=mods/resonant/lab/session`; a look at a picture before each menu key.
+
+| Minute | Part | Commands | Decides |
+|---|---|---|---|
+| before | the person's picture settings | instance down: `$P settings` | the lab has theirs, but for RT, PT, RR, frame generation, HDR, vertical sync and size. Found so far: only `m_eHighQualityPost` differed without need (0, theirs 1) |
+| 0 | start, into the corridor (Continue) | `$P make; $P watch 20; $P launch`, keys, `$P ready` | **depth** with `effects_once = 0`. None: `$P down` |
+| 3 | the new rule | `$P once` | depth with `effects_once = 1`, and the verdict on each command (`verdicts.txt`). Without depth it goes back to 0 by itself, and the next row falls away. The same if nothing is held |
+| 4 | effect speed | an effect that lasts (ability 3), then `$P speeds` | parts that run faster with 0 than with 1. CAN'T TELL is an answer: nothing slow enough was in the picture |
+| 7 | a light one eye sees | `Continue` again if the place is left; `$P one-eye 150` | the lamp passes behind the character; four pictures: the flare in both halves |
+| 9 | camera lock | `$P lock` | the game has **no aiming**: two published lists of its default keys and the engine's names have a camera lock (middle button) and none for aiming. Without an enemy near it may do nothing |
+| 10 | the 0.75 s stop, in 2D | to the menu, `$P record 110 off`, New Game | `late pictures` in the scene, about 65 s in. There: the game's own. Not there: once more with `sbs`, if five minutes are left |
+| 14 to 20 | the end | `$P fetch rec`, `$P down` | no Xid or `NVRM` line |
+
+The recording must start before New Game is confirmed. 3D has to have been on once in the launch, or the mod counts no pictures.
+
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 
 A saved game, back to the menu, a new game, and its whole opening scene into play: 37489 pairs, `missed`, `undrawn` and `effects lost` 0.
@@ -211,7 +229,7 @@ No crash, Xid or `NVRM` line. The pictures and the limiter's log (several lines 
 | the wall | **the view, not a fault:** with the limit on the texture is nearly alike in both halves, with it off the left half is much smoother. `swap_eyes` was not tried | by eye |
 | near depth in metres | **about right.** The character, whole in the picture: 3.5 m from the shift (at 32.5 and at 100), 3.3 to 3.6 m from its height if that is 1.8 m; `near_m` 3.79, for 5 % of the picture | measured, height assumed |
 | the light one eye sees | open: counted 16 times, not in a picture | |
-| aiming | open: no aiming found on the keys tried | |
+| aiming | the game has none; the camera lock (middle button) wasn't tried | |
 | effect speed, conversations, videos | open | |
 
 In the scene the pair count stood still for about 0.75 s at one cut. Whether the game does that in 2D wasn't checked.

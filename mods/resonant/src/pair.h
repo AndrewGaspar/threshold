@@ -50,5 +50,6 @@ int pair_eye();
 
 void pair_trace(std::vector<std::string>& kv);
 std::string pair_json();
+uint64_t pair_count();  // updates drawn for both eyes so far
 
 }  // namespace aberrant

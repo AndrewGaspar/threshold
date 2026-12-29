@@ -15,6 +15,10 @@ x86_64-w64-mingw32-g++ -std=c++20 -O1 -Wall -static -DUNICODE -D_UNICODE -DNOMIN
   -Wl,--image-base,0x140000000 -Wl,--disable-dynamicbase "$here/fake_game.cpp" -o "$t/fake_game.exe"
 cp "$dll" "$t/"
 rc=0
+# What the mod announces to Quiver as live is what its options page says is live.
+diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-z_.]*"' | tr -d '"' | sort) \
+  <(awk -F'"' '/^\[option\./{o=$2} /^apply = "live"/{print o}' "$here/../dist/quiver-options.toml" | sort) &&
+  echo "live options: as in the options page" || rc=1
 for how in ${CASES:-main wide wide-fg other-build other-bytes other-pair}; do
   echo "== $how"
   (cd "$t" && timeout 120 wine ./fake_game.exe "$how" 2>/dev/null) || rc=1

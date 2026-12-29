@@ -14,6 +14,7 @@
 #include "core/lab.h"
 #include "core/log.h"
 #include "core/module.h"
+#include "core/quiver.h"
 #include "game.h"
 #include "pair.h"
 #include "stereo_common/calltrace.h"
@@ -111,7 +112,24 @@ uintptr_t hk_end(void* self) {
   return r;
 }
 
+// Pictures that came late, in 3D or not: `stereo` in the lab and the log show them. A load has them too.
+constexpr DWORD kLateMs = 300;
+std::atomic<uint64_t> g_presents{0};
+std::atomic<uint32_t> g_late{0}, g_late_ms{0};
+void note_gap() {
+  static ULONGLONG last = 0;
+  const ULONGLONG now = GetTickCount64(), gap = last ? now - last : 0;
+  last = now;
+  if (g_presents++ && gap >= kLateMs) {
+    g_late++, g_late_ms = uint32_t(gap);
+    if (g_late <= 200)
+      TH_LOG("present: %u ms after the last picture, 3D %s, pairs %llu", unsigned(gap), mode_name(options().mode),
+             (unsigned long long)pair_count());
+  }
+}
+
 uintptr_t hk_present(void* self) {
+  note_gap();
   trace_enter('P');
   uintptr_t r = o_present(self);
   trace_leave('P');
@@ -198,10 +216,10 @@ std::string verb_stereo(const std::vector<std::string>&, bool&) {
   char b[400];
   snprintf(b, sizeof b,
            "{\"engine\":\"%s\",\"known_build\":%s,\"mode\":\"%s\",\"separation_mm\":%g,\"convergence_m\":%g,"
-           "\"swap\":%s,\"offset_m\":%g,\"moved\":%llu,\"left_alone\":%llu,\"why\":",
+           "\"swap\":%s,\"offset_m\":%g,\"moved\":%llu,\"left_alone\":%llu,\"presents\":%llu,\"late\":%u,\"late_ms\":%u,\"why\":",
            state_name(), known_build() ? "true" : "false", mode_name(o.mode), o.separation_mm, o.convergence_m,
            o.swap ? "true" : "false", eye_offset_m(o, mode_eye(o.mode)), (unsigned long long)g_biased.load(),
-           (unsigned long long)g_refused.load());
+           (unsigned long long)g_refused.load(), (unsigned long long)g_presents.load(), g_late.load(), g_late_ms.load());
   return b + json_str(why) + ",\"pair\":" + pair_json() + "}";
 }
 
@@ -264,6 +282,10 @@ void engine_start() {
   }
   update();
   pair_start();
+  // stereo.output is read at launch. The list matches dist/quiver-options.toml (test/run compares them).
+  if (known_build())
+    quiver_live({"stereo.mode", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes",
+                 "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
   if (g_state == State::idle) TH_LOG("engine: nothing is on: no hooks installed");
 }
 

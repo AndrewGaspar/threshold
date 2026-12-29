@@ -8,6 +8,13 @@
 #   walk-look            pictures while turning and walking, in e and in f: shared histories show in motion
 #   rate WxH+X+Y         camera still, a looping effect in the crop: its speed with 3D off, in stage d and in e
 #   closeup [SECONDS]    once a second: near depth, cutscene or play, and the separation the close-up limit leaves (default 60)
+#   settings             instance down: the person's picture settings, but for what 3D and the lab need (their file is only read)
+#   once                 effects_once 1, the verdict on each command, depth at once; back to 0 if there is none
+#   speeds               camera still: effects_once 0 against 1, over the whole picture
+#   one-eye [PX]         orbit the camera in small steps (PX in all, default 150) until one eye alone sees a light; pictures
+#   lock                 the camera lock (middle button) on and off, with the close-up limit's state
+#   record SECONDS off|sbs   a scene, on rayblaster: pictures that came late, the limit's state, a shot every 4 s
+#   fetch NAME           what `record` or `one-eye` left there, into build/lab/session/NAME
 #   full                 a launch of its own: full side-by-side, in a nested Hyprland (also shows the window tag)
 #   hdr                  a launch of its own: the same with an HDR display (switch HDR on in the game's menu)
 #   perf-launch, perf    a launch of its own; in the world, camera still: frame times under the GPU lock
@@ -115,6 +122,35 @@ c = json.load(sys.stdin)["pair"]["closeup"]
 print("%3s  %6.2f  %7.2f  %13.2f  %s (signal %d)" % (sys.argv[1], c["near_m"], c["asked_percent"], c["separation_mm"], "cutscene" if c["cinematic"] else "play", c["signal"]))' $s
     sleep 1
   done | tee "$OUT/closeup.txt" ;;
+settings)
+  ! quiver --machine $H lab list | grep -qE "^$I .* up " || { echo "take $I down first"; exit 1; }
+  run ssh -o BatchMode=yes $H "python3 -I - $I" <"$here/settings.py" ;;
+once)
+  ready; conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]effects_once=0'; sleep 1
+  [[ -n ${DRY:-} ]] || n=$(log | grep -c 'effects: command')
+  conf '[stereo]effects_once=1'; sleep 3; now_ok; L shot $I "$OUT/once1.png" --settle 1
+  [[ -z ${DRY:-} ]] || exit 0
+  log | grep 'effects: command' | tail -n +$((n + 1)) | tee "$OUT/verdicts.txt" | cut -d' ' -f4-
+  echo "held: $(grep -c ': held;' "$OUT/verdicts.txt"), kept: $(grep -c ': kept' "$OUT/verdicts.txt")"
+  r=$("$here/pictures.py" depth "$OUT/once1.png"); echo "$r"
+  [[ $r == *': ok' ]] || { conf '[stereo]effects_once=0'; echo "effects_once is 0 again"; exit 1; } ;;
+speeds)
+  ready; fresh speeds; SMALL=1; conf '[stereo]mode=off'; sleep 3; shots off 24 0 || exit 1
+  for o in 0 1; do conf '[stereo]mode=sbs' "[stereo]effects_once=$o"; sleep 3; now_ok; shots once$o 24 0 || exit 1; done
+  conf '[stereo]effects_once=0'; run "$here/pictures.py" speeds "$DIR" | tee "$DIR/result.txt" ;;
+one-eye | record)
+  ready; [[ $1 == one-eye ]] || case ${3:-} in off | sbs) conf "[stereo]mode=$3" ;; *) echo "record SECONDS off|sbs"; exit 2 ;; esac
+  S "mkdir -p $G && cat >$G/watch.py" <"$here/watch.py" || exit 1
+  S "cd $G; rm -rf out; setsid nohup python3 -I watch.py $I $1 ${2:-150} >watch.log 2>&1 </dev/null &" || exit 1
+  [[ $1 == record || -n ${DRY:-} ]] && exit 0
+  for ((s = 0; s < 40; s++)); do sleep 2; S "tail -1 $G/watch.log" 2>/dev/null | grep '^end' && break; done; "$0" fetch one-eye ;;
+fetch)
+  d=$OUT/${2:?name}; rm -rf "${OUT:?}/$2"; mkdir -p "$d"
+  run ssh -o BatchMode=yes $H "cd $G && tar -c out watch.log && rm -rf out" | tar -x -C "$d"; [[ -n ${DRY:-} ]] || grep -vE '^ *[0-9.]+ near' "$d/watch.log" ;;
+lock)
+  ready; L click $I .5 .5 --button 2
+  for i in 1 2 3; do state | python3 -I -c 'import json,sys;c=json.load(sys.stdin)["pair"]["closeup"];print({k:c[k] for k in ("near_m","asked_percent","separation_mm")})'; sleep .7; done
+  L shot $I "$OUT/lock.png" --settle 0; L click $I .5 .5 --button 2 ;;
 full)
   modcopy "$OUT/mod-full" mode=sbs output=sbs
   relaunch display=1920x1080@60+hyprland env.PROTON_ENABLE_WAYLAND=1 env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN=1

@@ -6,6 +6,7 @@ glint DIR [WxH+X+Y]   Does a difference between the halves follow the eye's came
 rate DIR WxH+X+Y      How fast does an effect run in 3D? DIR holds off-*, d-*, e-* with their times in times.txt;
                       the crop is in full-width pixels of the picture with 3D off
 depth FILE            Do the halves show two views? Shift between them by tile; fails if it is 0 everywhere (a menu may be)
+speeds DIR            Which parts of the picture run faster with effects_once 0 than with 1? DIR holds off-*, once0-*, once1-*
 selftest              all on made-up pictures
 """
 import glob, os, re, sys, tempfile
@@ -150,6 +151,52 @@ def rate(d, crop):
     return out
 
 
+def speeds(d):
+    """Per tile of 120 squeezed pixels: the speed in 3D against 3D off, for effects_once 0 and 1."""
+    when = dict((k, float(v)) for k, v in (l.split() for l in open(os.path.join(d, "times.txt"))))
+    sets = {}
+    for n in ("off", "once0", "once1"):
+        ps = sorted(glob.glob(os.path.join(d, n + "-*.png")), key=lambda p: when[os.path.basename(p)])
+        if len(ps) < 8:
+            sys.exit(f"needs eight or more {n}-*.png")
+        pics = []
+        for p in ps:  # the left half, or all of the picture with 3D off, as 240 x 270
+            a = Image.fromarray(light(p).astype("float32"))
+            pics.append(np.asarray((a if n == "off" else a.crop((0, 0, a.width // 2, a.height))).resize((240, 270), Image.BOX)))
+        t = np.array([when[os.path.basename(p)] for p in ps])
+        i, j = np.triu_indices(len(ps), 1)
+        diff = np.array([(pics[a] - pics[b]) ** 2 for a, b in zip(i, j)])
+        diff = np.sqrt(diff.reshape(len(i), 9, 30, 8, 30).mean((2, 4)))
+        sets[n] = t[j] - t[i], diff
+    v = np.geomspace(.4, 2.8, 40)
+    faster, rows = [], []
+    for y in range(9):
+        for x in range(8):
+            dt, dd = sets["off"][0], sets["off"][1][:, y, x]
+            o = np.argsort(dt)
+            k = max(len(dt) // 12, 1)
+            rt, rd = (np.convolve(a[o], np.ones(k) / k, "valid") for a in (dt, dd))
+            if rd.max() < 1.5 * rd.min() + .002:
+                continue
+            row = []
+            for n in ("once0", "once1"):
+                t, e = sets[n][0], sets[n][1][:, y, x]
+                err = [np.sqrt(((np.interp(t[ok] * s, rt, rd) - e[ok]) ** 2).mean()) if (ok := (t * s >= rt[0]) & (t * s <= rt[-1])).sum() > 10 else np.inf for s in v]
+                b = int(np.argmin(err))
+                row += [v[b], err[b] / (rd.max() - rd.min())]
+            rows.append((x, y, *row))
+            if row[1] < .3 and row[3] < .3 and row[0] > 1.5 * row[2]:
+                faster.append((x, y))
+    if not rows:
+        print("CAN'T TELL: nothing here changes slowly enough")
+        return None
+    for x, y, a, ea, b, eb in rows:
+        print(f"tile {x},{y}: effects_once 0 {a:.2f} times as fast (misfit {ea:.2f}), 1 {b:.2f} (misfit {eb:.2f})")
+    good = [r for r in rows if r[3] < .3 and r[5] < .3]
+    print(f"{len(rows)} moving tiles, {len(good)} with a usable fit, {len(faster)} faster with effects_once 0: {faster}")
+    return faster if good else None
+
+
 def selftest():
     rng = np.random.default_rng(1)
 
@@ -187,6 +234,21 @@ def selftest():
         f.flush()
         v = rate(d, (0, 0, 400, 200))
         assert .85 < v["d left"] < 1.15 and 1.7 < v["e left"] < 2.3 and 1.7 < v["e right"] < 2.3
+    with tempfile.TemporaryDirectory() as d, open(d + "/times.txt", "w") as f:  # one effect that doubles, one that doesn't
+        yy, xx = np.mgrid[0:120, 0:960]
+        for n, fast in {"off": 1, "once0": 2, "once1": 1}.items():
+            t = 50 * rng.random()
+            for i in range(24):
+                t += .35 + .1 * rng.random()
+                a = np.full((1080, 960), .2)
+                a[120:240] = .4 + .3 * np.sin(xx / 60 + yy / 40 + t * .8 * fast)
+                a[600:720] = .4 + .3 * np.sin(xx / 50 + t * .7)
+                a = np.repeat(a, 2, 1) if n == "off" else np.hstack([a, a])
+                save(f"{d}/{n}-{i:02d}.png", a + .01 * rng.standard_normal(a.shape))
+                f.write(f"{n}-{i:02d}.png {t}\n")
+        f.flush()
+        got = speeds(d)
+        assert got and len(got) >= 6 and all(y == 1 for x, y in got), got
     print("selftest passed")
 
 
@@ -198,6 +260,8 @@ if __name__ == "__main__":
         glint(a[1], crop_of(a[2]) if len(a) == 3 else None)
     elif a[:1] == ["rate"] and len(a) == 3:
         rate(a[1], crop_of(a[2]))
+    elif a[:1] == ["speeds"] and len(a) == 2:
+        speeds(a[1])
     elif a[:1] == ["depth"] and len(a) == 2:
         sys.exit(not depth(a[1]))
     else:

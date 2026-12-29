@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Runs the session's steps for the next launch against stand-ins for quiver and ssh, in a throwaway home: no
+# rayblaster, no game. LOST=1: effects_once takes the depth away again; then `once` has to put it back and fail.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
+trap 'rm -rf "$t"' EXIT
+export LOST=${LOST:-} REAL_HOME=$HOME HOME=$t FAKE=$t
+I=aberrant; at=drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant
+inst=$t/Games/quiver-lab/instances/$I; theirs=$t/.local/share/Steam/steamapps/compatdata/3669870/pfx/$at
+mkdir -p "$t"/.local/bin "$inst"/{lab/runs/r1,install} "$inst/prefix/$at" "$theirs" "$t/.cache/aberrant-guard"
+cp "$here/../dist/aberrant.ini" "$inst/install/"
+echo '{"m_bDepthOfField": true, "m_eMotionBlur": 1, "m_eHighQualityPost": 1, "m_ePTQuality": 3, "m_DLSSRR": true, "m_eDLSSFGMode": 6, "m_fBrightness": 0.5}' >"$theirs/renderer.ini"
+sum=$(sha256sum <"$theirs/renderer.ini")
+touch "$inst/lab/runs/r1/aberrant.log"
+cat >"$t/.local/bin/ssh" <<'S'
+#!/usr/bin/env bash
+while [[ $1 == -* ]]; do shift 2; done; shift; cd "$HOME" && exec bash -c "$*"
+S
+cat >"$t/.local/bin/quiver" <<'Q'
+#!/usr/bin/env python3
+import json, os, re, sys, time
+import numpy as np
+from PIL import Image
+home = os.environ["FAKE"]; I = home + "/Games/quiver-lab/instances/aberrant"; ini = I + "/install/aberrant.ini"; log = I + "/lab/runs/r1/aberrant.log"
+a = [x for x in sys.argv[1:]]
+if a[0] == "--machine": a = a[2:]
+if a[0] == "playing": print('{"connected":true,"playing":[]}'); sys.exit()
+a = a[1:]
+def load(f, d):
+    try: return json.load(open(home + "/" + f))
+    except Exception: return d
+def conf(k): return re.search(rf"^{k} = (.*)", open(ini).read(), re.M)[1]
+s = load("state", {"t": time.time(), "pairs": 0, "one": 0, "px": 0, "up": 1})
+now = time.time(); n = int((now - s["t"]) * 60) if conf("mode") == "sbs" else 0
+s["pairs"] += n; s["t"] = now
+if 60 <= s["px"] <= 63: s["one"] += n  # here one eye alone sees the light
+rng = np.random.default_rng(int(now * 1000))
+if a[0] == "list": print("aberrant  steam:3669870  1920x1080@60  %s  quiver-only" % ("down" if os.path.exists(home + "/down") else "up"))
+elif a[0] == "host": print('{"host":{}}')
+elif a[0] == "mouse": s["px"] += int(a[2])
+elif a[0] == "set":
+    text, was = open(ini).read(), conf("effects_once")
+    for kv in a[2:]:
+        if kv.startswith("install:"):
+            k, v = re.match(r"install:aberrant.ini:\[\w+\](\w+)=(.*)", kv).groups(); text = re.sub(rf"^{k} = .*", f"{k} = {v}", text, flags=re.M)
+    open(ini, "w").write(text)
+    if was == "0" and conf("effects_once") == "1":
+        open(log, "a").write("[1.0 1] effects: command 0/2, vtable 0x1, group 0: held; 1\n[1.0 1] effects: command 1/2, vtable 0x2, group 1: kept; 2\n")
+elif a[0] == "call":
+    print(json.dumps({"presents": int(now * 60) % 100000, "late": int(now - 1e9) // 5 % 100, "late_ms": 750, "pair": {"pairs": s["pairs"], "flares": {"one_eye": s["one"]},
+        "closeup": {"near_m": 3.5, "asked_percent": .1, "separation_mm": 32.5, "cinematic": False, "signal": 0, "cuts": 1}}}))
+elif a[0] == "shot":
+    speed = 2 if conf("mode") == "sbs" and conf("effects_once") == "0" else 1
+    yy, xx = np.mgrid[0:1080, 0:960]
+    base = np.random.default_rng(1).random((135, 120)).repeat(8, 0).repeat(8, 1) * 60 + 60
+    base[120:240] = 110 + 70 * np.sin(xx / 60 + yy / 40 + now * .8 * speed)[120:240]
+    lost = os.environ["LOST"] and conf("effects_once") == "1"
+    im = base.repeat(2, 1) if conf("mode") == "off" else np.hstack([base, base if lost else np.roll(base, 7, 1)])
+    Image.fromarray(np.clip(im + rng.normal(0, 2, im.shape), 0, 255).astype("uint8")).save(a[2], compress_level=1)
+json.dump(s, open(home + "/state", "w"))
+Q
+chmod +x "$t"/.local/bin/*; export PATH=$t/.local/bin:$PATH
+(cd "$t/.cache/aberrant-guard" && exec -a "guard" sleep 600) & g=$!; echo $g >"$t/.cache/aberrant-guard/pid"
+trap 'kill $g 2>/dev/null; rm -rf "$t"' EXIT
+export OUT=$t/out; P=$here/session; rc=0
+want() { local w=$1; shift; echo "== ${*:-}"; "$P" "$@" 2>&1 | grep -vE '^\+|^tile|^config'; [[ ${PIPESTATUS[0]} == "$w" ]] || { echo "FAIL: expected exit code $w"; rc=1; }; }
+is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
+now() { sed -n "s/^$1 = //p" "$inst/install/aberrant.ini"; }
+want 1 settings
+touch "$t/down"; want 0 settings; rm "$t/down"
+grep -q '"m_ePTQuality": 0' "$inst/prefix/$at/renderer.ini" && grep -q '"m_eHighQualityPost": 1' "$inst/prefix/$at/renderer.ini" || { echo "FAIL: the lab's settings"; rc=1; }
+is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+if [[ -n $LOST ]]; then want 1 once; is "$(now effects_once)" 0 "effects_once is 0 again"; [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc; fi
+want 0 once; is "$(now effects_once)" 1 "effects_once stays on"
+want 0 speeds; is "$(now effects_once)" 0 "effects_once is 0 after speeds"
+want 0 one-eye 90; is "$(ls "$OUT"/one-eye/out/*.png | wc -l)" 4 "four pictures of the light"
+want 0 lock
+want 0 record 6 off; is "$(now mode)" off "3D is off for the recording"; sleep 9; want 0 fetch rec
+is "$(tail -1 "$OUT/rec/watch.log")" end "the recording came whole"
+echo stopped >"$t/.cache/aberrant-guard/ABORT"; want 1 once
+[[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc

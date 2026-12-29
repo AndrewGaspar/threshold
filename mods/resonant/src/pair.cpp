@@ -606,6 +606,8 @@ void pair_trace(std::vector<std::string>& kv) {
   if (!why.empty() && why != "-") kv.push_back("pair.why=" + why);
 }
 
+uint64_t pair_count() { return g_pairs; }
+
 std::string pair_json() {
   std::string why, trip;
   {
