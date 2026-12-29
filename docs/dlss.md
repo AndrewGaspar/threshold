@@ -31,7 +31,8 @@ dlssd driver fallback snippet"), RR is created, and the first in-world evaluatio
 | r11 | 2 | true | RR guard | alive, RR refused, SR created |
 | r12 | 2 | false | RR guard | alive, preset K |
 
-The user's real install has `m_eDLSSQuality: 2` (the menu's DLSS on with RT effects on), so a real
+The user's real install has `m_eDLSSQuality: 2` (the game's own default where it finds RR; its menu's DLSS switch writes 0 and 1
+only, live r66), so a real
 session would hit this too. **Threshold applies 2 as 1** (`src/features/dlss.cpp`, a hook on the
 renderer's "apply settings", renderer+0x1374b0) unless `[dlss] ray_reconstruction = 1`: plain Super Resolution with the game's own
 ray-tracing filters. The game's menu and renderer.ini keep the 2. If that hook can't be made, or RR is tried anyway, its creation
