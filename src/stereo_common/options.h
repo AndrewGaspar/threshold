@@ -7,6 +7,8 @@
 //                       (Threshold's is auto).
 //   stereo.separation   each eye's offset from the game camera in millimetres (default 32.5)
 //   stereo.convergence  distance of the screen plane in metres, 0 = parallel (default 4)
+//   stereo.max_crossed  how far things may come out of the screen, in percent of the picture's width,
+//                       0 = no limit (default 3; comfort.h)
 //   stereo.swap_eyes    0 | 1
 //   stereo.output       hsbs | sbs (output.h). Default hsbs here (Threshold's is auto). Read once:
 //                       a change applies at the next launch.
@@ -21,6 +23,7 @@ struct Options {
   double convergence_m = 4;
   bool swap = false;
   Output output = Output::hsbs;
+  double max_crossed = 3;
 };
 
 // Listen to the config (from features_register). `modes_supported` = mode_bit()s the game has; any
