@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,45 @@ bool set_bool(std::string& json, const char* key, bool value, std::string& was) 
   return true;
 }
 
+// `"key": <int>`: the value's span in the JSON text, or false if the key isn't there.
+bool find_int(const std::string& json, const char* key, size_t& v, size_t& e, long& value) {
+  std::string k = std::string("\"") + key + "\"";
+  size_t p = json.find(k);
+  if (p == std::string::npos) return false;
+  size_t colon = json.find(':', p + k.size());
+  if (colon == std::string::npos) return false;
+  v = json.find_first_not_of(" \t", colon + 1);
+  if (v == std::string::npos) return false;
+  e = json.find_first_of(",\r\n}", v);
+  if (e == std::string::npos) return false;
+  char* end = nullptr;
+  std::string s = json.substr(v, e - v);
+  value = strtol(s.c_str(), &end, 10);
+  return end && end != s.c_str();
+}
+
+// The game has been seen writing a render resolution larger than its output resolution (2.2x on a
+// 1920x1080 laptop, 3x on a 5120x1440 desktop; the trigger isn't known). The game then renders that
+// size: DLSS refuses it (0xbad00005), VRAM fills (black world, multi-second presents) or system RAM
+// does (an OOM kill at ~25 GB). The game's own menu never offers render > output, so a larger one is
+// put back to the output size. [game] clamp_render_resolution = 0 leaves it alone.
+void clamp_render_resolution(std::string& json) {
+  if (ini_bool(L"game", L"clamp_render_resolution") == 0) return;
+  size_t v[4], e[4];
+  long n[4];
+  const char* keys[4] = {"m_iOutputResolutionX", "m_iOutputResolutionY", "m_iRenderResolutionX", "m_iRenderResolutionY"};
+  for (int i = 0; i < 4; i++)
+    if (!find_int(json, keys[i], v[i], e[i], n[i])) return;
+  if (n[0] <= 0 || n[1] <= 0 || (n[2] <= n[0] && n[3] <= n[1])) return;
+  char line[256];
+  snprintf(line, sizeof line, "renderer.ini: render resolution %ldx%ld is larger than the output %ldx%ld; set to %ldx%ld",
+           n[2], n[3], n[0], n[1], n[0], n[1]);
+  g_report.push_back(line);
+  // Y first: its span comes after X's, so X's offsets stay valid.
+  json.replace(v[3], e[3] - v[3], std::to_string(n[1]));
+  json.replace(v[2], e[2] - v[2], std::to_string(n[0]));
+}
+
 }  // namespace
 
 void rsettings_early() {
@@ -89,6 +129,7 @@ void rsettings_early() {
     }
     g_report.push_back(line);
   }
+  if (have) clamp_render_resolution(json);
   if (have && json != orig && !write_file(path, json)) g_report.push_back("renderer.ini: write FAILED");
 }
 

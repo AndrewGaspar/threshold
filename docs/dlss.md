@@ -44,6 +44,29 @@ same SR fallback, and the vanilla game with `m_eDLSSQuality: 2` stays up in-worl
 0.1.0.r696, `[launch] dll = { nvngx_dlssd = "d" }`), installed for the user's Control on 2026-11-22.
 Threshold's own refusal stays in place for installs without that fix.
 
+## Render resolution larger than the output (game writes it; Threshold clamps it)
+
+The game has twice written an `m_iRenderResolution` in `renderer.ini` larger than its
+`m_iOutputResolution`. Both cases were seen in the user's profile copies of the file; the trigger is
+not known.
+- **Laptop, 2026-11-23:** 4247x2389 at 1920x1080 (2.21x), written during the first launch on
+  GE-Proton11-12-hypxr with full side-by-side. DLSS ran "DLAA" at 4247x2389 and VRAM filled
+  (7.7/8.1 GB). The game showed a black world under the HUD and presents took over 5 s.
+- **rayblaster, 2026-12-28:** 15360x4320 at 5120x1440 (3x), written by a short start at 21:22.
+  On the next start both `CreateFeature(SuperSampling)` calls returned 0xbad00005, so DLSS was refused
+  and frame generation got no input. The game rendered 66 MP and was killed for lack of memory 37 s in
+  (kernel: anon-rss 21.8 GB plus 3.4 GB swap; VRAM peak 11.6 GB per Quiver).
+
+Control's own menu never offers a render resolution above the output, so at launch (DllMain, the
+same pass that sets the intro and DLSS-model keys) `rsettings.cpp` sets a larger render resolution back
+to the output size. It logs `renderer.ini: render resolution WxH is larger than the output WxH; set to
+WxH`. `[game] clamp_render_resolution = 0` turns this off.
+
+Verified live in lab run r17 (laptop `control`). The instance's file was set to 5760x3240 at 1920x1080.
+Threshold logged the clamp, the file read 1920x1080 afterwards, and DLSS created its feature at
+1920x1080. A render resolution at or below the output is left alone (static: the guard only acts when
+either axis exceeds the output).
+
 ## Latest models: Threshold + Quiver Tweaks
 
 Quiver's `dlss.sr.model` tweak sets dxvk-nvapi's DRS override

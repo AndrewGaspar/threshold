@@ -182,7 +182,7 @@ apply = "restart"
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Side-by-side renders the world twice per game update, once per eye, at about half the frame rate. Not combined with frame generation: with it enabled, 3D stays off."
+help = "Side-by-side renders the world twice per game update, once per eye, at about half the frame rate. Works with frame generation (one DLSS-G feature per eye)."
 values = [
   { value = "auto", label = "Auto: on stereo displays (HypXRland 3D mode)" },
   { value = "off", label = "Off" },
