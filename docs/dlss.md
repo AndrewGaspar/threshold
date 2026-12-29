@@ -126,10 +126,23 @@ the world, from the NGX overlay in screenshots:
 | r32-r34 | 3840x1080 display, stereo `full`, off, `full` (main menu) | 960x540 -> 1920x1080 per eye; 1920x540 -> 3840x1080; and back |
 | r35 | 5120x1440 (main menu) | Quality 3413x960, Balanced 2970x835, Performance 2560x720, Ultra Perf 1707x480, each the intended NGX mode |
 | r36 | 3840x2160 `hsbs` after 5120x1440 (main menu) | Quality 2560x1440, Performance 1920x1080, Balanced 2227x1253, Ultra Perf 1280x720, each the intended mode |
+| r37 | in the world, mono, 1920x1080 output, file at 2400x1350 (1.25x): quality, performance, game, quality, game through the lab verb `option` | the clamp left 2400x1350 alone; 1280x720, 960x540 and 2400x1350 again, each applied live. **At 2400x1350 the picture was wrong**, see below |
+
+The lab verb `option ID VALUE` sets a value with the call the Quiver SDK callback uses (`cfg_set`). The
+lab's SDK channel carries no option values, so a real SDK `set` can't be tested there. At home Quiver sends
+one only for options a mod declares with `quiver_handle_option`; Threshold declares none, so a change on
+Quiver's Options page reaches the running game as an edit of threshold.ini, the path of r25-r36 (read in
+Quiver's source, `deliver_live`).
+
+**Open: supersampling looks broken with `m_eDLSSQuality` 2.** In r37 the world at 2400x1350 had a black
+round vignette and heavy grain; it was normal at quality, and broken again back on `game` (twice). Not known:
+whether a fresh start shows it, or the game without the mod. The main menu looks normal at that size with the
+mod at `m_eDLSSQuality` 2 and 1 and without the mod at 1 (r38-r40), so only the world tells. Untested idea: with 2
+and Ray Reconstruction refused, the game runs DLSS after post-processing instead of before.
 
 Not checked: 5120x1440 and 3840x2160 in the world, a monitor mode change while the game runs (only
-its own menu's resolution change), HDR, HypXRland, and a change sent through Quiver's SDK (these came
-through threshold.ini). At a changed display size the first frames after the start render at native size.
+its own menu's resolution change), HDR, HypXRland, a change sent through
+Quiver's SDK, and the `option` verb or `output.resolution` in stereo. At a changed display size the first frames after the start render at native size.
 Quiver's `dlss.sr.scale` tweak drives the option through `[provides."dlss.sr.scale"]` in
 `dist/quiver-options.toml` (`app` and `custom` map to `@keep`). The option is
 `apply = "live"`.
@@ -164,7 +177,8 @@ tweak), and choose M or L with Quiver's DLSS Super Resolution model tweak.
 docs/fg.md section 11): `DLSS <mode> <preset>` (the preset the game hints for that mode; a DRS
 override can replace it, and Quiver's own NGX-log row shows the one used) and the SR feature's render
 size, at each SR feature creation or return to an earlier size. `threshold.output.resolution` (the
-catalog's name and role; `res.internal` claims `render.resolution`) is what DLSS upscales to. In stereo 3D
+catalog's name and role; `res.internal` claims `render.resolution`) is what DLSS upscales to (when
+supersampling, the render size: DLSS runs as DLAA there and the game scales down afterwards). In stereo 3D
 both are **one eye's**: `sbs`/`full` shows it 1:1, `hsbs` squeezes it to half the screen's width. Once the game has released every SR feature (a `ReleaseFeature`
 hook), the upscaler reads `off` and the resolution `native`, and the output is the swapchain's size as the game asked for it. Live on rayblaster 2026-11-23: `DLSS DLAA F`
 with the legacy model and `DLSS DLAA K` without, `1920×1080`. The `off` path is static only.
