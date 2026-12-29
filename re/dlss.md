@@ -350,7 +350,7 @@ Frame pacing is the vsync interval plus the "DX12:Wait for present" fence spin (
 - Debug tweakables (strings): `dlss:Enable DLSS SR`, `dlss:Enable DLSS RR (requires SR)`, `dlss:Show info`,
   `DX12:Decompress before present`, `DX12:Wait for present`, `SSAA:Temporal Jitter Scale`.
 
-### 5.1 The menu's live apply path (static, coregame; not yet called by Threshold)
+### 5.1 The menu's live apply path (static, coregame; used by `src/features/render_scale.cpp`)
 
 | What | Where | How established |
 |---|---|---|
@@ -367,14 +367,18 @@ Frame pacing is the vsync interval plus the "DX12:Wait for present" fence spin (
 The user confirmed live (rayblaster, 2026-12-28) that the menu's Render Resolution change applies without a
 restart (base frame rate doubled at 1920x1080), so the renderer side handles a new render size.
 
-Suggested live implementation (not done): on a `dlss.render_scale` change, run on the **game thread** (hook the
-exported `dispatchPreRenderingBeginCalls` and do the work before calling the original, so the push happens the same
-frame): `getUserRendererSettings` into a 0xb0 buffer, set +0x78/+0x7c (render) from
-`getRenderResolutionForOutputResolution(output, mode)` (fallback: the launch formula), and call
-`setUserRendererSettings(&s, 0)`, exactly as the menu does. Apply only when the option changes, so a later menu
-choice wins until the option changes again. Unchecked: whether stereo's per-eye DLSS features follow (stereo
-code re-creates them when the engine's feature changes), and the UI model copy at 0x8a2ac0 (probably refreshed by
-`onUserRenderSettingChanged` 0x1c9760 via the queued event).
+| More | Where | How established |
+|---|---|---|
+| Constructor: loads renderer.ini; borderless and output != monitor: output = render = monitor size | coregame 0xab880 | static; live r27 |
+| Output change while running (`WindowResizeEvent`, `DisplayChangedEvent`): keeps the render/output ratio, clamped to 0.25-2 | coregame 0xab670 | static |
+| `setUserRendererSettings` halves the output into render when the output changed, DLSS is on, render > output and `m_ePostProcessQuality` (+0x68) is 1 or negative | coregame 0xad010 | static |
+| `onUserRenderSettingChanged` copies the new settings into the menu's model (0x8a2ac0), so the menu shows them and later menu changes keep them | coregame 0x1c9760 | static; live r25 |
+| Menu, display mode to Windowed with DLSS on: render = NGX Quality | coregame 0x1c8ef0 | static; live r29 |
+
+Threshold calls `getUserRendererSettings` (0xb0 bytes), sets +0x78/+0x7c and calls `setUserRendererSettings(&s, 0)`
+before the original `dispatchPreRenderingBeginCalls`, which pushes it in the same frame. The game caches
+its DLSS features by size, so returning to an earlier size makes no new `CreateFeature` (live, r25, r29).
+Stereo's right-eye feature follows each change (live, r30).
 
 ---
 

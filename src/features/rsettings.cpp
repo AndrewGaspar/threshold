@@ -87,8 +87,8 @@ bool find_int(const std::string& json, const char* key, size_t& v, size_t& e, lo
 // The game has been seen writing a render resolution larger than its output resolution (2.2x on a
 // 1920x1080 laptop, 3x on a 5120x1440 desktop; the trigger isn't known). The game then renders that
 // size: DLSS refuses it (0xbad00005), VRAM fills (black world, multi-second presents) or system RAM
-// does (an OOM kill at ~25 GB). The game's own menu never offers render > output, so a larger one is
-// put back to the output size. [game] clamp_render_resolution = 0 leaves it alone.
+// does (an OOM kill at ~25 GB). The game's own menu offers up to 1.5x (DLAA+Supersampling); any larger
+// than the output is put back to the output size. [game] clamp_render_resolution = 0 leaves it alone.
 void clamp_render_resolution(std::string& json) {
   if (ini_bool(L"game", L"clamp_render_resolution") == 0) return;
   size_t v[4], e[4];

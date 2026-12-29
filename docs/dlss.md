@@ -57,8 +57,9 @@ not known.
   and frame generation got no input. The game rendered 66 MP and was killed for lack of memory 37 s in
   (kernel: anon-rss 21.8 GB plus 3.4 GB swap; VRAM peak 11.6 GB per Quiver).
 
-Control's own menu never offers a render resolution above the output, so at launch (DllMain, the
-same pass that sets the intro and DLSS-model keys) `rsettings.cpp` sets a larger render resolution back
+Control's own menu offers at most 1.5x the output ("DLAA+Supersampling", live r25), and this guard
+undoes those choices too. At launch (DllMain, the
+same pass that sets the intro and DLSS-model keys), `rsettings.cpp` sets a larger render resolution back
 to the output size. It logs `renderer.ini: render resolution WxH is larger than the output WxH; set to
 WxH`. `[game] clamp_render_resolution = 0` turns this off.
 
@@ -75,31 +76,32 @@ renderer.ini; `d3d::DLSS::resetDLSSFeature` derives the mode from the pair each 
 `DLSSOptimalSettingsCallback` returns for each mode (static, `populateListsOfGoodRenderResolutions`
 d3d 0x1ef40, read back by `getRenderResolutionForOutputResolution` 0x1f340).
 
-`render_scale` = `game` (default: leave the file's value, so a choice made in Control's menu
-survives) | `dlaa` | `quality` | `balanced` | `performance` | `ultra_performance`. At launch, in the
-same DllMain pass as the clamp (and before it), `rsettings.cpp` writes render = output x ratio,
-rounded to the nearest pixel, with NGX's ratios 1, 2/3, 0.58, 1/2, 1/3. It logs
-`renderer.ini: render_scale <mode>: render resolution WxH -> WxH (output WxH)`. It leaves the file
-alone when `m_eDLSSQuality` is 0 (DLSS off: a lower render resolution would then be plain upscaling).
-Nearest-pixel rounding, not even numbers, because that is what NGX returns (3840x2160 Balanced is
-2227x1253), and an exact match is what makes `resetDLSSFeature` pick the mode directly.
+`render_scale` = `game` (default) | `dlaa` | `quality` | `balanced` | `performance` | `ultra_performance`:
+render = output x NGX's ratio (1, 2/3, 0.58, 1/2, 1/3), rounded to the nearest pixel, not to even
+numbers: an exact match is what makes `resetDLSSFeature` pick the mode directly. Code:
+`src/features/render_scale.cpp`.
 
-What it does not do:
-- **It wins over Control's menu at every launch.** A render resolution picked in the menu lasts for
-  that session only while `render_scale` is a mode.
-- **Going back to `game` does not restore the earlier choice.** The size of the last mode stays (r22 ->
-  r23 below) until it is changed in Control's menu; the earlier value isn't kept.
-- **Borderless on another output size than the file's: no effect on that launch** (static, not yet
-  seen live). `coregame::GameWindow`'s constructor (coregame 0xab880) loads renderer.ini, and with
-  `m_eWindowMode` 1 and a monitor size that differs from `m_iOutputResolution` sets both output and
-  render to the monitor's size, i.e. DLAA. This happens after a monitor or streaming-resolution
-  change, or when stereo's `full` output starts or stops halving the monitor. The constructor itself
-  doesn't save the file, so the next launch works only if the game saved its new output meanwhile.
-- **Output size changed while running** (`WindowResizeEvent`, `DisplayChangedEvent`): the game keeps the
-  render / output ratio, clamped to 0.25-2, rounded to the best aspect (static, coregame 0xab670).
-- **First run** (no renderer.ini yet): nothing to edit; it applies from the next launch.
+- **At launch** (DllMain, before the clamp): the size is written into renderer.ini before the game reads it.
+- **Live**: on the game thread, in a hook on the exported `GameWindow::dispatchPreRenderingBeginCalls`,
+  through the game's own `setUserRendererSettings`, as its Graphics menu does (re/dlss.md 5.1). It runs when
+  the option changes and when the output size changed (held for 0.5 s, at most 5 times in 30 s). This is
+  what corrects a **borderless start on another display size**: `GameWindow`'s constructor (coregame
+  0xab880) drops the file's pair there and sets render = output = the monitor (static; seen in r27, r29).
+  If an export or signature doesn't match, the live part disables itself with a log line and the
+  launch part still works.
+- **Control's menu wins** until the option or the output size changes, launches included. The game itself sets
+  Quality when Windowed is chosen in its menu with DLSS on (static, coregame 0x1c8ef0; seen in r29): that
+  counts as a menu choice.
+- **Back on `game`**, the player's own last choice returns: exact at the output size it was made for, else
+  the same mode or ratio, and never above the output (the menu's "DLAA+Supersampling" sizes come back as
+  DLAA). It is kept in `threshold-render-scale.ini` next to renderer.ini while a mode is in force; if that
+  file can't be written, the size can't be restored after a restart (logged).
+- **`game`** from the start: no hook, no edit.
+- **DLSS off** (`m_eDLSSQuality` 0): it waits until DLSS is on.
+- While the Galaxy message box is up at start the game thread doesn't run: a change applies once it is
+  dismissed (r28).
 
-Verified live, laptop lab `control` at 1920x1080 (`m_eDLSSQuality: 2`, RR refused), feature created
+Launch path, verified live, laptop lab `control` at 1920x1080 (`m_eDLSSQuality: 2`, RR refused), feature created
 at the main menu; the game picked the intended NGX mode by exact match each time:
 
 | run | render_scale | threshold.log |
@@ -111,10 +113,28 @@ at the main menu; the game picked the intended NGX mode by exact match each time
 | r23 | game | no renderer.ini line; stayed at r22's 640x360 |
 | r24 | dlaa | `"DLSS DLAA K", render 1920x1080 -> 1920x1080` |
 
-Not yet checked: other output sizes (3840x2160 values are computed, not observed), and stereo.
+Live path, laptop lab `control`, sizes from `render_scale:` and `upscaler` lines in threshold.log and, in
+the world, from the NGX overlay in screenshots:
+
+| run | what | result |
+|---|---|---|
+| r25 | in the world, mono, 1920x1080: performance, quality, ultra_performance, balanced, game | each applied without a restart; `game` put 1920x1080 back |
+| r25 | Control's menu: shows the mod's 960x540; a VSync change kept it; 1280x720 picked there | the pick stayed, also after `game` |
+| r26 | relaunch, option still `performance` | the picked 1280x720 kept |
+| r27, r29 | display 1920x1080 -> 1280x720 -> 1920x1080 between launches | starts at native, then `performance (new output size)`: 640x360, 960x540 |
+| r29 | in the menu: 1366x768 windowed, then 1920x1080 fullscreen | 683x384, 960x540 |
+| r30 | stereo `hsbs`, in the world, all five modes | both eyes' features and overlays at the same size each time; 0 failed |
+| r31 | stereo `hsbs` with 2x frame generation | both eyes' DLSS-G features re-created at the new render size, generation resumed |
+| r32-r34 | 3840x1080 display, stereo `full`, off, `full` (main menu) | 960x540 -> 1920x1080 per eye; 1920x540 -> 3840x1080; and back |
+| r35 | 5120x1440 (main menu) | Quality 3413x960, Balanced 2970x835, Performance 2560x720, Ultra Perf 1707x480, each the intended NGX mode |
+| r36 | 3840x2160 `hsbs` after 5120x1440 (main menu) | Quality 2560x1440, Performance 1920x1080, Balanced 2227x1253, Ultra Perf 1280x720, each the intended mode |
+
+Not checked: 5120x1440 and 3840x2160 in the world, a monitor mode change while the game runs (only
+its own menu's resolution change), HDR, HypXRland, and a change sent through Quiver's SDK (these came
+through threshold.ini). At a changed display size the first frames after the start render at native size.
 Quiver's `dlss.sr.scale` tweak drives the option through `[provides."dlss.sr.scale"]` in
-`dist/quiver-options.toml` (`app` and `custom` map to `@keep`). The option is `apply = "launch"`;
-the live path is in `re/dlss.md` 5.1 (static only, not implemented).
+`dist/quiver-options.toml` (`app` and `custom` map to `@keep`). The option is
+`apply = "live"`.
 
 ## Latest models: Threshold + Quiver Tweaks
 
@@ -138,7 +158,7 @@ tweak), and choose M or L with Quiver's DLSS Super Resolution model tweak.
 |---|---|---|
 | `legacy_model` | 0 | written to renderer.ini before the game reads it; 0 = the game asks for K |
 | `ray_reconstruction` | 0 | 1 lets the game create RR (crashes with the game's NULL inputs) |
-| `render_scale` | game | the DLSS mode as the render resolution, written to renderer.ini at launch (above) |
+| `render_scale` | game | the DLSS mode as the render resolution, live and at launch (above) |
 
 ## HUD metrics
 
