@@ -36,6 +36,14 @@ constexpr Sig kSigs[] = {
     {rva::kPresent, "present",
      "4c 8b dc 49 89 5b 10 49 89 6b 18 56 57 41 54 41 56 41 57 48 83 ec 50 4c 8b e1 48 8b 01 48 8b 48 08 45 33 ff "
      "45 89 7b 08"},
+    {rva::kStorePrevious, "previous-transform store",
+     "40 53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 58 48 8b f9 c6 84 24 a0 00 00 00 00"},
+    {rva::kJoinJob, "join job",
+     "40 53 57 48 83 ec 28 80 7a 0b 00 48 8b da 48 8b f9 0f 85 ?? ?? ?? ?? 80 7a 0a 01 c6 42 0b 01 0f 85 ?? ?? ?? ?? "
+     "48 8b 12 48 89 6c 24 40 4c 89 74 24 20 0f b6 42 04 90 3c 03 75 1e b9 04 00 00 00 b0 03 f0 0f b0 4a 04 75 07 f0 "
+     "81 02 01 00 ff ff 0f b6 42 04 90 3c 03 74 e7 bd 02 00 00 00 48 89 74 24 50"},
+    {rva::kRollCamera, "roll camera",
+     "40 53 48 83 ec 20 48 8b d9 e8 ?? ?? ?? ?? c5 f8 10 43 10 c5 f8 11 83 40 04 00 00"},
 };
 
 std::string file_version() {
@@ -87,21 +95,34 @@ template int32_t global<int32_t>(uintptr_t);
 template uint32_t global<uint32_t>(uintptr_t);
 template uint64_t global<uint64_t>(uintptr_t);
 
-bool install(uintptr_t r, void* detour, void** original) {
+template <typename T>
+T* global_at(uintptr_t r) {
+  return build().known ? reinterpret_cast<T*>(th::game_image().at(r)) : nullptr;
+}
+template uint8_t* global_at<uint8_t>(uintptr_t);
+template uint32_t* global_at<uint32_t>(uintptr_t);
+
+static const Sig* checked(uintptr_t r) {
   const Sig* s = nullptr;
   for (auto& k : kSigs)
     if (k.rva == r) s = &k;
-  if (!s) return false;
+  if (!s) return nullptr;
   if (!build().known) {
-    TH_LOG("overlap: %s not hooked: unknown build", s->name);
-    return false;
+    TH_LOG("overlap: %s not used: unknown build", s->name);
+    return nullptr;
   }
-  void* p = reinterpret_cast<void*>(th::game_image().at(r));
-  if (!th::sig_match(p, s->bytes)) {
-    TH_LOG("overlap: %s not hooked: signature mismatch at AlanWake2+0x%zx", s->name, size_t(r));
-    return false;
+  if (!th::sig_match(reinterpret_cast<void*>(th::game_image().at(r)), s->bytes)) {
+    TH_LOG("overlap: %s not used: signature mismatch at AlanWake2+0x%zx", s->name, size_t(r));
+    return nullptr;
   }
-  return th::hook_fn(p, detour, original, s->name);
+  return s;
+}
+
+void* function(uintptr_t r) { return checked(r) ? reinterpret_cast<void*>(th::game_image().at(r)) : nullptr; }
+
+bool install(uintptr_t r, void* detour, void** original) {
+  const Sig* s = checked(r);
+  return s && th::hook_fn(reinterpret_cast<void*>(th::game_image().at(r)), detour, original, s->name);
 }
 
 std::string module_of(const void* p) {

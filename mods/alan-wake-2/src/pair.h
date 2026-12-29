@@ -1,0 +1,60 @@
+#pragma once
+// Both eyes in one update: the order of things around two calls of the world render. No game address in
+// here, so test/pair_test.cpp can run it on the host. Why each step: STEP3.md, "What one update makes
+// for one render".
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+
+namespace overlap {
+
+// The renderer's list of textures kept across frames. Moved between the eyes, never copied.
+struct KeptList {
+  void* list = nullptr;
+  uint32_t count = 0, capacity = 0;
+};
+static_assert(sizeof(KeptList) == 16);
+
+// rend::View: the previous camera, up to and including its valid flag (written by 0x21befc0).
+constexpr size_t kPrevious = 0x3c0, kPreviousValid = 0x4a0, kPreviousSize = kPreviousValid + 1 - kPrevious;
+
+struct PairEngine {
+  uint8_t* view = nullptr;          // the renderer's main rend::View
+  uint8_t* history_reset = nullptr;  // used up by a render
+  const uint8_t* mode_changed = nullptr;  // used up too, and raises the one above
+  uint32_t* viewport = nullptr;      // Streamline's viewport id
+  KeptList* kept = nullptr;
+  uint64_t frame = 0;                // the update's number
+  std::function<void()> join_jobs;   // the jobs a render starts and the end of the frame waits for
+  std::function<void()> roll_camera;  // previous camera = current one, as the end of the frame does
+};
+
+// Stages: 0 no second call; a: two calls, one camera, shared histories; b: each eye its own histories,
+// and object movement survives for the second; c: each eye its own camera.
+constexpr char kLastStage = 'c';
+
+class Pair {
+ public:
+  // Call from the hook on the world render. render(eye, moved): eye -1 left, +1 right; moved = from that
+  // eye's position. `shown` is rendered last: the engine puts the HUD on that one and presents it.
+  void run(const PairEngine& e, int shown, char stage, const std::function<void(int eye, bool moved)>& render);
+  // An update with one world render.
+  void single(const PairEngine& e);
+  // From the hook on the previous-transform store (0x222a9d0): true = leave it to the second call.
+  bool skip_store();
+
+  std::atomic<uint64_t> pairs{0};
+  std::atomic<uint32_t> restarts{0}, resets_repeated{0}, stores_skipped{0};
+
+ private:
+  void restart(const PairEngine& e);
+  std::atomic<bool> hold_store_{false};
+  bool own_ = false;  // the engine's histories are the shown eye's, ours the other's
+  int shown_ = 0;
+  uint64_t frame_ = 0;
+  KeptList other_kept_;
+  uint8_t other_camera_[kPreviousSize] = {};
+};
+
+}  // namespace overlap

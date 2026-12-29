@@ -336,3 +336,27 @@ Our mod, a fresh container each, trace and stereo off until past the freeze poin
 | r13 (r2c), 02:24 | Clean: usual start-up, then the manual save, live world at 60 fps, one world render per frame |
 
 No ending thread closed a Wine pipe in any of them. So the freeze did not come back in two usable runs of two, and **r12's black screen is open**: once in three starts on r2, not seen in our runs on 11-12. The instance stays on r2.
+
+## Step 3 procedure: two world renders (not run yet)
+
+Rules of section 0. **Launch only when the coordinator says rayblaster is free.** RT, PT, FG off, DLSS on; r2 with fsync on (`NOFSYNC= lab/slot run0`; its "d3d12core in the prefix: WRONG" line is expected on r2, the script knows the 11-12 build).
+
+    lab/slot check; lab/slot up; NOFSYNC= lab/slot run0     # pair = 0
+    # menus by `slot key`, looking at each shot: Load, the manual save (Continue leads into a video)
+    opt() { quiver --machine rayblaster lab set overlap "install:overlap.ini:[stereo]$1" --wait; }
+    lab/slot trace; lab/slot eye left 32.5                  # one render; reference picture
+    opt stage=0; opt pair=1                                 # log: "both eyes in one frame: ready", "one render per frame: stage 0"
+    opt stage=a                                             # then b, then c
+
+At each stage: 60 s, a screenshot, `quiver … lab call overlap calls`, the kernel journal. Go on only if clean.
+
+| Look for | Expect |
+|---|---|
+| Call order | `F[wh](W() W() H() E()) P(D)` |
+| `pair=` line | pairs rising, history restarts not rising while standing still, stores skipped = pairs (stages b, c) |
+| Log | three "pair N" blocks per launch, each ending in "both done". A block without it names the call that hung or crashed |
+| Picture, a and b | Like the reference but for noise. Moving things must not smear in b |
+| Picture, c | The shown eye like the one-render picture of that eye |
+
+Then at stage c: `mode=right`, `mode=off`, `mode=left`, `pair=0`, `pair=1`, the pause menu, and **10 minutes with one area change**. Pass: no hang, no Xid, no "took over 2 s".
+On a hang: which stage, the last log line, `lab/slot freeze`, `lab/slot stop`. No relaunch.

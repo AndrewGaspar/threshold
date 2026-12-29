@@ -1,7 +1,7 @@
 format = 1
 surface = "overlap"
 title = "Overlap"
-help = "Alan Wake II: stereoscopic 3D, in development. So far it can only show one eye at a time."
+help = "Alan Wake II: stereoscopic 3D, in development. So far it only shows one eye at a time."
 
 [match]
 files = ["overlap.ini"]
@@ -15,12 +15,12 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.separation", "stereo.convergence", "stereo.swap_eyes", "trace.enabled"]
+options = ["stereo.mode", "stereo.separation", "stereo.convergence", "stereo.swap_eyes", "stereo.pair", "stereo.stage", "trace.enabled"]
 
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Renders every frame from one eye's position. Both eyes together aren't available yet."
+help = "Shows the game from one eye's position. Both eyes side by side aren't available yet."
 values = [
   { value = "off", label = "Off" },
   { value = "left", label = "Left eye only" },
@@ -58,6 +58,28 @@ label = "Swap eyes"
 help = "Exchange left and right."
 default = false
 apply = "live"
+
+[option."stereo.pair"]
+type = "bool"
+label = "Render both eyes"
+help = "Renders both eyes in every frame but still shows only the one chosen above. Needs DLSS on, and ray tracing, path tracing and frame generation off."
+default = false
+apply = "live"
+level = "debug"
+
+[option."stereo.stage"]
+type = "enum"
+label = "Second render"
+help = "How much of its own the second eye gets, for finding faults."
+values = [
+  { value = "0", label = "None" },
+  { value = "a", label = "Same camera, shared histories" },
+  { value = "b", label = "Same camera, own histories" },
+  { value = "c", label = "Own camera and histories" },
+]
+default = "c"
+apply = "live"
+level = "debug"
 
 [option."trace.enabled"]
 type = "bool"

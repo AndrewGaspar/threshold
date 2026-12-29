@@ -1,7 +1,29 @@
-# Overlap step 3: both eyes in one frame (design, not built)
+# Overlap step 3: both eyes in one frame (first build, unverified in the game)
 
 2026-12-28. Continues the [feasibility note](../../games/alan-wake-2/feasibility.md), same build (Epic 1.2.11), RVAs in `AlanWake2.exe`.
 **Everything here is static analysis** (disassembly and decompilation) unless marked [inference]. Lab results are in [LAB.md](LAB.md).
+
+## The first build
+
+`src/pair.{h,cpp}`: the order of steps, no addresses, with a host test (`test/pair_test.cpp`). `src/overlap.cpp`: hooks and refusals. **Nothing here has run in the game.** The test passes, and fails when any one of the fixes is taken out; it
+checks our logic against a model of the table below, not the game.
+
+With `stereo.pair = 1` and `mode = left | right`, both eyes are rendered inside the world hook: the other eye first, the **shown** eye last. So the engine puts the HUD on the shown eye and presents it, and HUD, end and present run once.
+The UI is therefore painted once per update, which CONTROL Resonant needed. The mode and stage are read once per update.
+
+| `stereo.stage` | The second render |
+|---|---|
+| 0 | None: hooks only |
+| a | Same camera, shared histories. Jobs joined between the calls, history reset repeated |
+| b | Adds a previous camera, kept textures and a Streamline viewport per eye; the previous-transform store is left to the last call. Whether its upload state allows that is this stage's question |
+| c | Adds each eye's own camera |
+
+One render is made, with the reason in the log, when RT, PT, RR or frame generation is on, when the upscaler isn't DLSS (from stage b), when a function isn't recognised, or after a second render that took over 2 s (until `pair` is set again). Leaving or
+re-entering the pair, a gap in updates and a change of the shown eye each restart the histories.
+
+**Not included**: the two eyes in one picture, and separate SSAO, TAA, volumetric and post-process histories (owners below). Expect ghosting or flicker from those from stage a on.
+
+The world render's other arguments can be passed twice [static]: `light` is a plain pointer, only read; `captures` is always a valid address and never read by the render.
 
 ## Answers to the two open items
 
@@ -74,14 +96,14 @@ A cross-check: when a frame has no world render, the frame function (0x223b870, 
 |---|---|---|
 | **Previous transforms.** The graph's last pass (0x223bf80) calls 0x222a9d0: it copies the GPU buffer bound as `g_sbInstanceLocalToWorld` over `g_sbInstancePreviousLocalToWorld` (0x222aa8b), does the same on the CPU, clears the dirty bits, and rolls the LODs (0x2230c60) | See previous = current: **no object motion in the right eye**, so smearing on moving things with DLSS. No crash | Skip 0x222a9d0 (one caller) in the left render. Whether its upload state (`+0x300`, `+0x3a8`) allows a skip is open |
 | History reset 0x3b6f3cb: raised by two messages (0x2237700, 0x226b4f0) and by a mode change (0x3b6f7e7), cleared by the render's tail (0x22681c5) | Keep a stale right history after a settings change. A camera cut is safe: 0x38a4962 stays set until the end call and raises it again | Note both flags before the first call, raise 0x3b6f3cb before the second |
-| Texture LOD job, handle 0x38a6fb8: started by each render (0x2228340), joined only by the end call (0x223a76e) | Overwrite the handle, so the first job is never joined, and write LODs that job may still read | Join it between the calls the way the end does: 0x2454100(job system at 0x392f370, handle) |
+| Four jobs joined only by the end call: texture LODs (handle 0x38a6fb8, started by 0x2228340), mesh streaming (`RI+0x1e8`, +0x60), and the handles at `RI+0x200` +0x2a8 and `RI+0x1a8` +0x628 | Overwrite a handle, so the first job is never joined, and write what that job may still read | Join all four between the calls the way the end does: 0x2454100(job system at 0x392f370, handle). Joining twice is harmless (flag at +0xb) |
 
 **Resonant's six, looked for here**
 
 | There | Here |
 |---|---|
 | Constants pointer set by begin, nulled by the render's tail (the crash) | Not found. 0x223bbe0, called "begin" so far, only takes GPU captures. The view pointer 0x3927240 is nulled by the tail but set by each call. The mapped object buffers nulled in the render (0x2230d10) are mapped by the same pass (0x22313e0) |
-| Frame fences freed by end | Not in the end call: the fence, its counter and the reclaiming are in present (0x203f400), once per frame. Two renders use more upload memory between presents |
+| Frame fences freed by end | **Yes, corrected.** The end call frees finished frames by number (0x20271d0) and pushes {frame number, fence} to the list at 0x3989a48. Harmless while the end runs once per pair, as in this build. Present has a second fence and reclaim (0x203f400), also once. Two renders use more upload memory between presents |
 | Reset flag from begin | Yes, 0x3b6f3cb |
 | Settings-changed flag | Yes, 0x3b6f7e7. 0x3b6ff45 (resolution) is safe: it leaves the previous camera invalid until the end call, which counts as a cut |
 | SSAO textures by frame number | Owner `RI+0x108`, below; its swap isn't traced |

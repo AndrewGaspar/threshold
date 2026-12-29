@@ -3,6 +3,8 @@
 //     flags; whether the presents that reach our dxgi are the game's. Reads only.
 //  2. stereo.mode = left | right: the world is rendered from a copy of the game's view moved to that
 //     eye. One render per frame, one eye at a time.
+//  3. stereo.pair = 1 with left | right: both eyes are rendered in every frame and that one is shown
+//     (pair.h). stereo.stage limits what the second render gets, for finding faults.
 // Nothing in the game is hooked until one of the two is switched on. Once hooked, the hooks stay and
 // pass straight through while both are off.
 #include <windows.h>
@@ -23,6 +25,7 @@
 #include "core/present.h"
 #include "core/product.h"
 #include "engine.h"
+#include "pair.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
 
@@ -112,6 +115,100 @@ void report_eye(const void* ri, const uint8_t* game, const Options& o, int eye) 
   set_eye(b);
 }
 
+// ---- step 3: both eyes in one frame
+
+Pair g_pair;
+std::atomic<bool> g_pair_wanted{false}, g_pair_ready{false};
+std::atomic<char> g_stage{kLastStage};
+std::atomic<uint32_t> g_longest[2];  // ms, first and second call
+std::string g_no_pair;               // g_mu: why the last frame had one render although a pair is wanted
+std::string g_tripped;               // g_mu: why there is none until the setting is changed
+void (*g_join)(void*, void*);
+void (*g_roll)(void*);
+void (*o_store)(void*);
+
+void store_hook(void* objects) {
+  if (!g_pair.skip_store()) o_store(objects);
+}
+
+std::string refusal(const void* ri, char stage) {
+  {
+    std::lock_guard lk(g_mu);
+    if (!g_tripped.empty()) return g_tripped;
+  }
+  if (!g_pair_ready) return "a function it needs wasn't recognised";
+  if (stage == '0') return "stage 0";
+  if (global<uint8_t>(rva::kPathTracing)) return "path tracing is on";
+  if (global<uint8_t>(rva::kRtScene)) return "ray tracing is on";
+  if (global<uint8_t>(rva::kRayRecon)) return "Ray Reconstruction is on";
+  if (global<int32_t>(rva::kFgMode)) return "frame generation is on";
+  if (stage >= 'b' && global<int32_t>(rva::kAaMode) != 2) return "the upscaler isn't DLSS";
+  if (!field<void*>(ri, kRiMainView)) return "no main view yet";
+  return {};
+}
+
+void join_jobs(void* ri) {
+  void* system = field<void*>(global_at<uint8_t>(rva::kJobSystem), 0);
+  for (auto& j : kRiJobs)
+    if (auto* owner = field<uint8_t*>(ri, j.owner)) g_join(system, owner + j.handle);
+  g_join(system, global_at<uint8_t>(rva::kLodJob));
+}
+
+PairEngine pair_engine(void* ri) {
+  PairEngine e;
+  e.view = field<uint8_t*>(ri, kRiMainView);
+  e.history_reset = global_at<uint8_t>(rva::kHistoryReset);
+  e.mode_changed = global_at<uint8_t>(rva::kModeChanged);
+  e.viewport = global_at<uint32_t>(rva::kSlViewport);
+  e.kept = reinterpret_cast<KeptList*>(global_at<uint8_t>(rva::kKeptTextures));
+  e.frame = global<uint64_t>(rva::kFrameCount);
+  e.join_jobs = [ri] { join_jobs(ri); };
+  e.roll_camera = [ri] { g_roll(field<void*>(ri, kRiMainView)); };
+  return e;
+}
+
+// One frame with two renders; false if it can't be, and then nothing was done.
+bool render_pair(void* ri, void* view, void* light, void* capture, const Options& o, int shown) {
+  const char stage = g_stage;  // once per frame: a change can't fall between the two calls
+  std::string why = refusal(ri, stage);
+  {
+    std::lock_guard lk(g_mu);
+    if (why != g_no_pair) {
+      static int said = 0;
+      if (!why.empty() && said++ < 30) TH_LOG("stereo: one render per frame: %s", why.c_str());
+      g_no_pair = why;
+    }
+  }
+  if (!why.empty()) return false;
+  alignas(16) uint8_t before[kViewSize];
+  memcpy(before, view, kViewSize);
+  static int logged = 0;  // the renderer's thread only; the last line before a crash says which call it was
+  const bool log = logged < 3;
+  int call = 0;
+  bool slow = false;
+  if (log) TH_LOG("stereo: pair %d, stage %c", ++logged, stage);
+  g_pair.run(pair_engine(ri), shown, stage, [&](int eye, bool moved) {
+    const void* v = moved ? eye_view(view, o, eye) : view;
+    if (log) TH_LOG("stereo:   call %d, %s eye", call + 1, eye < 0 ? "left" : "right");
+    ULONGLONG t = GetTickCount64();
+    trace_enter('W');
+    o_world(ri, const_cast<void*>(v), light, capture);
+    trace_leave('W');
+    uint32_t ms = uint32_t(GetTickCount64() - t);
+    if (ms > g_longest[call]) g_longest[call] = ms;
+    slow |= call == 1 && ms > 2000;
+    if (v != view && eye == shown) report_eye(ri, before, o, eye);
+    call++;
+  });
+  if (log) TH_LOG("stereo:   both done");
+  if (slow) {
+    TH_LOG("stereo: the second render took over 2 s: one render per frame until stereo.pair is set again");
+    std::lock_guard lk(g_mu);
+    g_tripped = "the second render took over 2 s";
+  }
+  return true;
+}
+
 // ---- hooks
 
 uint64_t frame_hook(void* ri, void* params, void* view, void* captures) {
@@ -143,6 +240,9 @@ uint64_t world_hook(void* ri, void* view, void* light, void* capture) {
   const Options o = options();
   const int eye = mode_eye(o.mode);
   if (view) trace_view(view, kView);  // the game's own, before any move
+  // The world render returns nothing its caller uses.
+  if (view && eye && g_pair_wanted && render_pair(ri, view, light, capture, o, eye)) return 0;
+  if (field<void*>(ri, kRiMainView) && build().known) g_pair.single(pair_engine(ri));
   if (!view || !eye) {
     if (view) set_eye("the game camera");
     trace_enter('W');
@@ -210,6 +310,17 @@ void extra(std::vector<std::string>& kv) {
   };
   add("frame=temporal %u (step %u), counter %llu", s.temporal, s.temporal_step, (unsigned long long)s.frame);
   add("eye=%s", s.eye.c_str());
+  if (g_pair_wanted) {
+    std::string why;
+    {
+      std::lock_guard lk(g_mu);
+      why = g_no_pair;
+    }
+    add("pair=stage %c, pairs %llu, longest %u + %u ms, history restarts %u, resets repeated %u, transform stores skipped %u%s%s",
+        g_stage.load(), (unsigned long long)g_pair.pairs.load(), g_longest[0].load(), g_longest[1].load(),
+        g_pair.restarts.load(), g_pair.resets_repeated.load(), g_pair.stores_skipped.load(), why.empty() ? "" : "; now single: ",
+        why.c_str());
+  }
   if (s.tlas)
     add("rt.builds=static %u, compactions %u, skinned %u, updates %llu (step %llu)", s.static_builds, s.compactions,
         s.skinned_builds, (unsigned long long)s.tlas_updates, (unsigned long long)s.tlas_step);
@@ -255,8 +366,36 @@ void hook_engine() {
   });
 }
 
+// Only when stereo.pair is first set: one eye and the trace don't need it.
+void prepare_pair() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    th::present_log_faults();
+    g_join = reinterpret_cast<decltype(g_join)>(function(rva::kJoinJob));
+    g_roll = reinterpret_cast<decltype(g_roll)>(function(rva::kRollCamera));
+    g_pair_ready = g_join && g_roll &&
+                   install(rva::kStorePrevious, reinterpret_cast<void*>(store_hook), reinterpret_cast<void**>(&o_store));
+    TH_LOG("overlap: both eyes in one frame: %s", g_pair_ready ? "ready" : "not possible with this game");
+  });
+}
+
+void pair_config(const std::string& id, const std::string& v) {
+  if (id == "stereo.pair") {
+    g_pair_wanted = v == "1" || v == "true" || v == "on" || v == "yes";
+    g_longest[0] = g_longest[1] = 0;
+    std::lock_guard lk(g_mu);
+    g_tripped.clear();
+  } else if (id == "stereo.stage") {
+    const bool ok = v.size() == 1 && (v[0] == '0' || (v[0] >= 'a' && v[0] <= kLastStage));
+    if (!ok && !v.empty()) TH_LOG("stereo: stage \"%s\" doesn't exist: %c", v.c_str(), kLastStage);
+    g_stage = ok ? v[0] : kLastStage;
+  }
+}
+
 void hook_if_wanted() {
-  if (g_started && (trace_active() || options().mode != Mode::off)) hook_engine();
+  if (!g_started) return;
+  if (trace_active() || options().mode != Mode::off) hook_engine();
+  if (g_pair_wanted && options().mode != Mode::off) prepare_pair();
 }
 
 }  // namespace
@@ -276,7 +415,10 @@ void features_register() {
   options_register(mode_bit(Mode::off) | mode_bit(Mode::left) | mode_bit(Mode::right));
   // After the two above, so their new values are in place.
   cfg_listen("trace.", [](const std::string&, const std::string&) { overlap::hook_if_wanted(); });
-  cfg_listen("stereo.", [](const std::string&, const std::string&) { overlap::hook_if_wanted(); });
+  cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
+    overlap::pair_config(id, v);
+    overlap::hook_if_wanted();
+  });
   present_on([](IDXGISwapChain* sc, uint64_t) {
     if (!trace_active()) return;
     trace_mark('D');

@@ -27,6 +27,9 @@ constexpr uintptr_t kWorld = 0x2267230;    // (RI*, const m::View*, DirectionalL
 constexpr uintptr_t kHud = 0x223aa00;      // (RI*)
 constexpr uintptr_t kEnd = 0x2239730;      // (RI*)
 constexpr uintptr_t kPresent = 0x204b4e0;  // (d3d swapchain object*)
+constexpr uintptr_t kStorePrevious = 0x222a9d0;  // (render objects*): end of the graph, current transforms -> previous
+constexpr uintptr_t kJoinJob = 0x2454100;        // (job system*, job handle*): called, not hooked
+constexpr uintptr_t kRollCamera = 0x21befc0;     // (rend::View*): previous camera = current; called, not hooked
 // Globals
 constexpr uintptr_t kTemporalFrame = 0x39271d4;  // u32, one value for all of a frame
 constexpr uintptr_t kFrameCount = 0x3b6f3c0;     // u64
@@ -40,11 +43,19 @@ constexpr uintptr_t kSlViewport = 0x377f250;     // u32: Streamline viewport id
 constexpr uintptr_t kAaMode = 0x38a6fa8;         // i32: 0 off, 2 DLSS, 3 FSR, 4 no jitter
 constexpr uintptr_t kRenderW = 0x3ae46a0, kRenderH = 0x3ae46a4;  // i32
 constexpr uintptr_t kOutputW = 0x3ae46b8, kOutputH = 0x3ae46bc;  // i32
+// Globals the two-eye render uses (STEP3.md)
+constexpr uintptr_t kHistoryReset = 0x3b6f3cb;  // u8: this render resets DLSS and its like, then clears it
+constexpr uintptr_t kModeChanged = 0x3b6f7e7;   // u8: anti-aliasing mode or size changed; the render uses it up
+constexpr uintptr_t kKeptTextures = 0x3ae3a70;  // {pointer, u32 count, u32 capacity}
+constexpr uintptr_t kJobSystem = 0x392f370;     // pointer
+constexpr uintptr_t kLodJob = 0x38a6fb8;        // job handle
 }  // namespace rva
 
 // rend::RendererInterface members
 constexpr size_t kRiTlasBuilder = 0x310;  // rend::RaytracingTopLevelBuilder*
 constexpr size_t kRiMainView = 0x598;     // rend::View*, which starts with an m::View
+// Owners of jobs that the end of the frame joins, and the handle in each
+constexpr struct { size_t owner, handle; } kRiJobs[] = {{0x200, 0x2a8}, {0x1a8, 0x628}, {0x1e8, 0x60}};
 // rend::RaytracingTopLevelBuilder members, as the last scene update left them
 constexpr size_t kTlasStaticBuilds = 0x308;   // u32
 constexpr size_t kTlasCompactions = 0x318;    // u32
@@ -64,6 +75,12 @@ inline T field(const void* p, size_t off) {
 }
 template <typename T>
 T global(uintptr_t rva);  // T{} unless build().known
+
+template <typename T>
+T* global_at(uintptr_t rva);  // null unless build().known
+
+// A function above to call: its address if the build and its signature match, else null (logged).
+void* function(uintptr_t rva);
 
 // Hook a function above once the build and its signature match. Logs the result either way.
 bool install(uintptr_t rva, void* detour, void** original);
