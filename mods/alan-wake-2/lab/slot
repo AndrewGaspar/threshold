@@ -16,10 +16,13 @@
 #                               before stop: attaching may kill the game. Tried on a test program only
 #   slot watch on|off           before run0: preload lab/fdwatch.c, which names who closed a descriptor
 #                               that Wine still used. slot fds prints what it found
+#   slot sync [ntsync]          which wait method the running game uses; with a name, fails if it's another one
 #   slot stop                   take the instance down, collect the log
 # run0 launches the frozen build in build/release/$RELEASE, never the last one built. MOD=DIR or MOD=none picks
 # another folder, or none. diag/bisect drives these for the freeze.
 # run0 turns fsync off on GE-Proton11-12, whose fsync closes wrong descriptors and freezes the game (LAB.md).
+# SYNC=ntsync run0 stops the game after the first frame unless it has /dev/ntsync open (fsync freezes 11-12); with it, set
+# NOFSYNC= so that nothing is turned off. INSTANCE=overlap-NAME uses another instance.
 # `menus` then walks the known start screens into the world.
 # The guard runs from `up` to `stop`, ends the run by itself and leaves $OUT/ABORT; every later step then refuses.
 #   at once: a GPU fault in the kernel journal (kept in $OUT/gpu-faults.log), a game of the person's starting
@@ -28,7 +31,7 @@
 set -euo pipefail
 SELF=$(realpath "$0"); cd "$(dirname "$SELF")/../../.."
 export QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
-I=overlap GAME=epic:dc9d2e595d0e4650b35d659f90d41059 PROTON=GE-Proton11-12-hypxr-aw2 HOST=rayblaster
+I=${INSTANCE:-overlap} GAME=epic:dc9d2e595d0e4650b35d659f90d41059 PROTON=${PROTON:-GE-Proton11-12-hypxr-aw2} HOST=rayblaster
 EXE_SHA=09135f128c07cfa4598b22dd4754a98b2c1f4ff816bfcb1e336ecfb4462b4163
 D3D_SHA=e93902bd04233670a19659f0e3dc0b5733084706aed2851fe883452ba8f875ae
 OUT=${OUT:-$PWD/build/slot}; mkdir -p "$OUT"
@@ -71,10 +74,10 @@ create)
   idle
   say "create"; Q create $GAME --name $I --display 1920x1080@60 --proton $PROTON | tail -3
   say "settings"
-  R <<'S'
+  R "$I" <<'S'
 set -eu
-d=~/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2
-case $(realpath "$d") in */quiver-lab/instances/overlap/*) ;; *) echo "not our clone: $d"; exit 1;; esac
+d=~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2
+case $(realpath "$d") in */quiver-lab/instances/overlap*/*) ;; *) echo "not our clone: $d"; exit 1;; esac
 f=$d/renderer.ini
 s() { sed -i -E "s/(\"$1\": )[^,]*(,?)\$/\1$2\2/" "$f"; }
 for k in m_ePTQuality m_ePTDenoisingQuality m_eRTReflectionQuality m_eRTTransparentQuality m_eRTIndirectDiffuseQuality m_eRTReSTIRQuality \
@@ -88,8 +91,8 @@ S
 up)
   idle; rm -f "$OUT/ABORT"; Q edit $I net=quiver-only | tail -1; Q up $I | tail -2
   Q show $I | grep -E '^(proton|width|height) |net=' | cut -c1-120
-  R <<'S'
-grep -E 'PT|RT|FG|DLSSRR' ~/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini | grep -vE ': (0|false),?$' && { echo "RAY TRACING SETTINGS ARE ON: stop"; exit 1; } || echo "RT, PT, FG, RR: off"
+  R "$I" <<'S'
+grep -E 'PT|RT|FG|DLSSRR' ~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini | grep -vE ': (0|false),?$' && { echo "RAY TRACING SETTINGS ARE ON: stop"; exit 1; } || echo "RT, PT, FG, RR: off"
 S
   : >"$OUT/kernel.log"; : >"$OUT/gpu-faults.log"; rm -f "$OUT/freeze.log" "$OUT/looking"
   R <<<"date '+%F %T'" >"$OUT/up-since"
@@ -142,7 +145,21 @@ run0)
 cmp -s ~/Games/quiver-lab/instances/$I/prefix/drive_c/windows/system32/d3d12core.dll ~/.local/share/Steam/compatibilitytools.d/$pr/files/lib/wine/vkd3d-proton/x86_64-windows/d3d12core.dll && echo "d3d12core in the prefix: $pr's" || echo "d3d12core in the prefix: NOT $pr's, stop"
 S
   tail -2 "$OUT/freeze.log"
+  if [[ -n ${SYNC:-} ]]; then "$SELF" sync "$SYNC" || { say "not the sync method asked for: stopping"; "$SELF" stop; exit 1; }; fi
   live; say "done" ;;
+sync)
+  # Which wait method the running game really uses, from its open files, not from what was asked for.
+  got=$(R "$I" <<'S'
+p=$(grep -oE 'process up \(pid [0-9]+' ~/Games/quiver-lab/instances/$1/events.jsonl | tail -1 | grep -oE '[0-9]+$')
+f=$(ls -l "/proc/$p/fd" 2>/dev/null | sed -n 's/.* -> //p')
+if [[ -z $f ]]; then echo "unknown (can't read the files of pid ${p:-?})"
+elif grep -q '/dev/ntsync$' <<<"$f"; then echo ntsync
+elif grep -q 'fsync' <<<"$f"; then echo fsync
+else echo "neither ntsync nor fsync seen in $(wc -l <<<"$f") open files"; fi
+S
+  ) || got="unknown (no answer)"
+  say "sync: $got"; grep -hm2 -iE '(fsync|ntsync|esync):' "$(log)/game.log" || true
+  [[ -z ${2:-} || $got == "$2" ]] || exit 1 ;;
 freeze)
   tail -130 "$OUT/freeze.log"; P=$(Q show $I | sed -n 's/^prefix = "\(.*\)"/\1/p' | head -1)
   b=/home/ajg/.local/share/Steam/compatibilitytools.d/$(proton)/files/bin

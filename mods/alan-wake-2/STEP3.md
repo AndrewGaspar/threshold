@@ -221,3 +221,19 @@ only the last render draws them. The first still calls the function with an empt
 table above. The search missed 0x2348390 (it clears the count through another register; found by reading), so it is **not proof** that nothing is left. Not looked at: the ray-tracing paths, off with 3D.
 
 `test/effects_test.cpp` runs the real `effects.cpp` against a model of the three, and shows each fault without the fix. The step filter's layouts come from the commands' execute functions; the test checks our reading of them, not the game.
+
+## The close-up limit: plan (not built)
+
+`src/stereo_common/comfort.h` (moved there by Aberrant, 452a6c3, not on origin yet) lowers the separation of the whole picture when something comes too far out of the screen. Option as in the other games: `stereo.max_crossed`, percent of the width, default 3, 0 = off; it comes with
+`stereo_common/options.*`. It needs two things from the game. Both found [static], neither seen live.
+
+**Near depth.** The graph keeps last frame's linear depth under the name "lineardepthcopy" (FNV-1a 0xca970354dafdca24, declared at 0x225d43a, read back as "previouslineardepth"). In the kept list (0x3ae3a70 {pointer, u32 count}, the one `pair.h` swaps) entries are 0x70 bytes: +0 name hash,
++0x54 kind (0 = texture), +0x60 pooled texture, whose first word is the d3d texture. The engine has the same lookup itself (0x12ee3b0). In a d3d texture: width +0, height +4, flags +0x28, "no barriers" +0x50, ID3D12Resource +0x70 (0x20388d0, 0x203b7d0); where the resource state is kept isn't read yet,
+probably +0x38 or +0x40. After an update the list is the shown eye's, so it can be read at Present, by Aberrant's `rows.cpp` (a few rows copied to a readback buffer), which should move to `stereo_common` rather than be copied. If the format isn't R16 or R32 float, it refuses.
+
+**Cutscene signal.** `coregame::timelinecamera::update_cameras` (0x1e18ca0; bytes from its start match once) runs for each player camera and blends the cameras that timelines have put on it. First argument: {inputs, outputs, active cameras, ?, index}; `active cameras + index * 0x10` = {pointer, u32 count}. **Count > 0: a timeline holds the camera.**
+Its neighbour `applyTimelineCameras` (0x1ae0cf0) sees only start and end marks. The renderer's `g_bCinematicActive` exists as a name; in CONTROL Resonant it is never written, not checked here. Unknown until a run: whether ordinary conversations use a timeline camera, and whether something in play does.
+No word from the hook for 500 ms counts as play, as in Aberrant.
+
+**Then**: before the pair, `Limiter::update` with the view's m00, position and direction and the engine's cut flag (0x38a4962) gives the separation for both eyes; a step (`snapped()`) restarts the histories through `Pair`'s existing path. Test with a stand-in list and hook, as `effects_test.cpp`.
+

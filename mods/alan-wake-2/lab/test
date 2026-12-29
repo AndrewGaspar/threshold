@@ -46,6 +46,11 @@ reset; echo "HANG now nothing presented" >"$OUT/freeze.log"; guard 40
 ok "a hang: evidence, then down" 'grep -q "nothing presented" "$OUT/ABORT" && ls "$OUT"/hang-*/hang.png "$OUT"/hang-*/overlap.log >/dev/null && grep -q "lab down" "$T/calls"'
 reset; cp "$T/dark.png" "$T/screen.png"; guard 60; ok "a black screen stops it" 'grep -q "black screen" "$OUT/ABORT"'
 
+mkdir -p "$T/dev"; : >"$T/dev/ntsync"; e=$HOME/Games/quiver-lab/instances/overlap/events.jsonl
+sleep 60 <"$T/dev/ntsync" & kids+=($!); echo "process up (pid $!)" >>"$e"; "$L/slot" sync ntsync >"$T/sync.log" 2>&1; r=$?
+ok "sync: ntsync is seen in the open files" '(( r == 0 )) && grep -q "sync: ntsync" "$T/sync.log"'
+sleep 60 & kids+=($!); echo "process up (pid $!)" >>"$e"; "$L/slot" sync ntsync >"$T/sync.log" 2>&1; r=$?
+ok "sync: without it, a failure" '(( r != 0 )) && grep -q "neither" "$T/sync.log"'
 reset; magick -size 200x100 xc:red "$T/screen.png"; "$L/slot" pair t >"$T/pair.log" 2>&1
 ok "pair: both eyes, edges cut" '[[ $(magick identify -format %wx%h "$OUT/pair-t.png") == 280x60 ]] && grep -q "mode=left --wait" "$T/calls" && grep -q "mode=right" "$T/calls"'
 magick -size 100x100 xc:red xc:blue +append "$T/screen.png"; "$L/slot" pair p packed >"$T/pair.log" 2>&1

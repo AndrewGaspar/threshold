@@ -397,7 +397,7 @@ Stages d and e are in later builds: a launch of their own, `MOD=$PWD/build/alan-
 Then at stage c: `mode=right`, `mode=off`, `mode=left`, `pair=0`, `pair=1`, the pause menu, and **10 minutes with one area change**. Pass: no hang, no Xid, no "took over 2 s".
 On a hang: which stage, the last log line, what `hang-TIME/` holds. No relaunch.
 
-**Stages d and e (later build).** d: `slot stage d`; shadows and light shafts must not flicker more than in one-eye mode. e: `slot opt output=hsbs`, `slot stage e`: log "both eyes in one picture: ready" and "the picture holds both eyes"; `picture=` line with
+**Stages d and e (later build; since the first package `mode=sbs` does what `mode=left`, `pair=1` did).** d: `slot stage d`; shadows and light shafts must not flicker more than in one-eye mode. e: `slot opt output=hsbs`, `slot stage e`: log "both eyes in one picture: ready" and "the picture holds both eyes"; `picture=` line with
 failed 0; left eye in the left half, HUD in both, the whole picture squeezed (not its left half cut off); then the pause menu and `mode=off`. `output=sbs` last, set before the start together with `mode=left`, `pair=1`, `stage=e`.
 
 ## Results: step 3, r14 to r16, 2026-12-29 05:58-06:34 [live]
@@ -452,3 +452,53 @@ rayblaster itself did the steps. The guard was gone from 07:27 to 07:30 and ofte
   distortion, gave 1.4 to 1.5. Nearby fog while moving wasn't looked at.
 
 Still open: `output=sbs`, depth of field in a cutscene, frame rate without the 60 Hz limit.
+
+## The next launches, planned 2026-12-29 [not run]
+
+Common to all: a frozen build in `build/release/COMMIT`; before each launch `slot check` (nobody plays, build, Proton), then `INSTANCE=... RELEASE=COMMIT lab/slot up`, `run0`, `lab/menus`, one instance at a time, `slot stop` after. An Xid or NVRM line, a hang or a black screen stops the run by
+the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is e.
+
+### A. hsbs: effects, moving fog, a cutscene with blur
+
+Instance `overlap` as in r17 (GE-Proton11-19-hypxr-r2), output hsbs. About 15 minutes. In `create`, depth of field is set off: set `m_bDepthOfField` true in the clone's `renderer.ini` before `up`, and say so in the results.
+
+| Step | Do | Pass |
+|---|---|---|
+| 1 | Lake House save (Load screen), turn to the lamp, still. `slot stage e`, `slot pair e packed` | The known fault: distortion and glow in the right half only |
+| 2 | `slot stage f`, `slot pair f packed` | Both in both halves. Log without "stay in one eye" |
+| 3 | `mode=left`, `mode=right`, a shot each | Each half of step 2 looks like its one-eye picture, effects included |
+| 4 | `effects=` line in the log, a minute apart | repeated and query draws held back rise with the pairs, "not as expected" 0, again about equal to flares |
+| 5 | `effects_once=0` for 20 s, then 1; `slot tape` of each | With 1 the distortion moves as fast as in `mode=left`; with 0 it may be faster |
+| 6 | Turn so that the lamp leaves one eye's edge first, then hide it behind something | No flicker, no flare that stays |
+| 7 | Moving fog: walk and turn slowly at the forest checkpoint, `slot tape fog 30`, `lab/flicker` on both halves, against `mode=left` | Halves equal within r17's range (0.97 to 1.07), no trail in one half only |
+| 8 | A conversation with the blur on (first one the save offers) | The sharp cut-out fits the person in both halves. In Control it was shifted, differently per eye |
+| 9 | In 8, note the closest face and its shift between the halves in % of the width | Feeds the close-up limit; over 3 % is what the limit is for |
+
+If step 2 crashes: back to e is the shipped default, so nothing else waits for it.
+
+### B. sbs
+
+The same instance. The setting must be there at the start: copy the release folder and edit the copy's `overlap.ini` (`mode = sbs`, `stage = e`, `output = sbs`; f if A passed), then `MOD=COPY slot run0`. 5 minutes.
+
+- Log: the back buffer made at twice the width; no "hsbs in this run"; `picture=sbs (wide)`, failed 0. The swapchain in the `flags` and trace lines is 3840x1080.
+- Menu and loading: the same picture in both halves, each full width. World: left eye left, right eye right, HUD in both, nothing cut off, nothing squeezed.
+- `mode=off`: still two halves, both the game's camera. Pause menu, one load of another save.
+- A swapchain that fails (vkd3d or gamescope error, black screen): stop; the finding is that this Proton doesn't take it.
+
+### C. Frame times
+
+Under `quiver --machine rayblaster lab gpu -- ...`, which slows other instances: ask the coordinator first. Instance display at 240 Hz (`Q edit overlap display=1920x1080@240`) and the game's own frame limit and vsync off, otherwise the 60 Hz limit hides everything.
+Lake House, camera still, trace on, 30 s each and the order twice: `mode=off`, `left`, `sbs` at e, `sbs` at f, `off`. Note updates per second (`presents=` line), GPU load and clocks. Report medians and the two `off` values; if those differ by more than 3 %, the run doesn't count.
+Expected [inference]: under half the speed is a fault, about 55 to 65 % is normal, since shadows and simulation run partly once.
+
+### D. ntsync
+
+Question: does the person's own Proton build, whose fsync froze 4 of 4 runs with our mod, run clean when Wine uses ntsync? Quiver r2774 on rayblaster may give the container `/dev/ntsync`; the old instance and Quiver had none.
+
+1. **New instance**: `INSTANCE=overlap-sync lab/slot create saves-ok` (the saves' use in our clone is approved; Proton is GE-Proton11-12-hypxr-aw2 by default). The person's own Proton setting isn't touched. Remove the instance afterwards.
+2. Before any launch: `quiver --machine rayblaster lab exec overlap-sync -- ls -l /dev/ntsync` after `up`. Not there: stop here, **no launch**; the answer is "not yet".
+3. `INSTANCE=overlap-sync NOFSYNC= SYNC=ntsync RELEASE=COMMIT lab/slot run0`: `PROTON_NO_FSYNC` empty, no `LD_PRELOAD`.
+4. **The guard against a freeze**, three layers: `SYNC=ntsync` reads the game's open files after the first frame and stops the game at once unless `/dev/ntsync` is among them, which is before the point where the fsync runs froze (after the menus); the freeze watch takes stacks and ends the run when
+   nothing is presented for 20 s; the slot guard stops on an Xid, a black screen for 60 s, or the person starting a game.
+5. If it is ntsync: `lab/menus`, into the live world, 10 minutes with 3D off, then 5 with `mode=sbs`. Check `slot sync` once more at the end. Clean = past the freeze point and no "wrong close"; one clean run of a fault that hit 4 of 4 is good evidence, two are better: ask for the second.
+6. A freeze with ntsync: stacks, stop, no second try. The finding then is that the descriptor bug isn't the only cause.

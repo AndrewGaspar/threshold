@@ -6,13 +6,14 @@ import os, subprocess, sys, time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.."))
 OUT = os.environ.get("OUT", ROOT + "/build/slot"); LAB = ["quiver", "--machine", "rayblaster", "lab"]
 # reference, part of the picture that identifies it, what to do
-S = [("s1", "1900x740+10+170", ["key", "overlap", "Return"]),
-     ("s4", "620x60+5+5", ["click", "overlap", "0.905", "0.91", "--window"]),
-     ("s5", "660x130+630+415", ["key", "overlap", "Return"]),
-     ("s6", "940x230+490+425", ["key", "overlap", "Return"]),
-     ("s7", "350x50+785+798", ["key", "overlap", "Return"]),
-     ("s8", "300x400+810+635", ["click", "overlap", "0.5", "0.653"]),
-     ("s9", "230x50+1590+928", ["key", "overlap", "space"])]
+I = os.environ.get("INSTANCE", "overlap")
+S = [("s1", "1900x740+10+170", ["key", I, "Return"]),
+     ("s4", "620x60+5+5", ["click", I, "0.905", "0.91", "--window"]),
+     ("s5", "660x130+630+415", ["key", I, "Return"]),
+     ("s6", "940x230+490+425", ["key", I, "Return"]),
+     ("s7", "350x50+785+798", ["key", I, "Return"]),
+     ("s8", "300x400+810+635", ["click", I, "0.5", "0.653"]),
+     ("s9", "230x50+1590+928", ["key", I, "space"])]
 def size(p): return subprocess.check_output(["magick", "identify", "-format", "%wx%h", p], text=True)
 def dist(shot, ref, crop):
     if size(shot) != size(ref): return 1.0
@@ -26,7 +27,7 @@ if len(sys.argv) > 1:   # menus test: every reference must match only itself
 last, shot = time.time(), OUT + "/menu.png"
 while time.time() - last < 60:
     if os.path.exists(OUT + "/ABORT"): sys.exit("aborted: " + open(OUT + "/ABORT").read())
-    subprocess.run(LAB + ["shot", "overlap", shot, "--settle", "1"], capture_output=True)
+    subprocess.run(LAB + ["shot", I, shot, "--settle", "1"], capture_output=True)
     v, n, act = min(((dist(shot, f"{OUT}/ref/{n}.png", c), n, a) for n, c, a in S), key=lambda x: x[0])
     if v > 0.08: time.sleep(1); continue
     print(time.strftime("%T"), n, round(v, 3), " ".join(act[2:]), flush=True)
