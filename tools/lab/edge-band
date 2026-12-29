@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# The black band at each eye's inner edge (docs/stereo.md), in one launch of build/mod with [fg] off:
+#   edge-band [INSTANCE] [OUT]     about 6 minutes; ends with the instance down, renderer.ini and saves restored
+# `convergence_shift = 1` is main's way up to 8f959e2 (the finished eye images shifted), 0 the new one (projection).
+# DLSS on, then off (switched in the game's menu): the band's width at several settings, the picture of the new way
+# against main's, and against itself (noise). depth_dejitter = 0 must show the TAA fault (control).
+# Refuses to start while the person plays or the instance is up. A person looks at the pictures.
+set -uo pipefail
+cd "$(dirname "$(readlink -f "$0")")/../.."
+N=${1:-control} O=${2:-$HOME/.cache/threshold/scratch/edge-band}
+export QUIVER_SOURCE=${QUIVER_SOURCE:-agent:edge-band} QUIVER_LAB_OWNER=${QUIVER_LAB_OWNER:-agent:edge-band}
+I=$HOME/Games/quiver-lab/instances/$N
+V="$I/prefix/drive_c/users/steamuser/Documents/My Games/Control/Saves"
+q() { quiver lab "$@"; }
+no() { echo "edge-band: $*" >&2; exit 3; }
+idle() { q limits | grep '^now:' | grep -q 'none of your games is running'; }
+idle || no "the person is playing (or no answer)"
+q list | grep "^$N " | grep -q ' down ' || no "$N is not down"
+[[ -e $O ]] && no "$O exists: move it away"
+mkdir -p "$O/keep" && cp "$I/install/renderer.ini" "$O/keep/" && cp -r "$V" "$O/keep/Saves" || no "no backup"
+restore() {
+  trap - EXIT
+  timeout 90 quiver lab down "$N" | tail -1
+  q list | grep "^$N " | grep -q ' down ' || no "$N is not down: files NOT restored, copies in $O/keep"
+  cp "$O/keep/renderer.ini" "$I/install/renderer.ini"; cp "$O/keep/Saves/"* "$V/"
+  cmp "$O/keep/renderer.ini" "$I/install/renderer.ini" && diff -r "$O/keep/Saves" "$V" && echo "$N down, files restored"
+}
+trap restore EXIT
+trap 'exit 1' INT TERM
+
+tools/lab/moddir "$O/mod" fg.enabled=0 stereo.mode=sbs stereo.output=hsbs || exit 1
+timeout 180 quiver lab up "$N" | tail -1
+timeout 400 tools/lab/continue "$N" --mod "$O/mod" >"$O/continue.txt" 2>&1 || { tail -5 "$O/continue.txt"; exit 1; }
+q teleport "$N" quarry --timeout 300 >"$O/teleport.txt" || exit 1
+sleep 8
+R=$(ls -d "$I"/lab/runs/r* | sort -V | tail -1)
+grep -E 'TAA resolve|depth upscale not matched' "$R/threshold.log" | cut -c1-160
+
+set_() { idle || { echo "the person plays: stop"; exit 1; }; for kv; do q set "$N" "install:threshold.ini:[stereo]$kv" --wait >/dev/null 2>&1; done; sleep 2.5; }
+st() { q call "$N" stereo status --timeout 20 | python3 -c 'import json,sys; s=json.load(sys.stdin); print("  dlss on:", s["eyestate"]["dlss"]["on"], "shift", s["shift"], "m00", s["m00"], "separation", s["separation_mm"], "dejitter", s["dejitter"])'; }
+grab() { q call "$N" stereo grab sbs 0 "$1" --timeout 20 >/dev/null; sleep 2; mv "$(ls -t "$R"/stereo_*_"$1"_sbs0.raw | head -1)" "$O/$1.raw"; }
+key() { q key "$N" "$@" >/dev/null; sleep 1.2; }
+band() { python3 re/scripts/stereo_edge.py band "$O/$1.raw"; }
+diff_() { echo "  $1 -> $2"; python3 re/scripts/stereo_edge.py diff "$O/$1.raw" "$O/$2.raw" | sed 's/^/    /'; }
+round() {  # on | off: DLSS
+  echo "== DLSS $1"
+  set_ separation=32.5 convergence=4 depth_dejitter=1 convergence_shift=1; st; grab "$1-main"; band "$1-main"; grab "$1-main2"
+  set_ convergence_shift=0; st; grab "$1-new"; band "$1-new"; grab "$1-new2"
+  q shot "$N" "$O/$1-new.png" --settle 1 | tail -1
+  diff_ "$1-main" "$1-main2"; diff_ "$1-new" "$1-new2"; diff_ "$1-main" "$1-new"
+  set_ convergence=2; for c in 1 0; do set_ convergence_shift=$c; st; grab "$1-c2-$c"; band "$1-c2-$c"; done
+  set_ convergence=4 separation=65; for c in 1 0; do set_ convergence_shift=$c; st; grab "$1-s65-$c"; band "$1-s65-$c"; done
+  set_ separation=32.5
+}
+round on
+key Escape; key Down; key Return; key e; key e; key e; key Left; key Down; key Down; key Down; key Return
+q shot "$N" "$O/menu.png" --settle 1 | tail -1
+key Escape; key Escape; sleep 5
+q metrics "$N" | grep -E '^ *(threshold\.)?upscaler ' | grep -q ' off ' || { echo "DLSS is not off: see $O/menu.png"; exit 1; }
+round off
+set_ depth_dejitter=0; grab off-control; echo "control: the uncorrected TAA must differ"; diff_ off-new off-control; set_ depth_dejitter=1
+echo "stalls and faults:"; grep -E 'stall: no present|fault:|exception 0x|DEVICE_' "$R/threshold.log" | cut -c1-140
+cp "$R/threshold.log" "$O/"

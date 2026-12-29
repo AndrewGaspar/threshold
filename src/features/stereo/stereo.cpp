@@ -57,7 +57,7 @@ struct Params {
   double convergence_m = 0.0;   // 0 = parallel
   bool swap = false;
   bool hud_both = true;       // draw the HUD into each half (else the left half only)
-  int conv_shift = 1;         // full sbs convergence: 1 = shift the finished eye images, 0 = projection
+  int conv_shift = 0;         // sbs convergence: 0 = projection, 1 = shift the finished eye images (black edges)
   double max_crossed = 3.0;   // % of the image width: the close-up limit (comfort.h), 0 = off
 };
 std::mutex g_pmu;
@@ -1210,7 +1210,7 @@ void make_eye_view(const void* src, ViewBuf& dst, double off, double conv_ndc) {
 // the edges of the depth of field's blur, the motion blur's depth. While an eye renders, g_eye_ndc is that
 // eye's convergence term; the two places that take the jitter get it without the term.
 double g_eye_ndc = 0;                          // renderer thread
-std::atomic<bool> g_depth_dejitter{true};      // stereo.depth_dejitter (dev, live): 0 = the fault
+std::atomic<bool> g_depth_dejitter{true};      // stereo.depth_dejitter (dev, live): 0 = the faults (depth, TAA)
 std::atomic<uint64_t> g_n_dejitter{0}, g_n_dejitter_odd{0}, g_n_upscale{0};
 using UpscaleDepth_t = void(__fastcall*)(void** cap, void* data);
 UpscaleDepth_t o_upscaleDepth;
@@ -1243,7 +1243,33 @@ void __fastcall hk_buildGraph(void* r, void* view, void* jview, void* a4, void* 
   }
   o_buildGraph(r, view, jview, a4, a5, a6);
 }
+// The same in the game's TAA (engine.h kRvaTaaResolve). Its history ring gets the view without the term
+// too, so each past frame's jitter reads right whatever its convergence was.
+std::atomic<uint64_t> g_n_taa_dejitter{0}, g_n_taa_odd{0};
+using TaaResolve_t = void(__fastcall*)(void* ssaa, void* view, void* out, void* in, void* depth);
+TaaResolve_t o_taaResolve;
+void __fastcall hk_taaResolve(void* ssaa, void* view, void* out, void* in, void* depth) {
+  double ndc = g_eye_ndc;
+  if (ndc == 0 || !view || !g_depth_dejitter.load(std::memory_order_relaxed)) return o_taaResolve(ssaa, view, out, in, depth);
+  double keep = at<double>(view, kMViewClip20);
+  if (std::fabs(keep - ndc) > 0.05) {
+    g_n_taa_odd++;  // not this eye's view
+    return o_taaResolve(ssaa, view, out, in, depth);
+  }
+  at<double>(view, kMViewClip20) = keep - ndc;
+  o_taaResolve(ssaa, view, out, in, depth);
+  at<double>(view, kMViewClip20) = keep;
+  g_n_taa_dejitter++;
+}
+// Convergence can be in the projection without DLSS: the resolve that runs is the corrected one.
+bool taa_takes_projection() { return o_taaResolve && rglob<uint8_t>(kRvaTaaUseCs) != 0; }
 void dejitter_start() {
+  void* taa = reinterpret_cast<void*>(g_rimg.at(kRvaTaaResolve));
+  if (!sig_match(taa, kSigTaaResolve) ||
+      !hook_fn(taa, (void*)hk_taaResolve, (void**)&o_taaResolve, "TAA resolve (stereo: jitter per eye)")) {
+    o_taaResolve = nullptr;
+    TH_LOG("stereo: TAA resolve not matched: without DLSS each eye's inner edge has a black band");
+  }
   void* ud = reinterpret_cast<void*>(g_rimg.at(kRvaUpscaleDepth));
   void* bg = reinterpret_cast<void*>(g_rimg.at(kRvaBuildGraph));
   g_setProvider = reinterpret_cast<SetProvider_t>(module_export(kD3D, kExpSetProviderData, "stereo"));
@@ -1417,13 +1443,12 @@ void __fastcall hk_renderWorld(void* r, const void* view, void* a3, void* a4, vo
     return;
   }
   int w = rglob<int>(kRvaOutputSize), h = rglob<int>(kRvaOutputSize + 4);
-  // Convergence: by default a shift of each finished eye image (after TAA/DLSS, which would partly
-  // undo a projection shift; Torchbearer measured that), else in the projection.
-  // With frame generation the projection (its per-eye DLSS-G features are sized to the eye; an image
-  // shift would re-size them whenever the game's zoom moves the shift; measured equal, docs/stereo.md).
-  // Without DLSS there is nothing to generate from, and the game's TAA takes its jitter from the projection
-  // like the depth upscale (static, renderer+0x146a20): the image shift again.
-  bool shift_conv = p.conv_shift != 0 && !(g_fg_linked && (!g_dlss_on || *g_dlss_on));
+  // Convergence: in each eye's projection, so both eyes are rendered to their edges. The places that read
+  // the jitter back out of the projection are corrected (above). A shift of the finished eye images leaves
+  // `shift` black columns at each eye's inner edge; it is kept for comparison (convergence_shift, not with
+  // frame generation, whose per-eye features are sized to the eye) and for a TAA that can't be corrected.
+  bool dlss = !g_dlss_on || *g_dlss_on;
+  bool shift_conv = dlss ? p.conv_shift != 0 && !g_fg_linked : p.conv_shift != 0 || !taa_takes_projection();
   // Close-ups: everything below (both eyes, convergence, the UI) uses the limited separation. While it
   // eases, the previous cameras (eyestate) stay the ones the previous images were rendered with, so
   // history reprojects to where it really was; a step is a camera cut (limited_separation).
@@ -1787,7 +1812,7 @@ std::string status_json() {
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
            "\"cinematic\":%s,\"cinematic_why\":%d,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
            "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu,\"share\":%s,\"drawn\":[%llu,%llu],\"one_eye\":%llu,\"early\":%llu},"
-           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
+           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d,\"taa\":%llu,\"taa_odd\":%llu}}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
            g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_cine_why.load(), g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
            (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_snap.load(), (unsigned long long)g_n_depth_read.load(),
@@ -1800,7 +1825,8 @@ std::string status_json() {
            (unsigned long long)g_n_query_early.load(),
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
            (unsigned long long)g_n_dejitter_odd.load(), (unsigned long long)g_n_upscale.load(),
-           g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1);
+           g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1, (unsigned long long)g_n_taa_dejitter.load(),
+           (unsigned long long)g_n_taa_odd.load());
   std::string s = b;
   if (!s.empty() && s.back() == '}') s.pop_back(), s += cb;
   return s;

@@ -308,6 +308,10 @@ By eye, afterwards: the screenshots (two whole pictures), and that the save has 
 The script itself printed FAIL for points 1, 2 and 5. Those were its own bugs (an early closed pipe, CRLF line ends), fixed since; the
 verdict on those three comes from reading the run's log, and the fixed script hasn't been run again as a whole.
 
+**Still owed: main 020d4a1 against dccc9ff.** The 2026-12-29 check (r76, r77) read 66.8 -> 66.1 (2x), 49.4 -> 48.9 (6x) and
+79.8 -> 79.2 (off) rendered, but Quiver may have been compiling on the laptop, so it doesn't count. Run it again under the
+GPU lock while nothing compiles: `git checkout dccc9ff`, `BASE=020d4a1 tools/lab/core-check prepare`, then `run`.
+
 Frame rates, rendered / shown, one run each under the GPU lock:
 
 | Frame generation | main | merged |
