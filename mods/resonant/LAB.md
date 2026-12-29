@@ -217,7 +217,10 @@ minutes, but for the speed and flare tests.
 **Faults**
 
 1. **Lens flares only in the left half**, in d, e and f. With the eyes swapped they stay in the left half, so the first call gets them and
-   the second doesn't: an effect of the order. Control had the same (fixed on main: 332899a, ef0cfe5).
+   the second doesn't: an effect of the order. Control had the same (fixed on main: 332899a, ef0cfe5). **Fix 7f318ed, not run in the
+   game yet**: the flare's samples are emptied unless it was seen at the update before, and both eyes share that number
+   (static). The second eye now starts from the first one's state and uses its occlusion results. So a light that only the right eye
+   sees has no flare in either. To check: the bridge of the 27 h 37 min save, looking at the bright opening; `flares_again` counts up.
 2. **Extreme close-ups can't be looked at**: in one shot of the opening the face is shifted by about half a picture between the
    eyes. Aberrant has no limit like Control's `stereo.max_crossed`.
 
