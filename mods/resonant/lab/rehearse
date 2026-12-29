@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the session's steps for the next launch against stand-ins for quiver and ssh, in a throwaway home: no
 # rayblaster, no game. LOST=1: effects_once takes the depth away again; then `once` has to put it back and fail.
+# DROP=1: the connection goes away at the worst moments; nothing may fail for it, and no key may be sent twice.
 # HDR=1: only the 3840x2160 launch, whole and with each fault its checks are there for.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
@@ -15,7 +16,9 @@ sum=$(sha256sum <"$theirs/renderer.ini")
 touch "$inst/lab/runs/r1/aberrant.log"
 cat >"$t/.local/bin/ssh" <<'S'
 #!/usr/bin/env bash
-while [[ $1 == -* ]]; do shift 2; done; shift; cd "$HOME" && exec bash -c "$*"
+while [[ $1 == -* ]]; do shift 2; done; shift; 
+gone() { [[ $(date +%s) -lt $(cat "$HOME/drop" 2>/dev/null || echo 0) ]]; }
+cd "$HOME"; gone && exit 255; bash -c "$*"; rc=$?; gone && exit 255; exit $rc
 S
 printf '#!/bin/sh\necho "${FREE:-24000}"\n' >"$t/.local/bin/nvidia-smi"
 cat >"$t/.local/bin/quiver" <<'Q'
@@ -28,6 +31,8 @@ a = [x for x in sys.argv[1:]]
 if a[0] == "--machine": a = a[2:]
 if a[0] == "playing": print('{"connected":true,"playing":[]}'); sys.exit()
 a = a[1:]
+if sys.argv[1] == "--machine" and time.time() < float(open(home + "/drop").read() if os.path.exists(home + "/drop") else 0):
+    sys.exit("Error: lost the connection")
 def load(f, d):
     try: return json.load(open(home + "/" + f))
     except Exception: return d
@@ -42,7 +47,10 @@ elif a[0] == "down": open(home + "/down", "w")
 elif a[0] == "up": os.path.exists(home + "/down") and os.remove(home + "/down")
 elif a[0] == "edit": json.dump(load("edit", {}) | dict(x.split("=", 1) for x in a[2:]), open(home + "/edit", "w"))
 elif a[0] == "exec": sys.exit(bool(os.environ.get("NONTSYNC")))
+elif a[0] == "status": print('{"state":{"run":{"phase":"frame"}}}')
+elif a[0] == "key": open(home + "/keys", "a").write("k")
 elif a[0] == "launch":
+    open(log, "a").write("swapchain\n")
     import subprocess
     f = open("/dev/shm/wine-stand-in-fsync", "w") if os.environ.get("FSYNC") else open("/dev/ntsync")
     os.path.exists("/dev/shm/wine-stand-in-fsync") and os.remove("/dev/shm/wine-stand-in-fsync")
@@ -78,6 +86,9 @@ elif a[0] == "shot":
         if os.environ.get("BLACK") and conf("mode") != "off": im[:, 1920:] = 0
     Image.fromarray(np.clip(im + rng.normal(0, 2, im.shape), 0, 255).astype("uint8")).save(a[2], compress_level=1)
 json.dump(s, open(home + "/state", "w"))
+if os.path.exists(home + "/dropon") and open(home + "/dropon").read() == a[0] + "\n":  # it happened, but the answer is lost
+    os.remove(home + "/dropon"); open(home + "/drop", "w").write(str(int(time.time()) + 8))
+    if sys.argv[1] == "--machine": sys.exit("Error: lost the connection")
 Q
 chmod +x "$t"/.local/bin/*; export PATH=$t/.local/bin:$PATH
 (cd "$t/.cache/aberrant-guard" && exec -a "guard" sleep 600) & g=$!; echo $g >"$t/.cache/aberrant-guard/pid"
@@ -86,6 +97,20 @@ export OUT=$t/out; P=$here/session; rc=0
 want() { local w=$1; shift; echo "== ${*:-}"; "$P" "$@" 2>&1 | grep -vE '^\+|^tile|^config'; [[ ${PIPESTATUS[0]} == "$w" ]] || { echo "FAIL: expected exit code $w"; rc=1; }; }
 is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
 now() { sed -n "s/^$1 = //p" "$inst/install/aberrant.ini"; }
+drop() { echo $(($(date +%s) + $1)) >"$t/drop"; }  # gone for that many seconds
+if [[ -n ${DROP:-} ]]; then
+  export FULL=1; trap 'kill $g $(cat "$t/.cache/aberrant-guard/pid" "$t/game" 2>/dev/null) 2>/dev/null; rm -rf "$t"' EXIT
+  touch "$t/down"; drop 12; want 0 settings; grep -q '"m_ePTQuality": 0' "$inst/prefix/$at/renderer.ini" || { echo "FAIL: the lab's settings"; rc=1; }
+  rm "$t/down"; (sleep 4; drop 10) & want 0 once
+  drop 8; want 0 key w; is "$(cat "$t/keys")" k "one key, once connected"
+  echo key >"$t/dropon"; want 75 key w; is "$(cat "$t/keys")" kk "the key wasn't sent again"
+  echo shot >"$t/dropon"; want 0 speeds; is "$(ls "$OUT"/speeds/*.png | wc -l)" 72 "all pictures"
+  drop 10; want 0 mark x; want 0 check x
+  drop 60; PATIENCE=5 want 1 hdr; [[ ! -f $t/game ]] && echo "ok: nothing launched without an answer" || { echo FAIL; rc=1; }
+  rm "$t/drop"; echo launch >"$t/dropon"; want 0 hdr; is "$(grep -c swapchain "$inst/lab/runs/r1/aberrant.log")" 1 "launched once"
+  drop 60; sleep 8; p=$(cat "$t/.cache/aberrant-guard/pid"); kill -0 "$p" && echo "ok: the guard runs without the connection" || { echo "FAIL: guard"; rc=1; }
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
 if [[ -n ${HDR:-} ]]; then
   export FULL=1; lab=$inst/prefix/$at/renderer.ini
   game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }

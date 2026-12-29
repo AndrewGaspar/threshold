@@ -218,6 +218,10 @@ stand-ins for `quiver` and `ssh`; none has met the game. `P=mods/resonant/lab/se
 container has no `/dev/ntsync`, and the launch ends if the running game has it not open, or has fsync's files open (`sync_ok`). Earlier runs
 were on GE-Proton11-12-hypxr-aw2 with fsync off.
 
+**When the connection drops** (it does, for minutes): guard, game and `watch.py` are on rayblaster and go on; the guard takes the instance down by
+itself. `session` waits up to 7 minutes and asks again; a key, a camera move or a launch is not sent twice (exit code 75: look first). No answer to
+"does the person play" counts as yes. Rehearsed with `DROP=1 lab/rehearse`.
+
 **Right after it: `hdr`**, a launch of its own at 3840x2160 half side-by-side (the size the person's 3D display takes), under gamescope:
 
 1. `$P down`, then `$P hdr`: needs 16 GB of free graphics memory; gives the lab the person's settings at that size with HDR on.

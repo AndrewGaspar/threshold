@@ -29,13 +29,18 @@ now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped pre
 shots() {  # NAME COUNT SETTLE: NAME-00.png … as fast as the lab takes them, with their times, over one connection
   local n=$1 c=$2 settle=$3 t
   [[ -z ${DRY:-} ]] || { echo "+ $c shots $n" >&2; return 0; }
-  ssh -o BatchMode=yes $H "set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT
+  local try rc
+  for try in 1 2 3; do
+  "${SSH[@]}" "set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT
     export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER
     for i in \$(seq -w 0 $((c - 1))); do a=\$(date +%s.%N)
       quiver lab shot $I \"\$d/$n-\$i.png\" --settle $settle >/dev/null
       b=\$(date +%s.%N); echo \"$n-\$i.png \$(echo \"\$a \$b\" | awk '{printf \"%.3f\", (\$1+\$2)/2 % 100000}')\" >>\"\$d/$n.times\"; done
     [ \"${SMALL:-}\" ] && for f in \"\$d\"/*.png; do magick \"\$f\" -quality 95 \"jpg:\$f\"; done  # 5 MB each otherwise
-    tar -C \"\$d\" -c ." | tar -x -C "$DIR" || return 1
+    tar -C \"\$d\" -c ." </dev/null | tar -x -C "$DIR" 2>/dev/null; rc=("${PIPESTATUS[@]}")
+  ((rc[0] == 255)) || break; reach || return 1  # dropped: the whole series again
+  done
+  ((rc[0] == 0 && rc[1] == 0)) || return 1
   cat "$DIR/$n.times" >>"$DIR/times.txt"
 }
 defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5' '[stereo]convergence=4' '[stereo]swap_eyes=0' '[stereo]max_crossed=3' '[stereo]effects_once=0' '[trace]enabled=0'; }
@@ -124,8 +129,8 @@ print("%3s  %6.2f  %7.2f  %13.2f  %s (signal %d)" % (sys.argv[1], c["near_m"], c
     sleep 1
   done | tee "$OUT/closeup.txt" ;;
 settings)
-  ! quiver --machine $H lab list | grep -qE "^$I .* up " || { echo "take $I down first"; exit 1; }
-  run ssh -o BatchMode=yes $H "python3 -I - $I ${*:2}" <"$here/settings.py" ;;
+  have=$(DRY= L list 2>/dev/null) || exit 1; ! grep -qE "^$I .* up " <<<"$have" || { echo "take $I down first"; exit 1; }
+  S "python3 -I - $I ${*:2}" <"$here/settings.py" ;;
 once)
   ready; conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]effects_once=0'; sleep 1
   [[ -n ${DRY:-} ]] || n=$(log | grep -c 'effects: command')
@@ -147,7 +152,10 @@ one-eye | record)
   for ((s = 0; s < 40; s++)); do sleep 2; S "tail -1 $G/watch.log" 2>/dev/null | grep '^end' && break; done; "$0" fetch one-eye ;;
 fetch)
   d=$OUT/${2:?name}; rm -rf "${OUT:?}/$2"; mkdir -p "$d"
-  run ssh -o BatchMode=yes $H "cd $G && tar -c out watch.log && rm -rf out" | tar -x -C "$d"; [[ -n ${DRY:-} ]] || grep -vE '^ *[0-9.]+ near' "$d/watch.log" ;;
+  [[ -n ${DRY:-} ]] || for try in 1 2 3; do  # deleted there only once it is here
+    "${SSH[@]}" "cd $G && tar -c out watch.log" </dev/null | tar -x -C "$d" && [[ ${PIPESTATUS[0]} == 0 ]] && S "rm -rf $G/out" && break; reach || exit 1
+  done
+  [[ -n ${DRY:-} ]] || grep -vE '^ *[0-9.]+ near' "$d/watch.log" ;;
 lock)
   ready; L click $I .5 .5 --button 2
   for i in 1 2 3; do state | python3 -I -c 'import json,sys;c=json.load(sys.stdin)["pair"]["closeup"];print({k:c[k] for k in ("near_m","asked_percent","separation_mm")})'; sleep .7; done
@@ -155,20 +163,20 @@ lock)
 full)
   modcopy "$OUT/mod-full" mode=sbs output=sbs
   relaunch display=1920x1080@60+hyprland env.PROTON_ENABLE_WAYLAND=1 env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN=1
-  L launch $I --mod "$OUT/mod-full" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  launch --mod "$OUT/mod-full" --wait frame --timeout 120 || { log | tail -30; exit 1; }
   L shot $I "$OUT/full.png" --settle 2; log | grep -aE 'swapchain|stereo:|hyprland:'
   [[ -n ${DRY:-} ]] || log | grep -qE 'swapchain .*3840x1080' || { echo "BAD: the swapchain isn't 3840 wide"; exit 1; }
   echo "now into the world (a look before each key), then: $0 mark full; walk a little; $0 check full" ;;
 hdr)  # [sdr]: the size the person's 3D display takes; sdr: the same without HDR, to tell the two causes apart
   how=${2:-hdr}; [[ $how == hdr || $how == sdr ]] || exit 2
-  free=$(ssh -o BatchMode=yes $H nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits)
+  free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits)
   echo "free graphics memory: $free MiB"; (( ${free:-0} >= 16000 )) || { echo "too little for two eyes at 3840x2160: not started"; exit 1; }
   "$0" unwatch 2>/dev/null; person_plays && exit 1
   L down $I
   if [[ $how == hdr ]]; then "$0" settings 3840x2160 hdr; else "$0" settings 3840x2160; fi || exit 1
   L edit $I display=3840x2160@60 "display.hdr=$([[ $how == hdr ]] && echo on || echo off)" sight=on || exit 1
   "$0" make && "$0" watch "${MINUTES:-20}" || exit 1
-  ready; L launch $I --mod "$MOD" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  ready; launch --mod "$MOD" --wait frame --timeout 180 || { log | tail -30; exit 1; }
   sync_ok || abort "not on ntsync"
   L hdr $I; log | grep -aE 'swapchain|game build'
   echo "into the world (a look before each key), then: $0 hdr-check $how; later $0 restore" ;;
@@ -186,19 +194,19 @@ ok = d["hdr"] > 0 and not d["gamma"] + d["colour"] if sys.argv[3] == "hdr" else 
 print("drawn", d, "ok" if ok else f"BAD: not the way {sys.argv[3]} is drawn")
 sys.exit(not ok)
 PY
-  ssh -o BatchMode=yes $H nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
+  S nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
   [[ $rc == 0 ]] && echo "$how at 3840x2160: ok by the numbers, look at the pictures" || echo "$how at 3840x2160: FAILED, see above"; exit $rc ;;
 perf)
   # Everything the game shows must be the same for each variant: stand still, no trace, no cap below the result.
   ready; conf '[trace]enabled=0'
-  [[ -n ${DRY:-} ]] || quiver --machine $H lab show $I | grep -qi 'sight' || { echo "needs sight=on (relaunch: $0 perf-launch)"; exit 1; }
+  [[ -n ${DRY:-} ]] || L show $I | grep -qi 'sight' || { echo "needs sight=on (relaunch: $0 perf-launch)"; exit 1; }
   v='install:aberrant.ini:[stereo]'
   L bench $I --gpu --frames --power --rounds 5 --settle 6 --window 20 --samples 0 --out "$OUT/perf" \
     --variant off="${v}mode=off" --variant 3d="${v}mode=sbs;${v}stage=e" --variant 3d-f="${v}mode=sbs;${v}stage=f"
   defaults ;;
 perf-launch)
   relaunch display=1920x1080@240 sight=on
-  L launch $I --mod "$MOD" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  launch --mod "$MOD" --wait frame --timeout 120 || { log | tail -30; exit 1; }
   echo "vertical sync and frame limit off in the game's menu, go into the world, stand still, then: $0 perf" ;;
 restore)
   L down $I; L edit $I display=1920x1080@60 display.hdr=off sight=off env.PROTON_ENABLE_WAYLAND= env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN= ;;
