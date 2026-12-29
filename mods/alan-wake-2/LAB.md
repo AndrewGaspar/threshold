@@ -254,3 +254,22 @@ The watchdog's second report stopped short because the module lookup blocked, wh
 `fdwatch.log` names the code that closed it. If it freezes with nothing in the log, the descriptor theory is wrong and `lab/slot freeze` gives the game's stacks (`lab/stacks`; run 2's `bt all` never reached the game). If it
 doesn't freeze, repeat once: the watcher changes timing. To narrow it down by parts, `MOD=build/variants/{bare,nohooks,nowatchdog} lab/slot run0` launches a DLL that only forwards, one without swapchain hooks, or one
 without the watchdog (local builds, not in the repo).
+
+**What else differed in run 3** [lab events, lab source, file times]
+
+- **Runs 1 and 2 were each the first launch in a fresh container. Run 3 was the second launch in run 2's.** Not controlled for; the bisect starts a fresh container every time.
+- Same as run 2: DLL override (`dxgi=n,b`), environment (both come from the instance's settings, mod or not), Proton, and the vkd3d and driver caches (last written during run 1). So a cache warmed by run 2 isn't visible in the files.
+- Missing: the mod folder's files (`dxgi.dll`, the ini), and with them the mod SDK connection.
+
+**Fallback if the watcher is inconclusive: a bisect** (`lab/diag`, diagnostic builds only, never shipped)
+
+    lab/slot watch off; lab/diag/build        # variants into build/variants; switches come from parts-off.patch
+    lab/diag/bisect next                      # the next test and why
+    lab/diag/bisect start                     # fresh container, launch; then the menus by `slot key`, looking at each shot
+    lab/diag/bisect world                     # Space, 90 s, verdict, down
+
+`TH_DIAG_OFF` turns off `sdk`, `lab`, `config`, `watchdog`, `dxgi`, or `all`. First test: all off. If that freezes: no mod in a fresh container, a DLL that only forwards, DXVK's own dxgi.dll in the game folder, a mod folder
+without a DLL. If it runs: all on, then halves. One frozen run counts, clean needs two. A launch takes about 4 minutes (95 s of it menus and loading, 90 s in the world); 2 to 11 launches in the simulations.
+Two clean runs still miss a freeze that happens half the time in one case of four.
+
+Tested offline: the decision logic against 12 simulated causes, the verdict on run 2's and 3's captures, and `sdk`, `lab`, `config` off under Wine. Not run: `watchdog` and `dxgi` off (the Wine test has no swapchain), and the scripts against the lab.

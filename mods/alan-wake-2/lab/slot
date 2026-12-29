@@ -13,6 +13,7 @@
 #   slot watch on|off           before run0: preload lab/fdwatch.c, which names who closed a descriptor
 #                               that Wine still used. slot fds prints what it found
 #   slot stop                   take the instance down, collect the log
+# MOD=DIR or MOD=none before run0 picks another mod folder, or none. diag/bisect drives these for the freeze.
 # The guard runs from `up` to `stop`: a GPU fault in the kernel journal, or a game of the person's
 # starting, takes our instance down at once and leaves $OUT/ABORT; every later step then refuses.
 set -euo pipefail
@@ -82,8 +83,9 @@ guard)
   done ;;
 run0)
   live; idle; [[ -e $OUT/guard.pid ]] || { echo "run 'up' first"; exit 1; }
-  Q edit $I net=quiver-only | tail -1
-  say "launch"; Q launch $I ${MOD:+--mod "$MOD"} --wait frame --timeout 120 | tail -3; say "frame"
+  Q edit $I net=quiver-only env.TH_DIAG_OFF="${DIAG_OFF:-}" | tail -1
+  if [[ ${MOD:-} == none ]]; then m=(--no-mod); elif [[ -n ${MOD:-} ]]; then m=(--mod "$MOD"); else m=(); fi
+  say "launch"; Q launch $I "${m[@]}" --wait frame --timeout 120 | tail -3; say "frame"
   shot run0 3; d=$(log); say "log folder: $d"; cat "$d/overlap.log" || echo "NO overlap.log: the proxy didn't load"
   grep -m2 'vkd3d-proton - build' "$d/game.log" || echo "no vkd3d build line"
   R <<S
@@ -108,6 +110,7 @@ watch)
 fds)
   R <<<"cd ~/Games/quiver-lab/instances/$I/lab && cat fdwatch.log; d=\$(ls -dt runs/r* | head -1); grep -H 'wine client error' \$d/game.log" >"$OUT/fdwatch.log" 2>&1 || true
   tail -60 "$OUT/fdwatch.log" ;;
+shot)  shot "${2:-shot}" 1 ;;
 key)   live; Q key $I "$2"; shot "key-$(date +%H%M%S)" 2 ;;
 trace)
   live; Q set $I 'install:overlap.ini:[trace]enabled=1' --wait | tail -1; sleep 15

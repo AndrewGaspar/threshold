@@ -1,0 +1,76 @@
+--- a/src/core/config.cpp
++++ b/src/core/config.cpp
+@@ -12,4 +12,5 @@
+ #include <vector>
+ 
++#include "core/lab.h"
+ #include "core/log.h"
+ #include "core/module.h"
+@@ -125,5 +126,5 @@
+   file_mtime(&g_mtime);
+   reload(true);
+-  CloseHandle(CreateThread(nullptr, 0, poll_thread, nullptr, 0, nullptr));
++  if (!diag_off("config")) CloseHandle(CreateThread(nullptr, 0, poll_thread, nullptr, 0, nullptr));
+ }
+ 
+--- a/src/core/lab.cpp
++++ b/src/core/lab.cpp
+@@ -159,5 +159,17 @@
+ }
+ 
++bool diag_off(const char* part) {
++  static const std::string off = [] {
++    char v[256];
++    DWORD k = GetEnvironmentVariableA("TH_DIAG_OFF", v, sizeof v);
++    std::string s = k && k < sizeof v ? std::string(v, k) : "";
++    TH_LOG("DIAGNOSTIC BUILD, not for use: parts off: %s", s.empty() ? "(none)" : s.c_str());
++    return "," + s + ",";
++  }();
++  return off == ",all," || off.find("," + std::string(part) + ",") != std::string::npos;
++}
++
+ void lab_init() {
++  if (diag_off("lab")) return;
+   wchar_t buf[MAX_PATH];
+   DWORD n = GetEnvironmentVariableW(L"QUIVER_LAB", buf, MAX_PATH);
+--- a/src/core/lab.h
++++ b/src/core/lab.h
+@@ -12,4 +12,6 @@
+ void lab_init();
+ bool lab_active();
++// Diagnostic build only: true if TH_DIAG_OFF (a comma list, or "all") names this part.
++bool diag_off(const char* part);
+ void lab_state(const std::string& state, const std::vector<std::string>& kv = {});
+ 
+--- a/src/core/present.cpp
++++ b/src/core/present.cpp
+@@ -186,5 +186,5 @@
+     lab_state("running", {"frame=1"});
+     g_present_tid = GetCurrentThreadId();
+-    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { watchdog(); return 0; }, nullptr, 0, nullptr));
++    if (!diag_off("watchdog")) CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { watchdog(); return 0; }, nullptr, 0, nullptr));
+     lab_verb("stall", [](const std::vector<std::string>& a, bool& ok) -> std::string {
+       g_test_stall_ms = a.empty() ? 7000 : DWORD(atoi(a[0].c_str()));
+--- a/src/core/quiver.cpp
++++ b/src/core/quiver.cpp
+@@ -12,4 +12,5 @@
+ 
+ #include "core/config.h"
++#include "core/lab.h"
+ #include "core/log.h"
+ #include "core/product.h"
+@@ -53,4 +54,5 @@
+ 
+ void quiver_init() {
++  if (diag_off("sdk")) return;
+   g_q = quiver_open(TH_ID, nullptr, 0);
+   quiver_on_values_cb(g_q, on_values, nullptr);
+--- a/src/proxy.cpp
++++ b/src/proxy.cpp
+@@ -64,5 +64,5 @@
+ 
+ void hook_factory(HRESULT hr, REFIID riid, void** out) {
+-  if (FAILED(hr) || !out || !*out) return;
++  if (th::diag_off("dxgi") || FAILED(hr) || !out || !*out) return;
+   IUnknown* u = static_cast<IUnknown*>(*out);
+   IDXGIFactory* f = nullptr;
