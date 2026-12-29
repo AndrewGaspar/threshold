@@ -368,9 +368,107 @@ struct FlareState {
   uint64_t ring, fade;
   uint32_t seen;
   float left = 0;  // its brightness in the left eye (flare_level)
+  void* q[2] = {};         // its queries, visible and total
+  uint32_t pixels[2] = {};  // what both eyes read from them this pair
+  bool share = false;
+  std::string note;  // for the log: each eye's own visible/total
 };
+
+// Which eye a flare's occlusion query was drawn for, and what each eye last saw (engine.h kRvaQueryPoll). The
+// engine keeps one result per query, from whichever eye's render drew it last: it could change between the
+// two eyes, and stand for one eye only for as long as the timing lets that eye always draw. In a pair the eyes take
+// turns to draw, and both read the result of the eye that sees more of the light, so a flare that only one eye sees
+// (at the picture's edge, past a near object) shows in both and one that neither sees in none.
+using QueryPoll_t = bool(__fastcall*)(void* q);
+QueryPoll_t o_queryPoll;
+std::atomic<bool> g_flare_share{true};  // stereo.flare_share (dev, live)
+struct FlareQuery {
+  void* q;
+  uint64_t used;         // the last pair whose flares had it
+  int drawn_by = 0;      // whose result is in flight: 1 left, 2 right, 0 mono or unknown (counts for both)
+  int last = 0;          // the eye that had the last turn
+  uint64_t waiting = 0;  // the pair since which the other eye's turn is awaited
+  struct {
+    uint32_t pixels = 0;
+    uint64_t pair = 0;
+    bool ok = false;
+  } eye[2];
+};
+std::mutex g_fqmu;  // the poll may run on a job thread
+std::vector<FlareQuery> g_flare_queries;
+std::atomic<uint64_t> g_n_flare_drawn[2], g_n_flare_one_eye{0};
+constexpr uint64_t kFlareResultPairs = 16;  // an eye's result older than this is not used
+FlareQuery* flare_query(void* q) {  // g_fqmu held
+  for (auto& e : g_flare_queries)
+    if (e.q == q) return &e;
+  return nullptr;
+}
+bool __fastcall hk_queryPoll(void* q) {
+  if (!g_flare_share.load(std::memory_order_relaxed)) return o_queryPoll(q);
+  std::lock_guard lk(g_fqmu);
+  FlareQuery* e = flare_query(q);
+  if (!e) return o_queryPoll(q);
+  int ph = g_vis_phase.load(std::memory_order_relaxed);
+  bool eye = ph == 1 || ph == 2;
+  // The other eye's turn, unless it has not come for it (never a query that nobody draws).
+  bool turn = !eye || e->last != ph || (e->waiting && g_pair_seq - e->waiting > 2);
+  bool was = at<uint8_t>(q, kQueryInFlight) != 0;
+  if (!was && !turn) {
+    if (!e->waiting) e->waiting = g_pair_seq;
+    return false;
+  }
+  bool draw = o_queryPoll(q);
+  if (was && (draw || !at<uint8_t>(q, kQueryInFlight))) {
+    if (at<uint8_t>(q, kQueryHasResult))
+      for (int k = 0; k < 2; k++)
+        if (!e->drawn_by || e->drawn_by == k + 1) e->eye[k] = {at<uint32_t>(q, kQueryPixels), g_pair_seq, true};
+    e->drawn_by = 0;
+  }
+  if (draw && !turn) {
+    at<uint8_t>(q, kQueryInFlight) = 0;
+    if (!e->waiting) e->waiting = g_pair_seq;
+    return false;
+  }
+  if (draw) e->drawn_by = eye ? ph : 0;
+  // A turn is also over when the engine does not draw (its box crosses the near plane).
+  if (eye && turn && (draw || !at<uint8_t>(q, kQueryInFlight))) {
+    e->last = ph;
+    e->waiting = 0;
+    if (draw) g_n_flare_drawn[ph - 1]++;
+  }
+  return draw;
+}
+// Left eye's call: what both eyes will read for this flare. The eye with more visible pixels, then the one with more
+// in all; without a recent result, what the engine has now.
+void flare_choose(uint8_t* f, FlareState& s) {
+  std::lock_guard lk(g_fqmu);
+  FlareQuery* e[2];
+  for (int i = 0; i < 2; i++) {
+    s.q[i] = at<void*>(f, i ? kFlareQueryTotal : kFlareQueryVisible);
+    if (!s.q[i]) return;
+    if (!flare_query(s.q[i])) g_flare_queries.push_back({s.q[i], g_pair_seq});
+  }
+  int64_t n[2][2];  // [query][eye], -1 = no recent result
+  for (int i = 0; i < 2; i++) {
+    e[i] = flare_query(s.q[i]);
+    e[i]->used = g_pair_seq;
+    for (int k = 0; k < 2; k++)
+      n[i][k] = e[i]->eye[k].ok && g_pair_seq - e[i]->eye[k].pair <= kFlareResultPairs ? int64_t(e[i]->eye[k].pixels) : -1;
+  }
+  int k = n[0][1] > n[0][0] || (n[0][1] == n[0][0] && n[1][1] > n[1][0]) ? 1 : 0;
+  for (int i = 0; i < 2; i++) {
+    int64_t v = n[i][k] >= 0 ? n[i][k] : n[i][1 - k];
+    s.pixels[i] = v >= 0 ? uint32_t(v) : at<uint32_t>(s.q[i], kQueryPixels);
+  }
+  s.share = true;
+  if (n[0][k] > 0 && n[0][1 - k] == 0) g_n_flare_one_eye++;
+  char b[96];
+  snprintf(b, sizeof b, "%lld/%lld|%lld/%lld", (long long)n[0][0], (long long)n[1][0], (long long)n[0][1], (long long)n[1][1]);
+  s.note = b;
+}
 // What the engine draws a flare with, apart from its shape: the mean of its visibility samples times
-// the smoothed fade (static, 0x21cac0). For `stereo flares N` (dev): N pairs, per flare and eye, to the log.
+// the smoothed fade (static, 0x21cac0). For `stereo flares N` (dev): N pairs, per flare and eye, to the log,
+// with each eye's own visible/total pixels (left|right, -1: no recent result).
 float flare_level(uint8_t* f) {
   int n = at<int>(f, kFlareRing + 4);
   const float* v = at<const float*>(f, kFlareSamples);
@@ -396,9 +494,15 @@ void __fastcall hk_flareEngine(void* eng, void* a2, void* list) {
   if (ph == 1) {
     g_flare_saved.clear();
     g_flare_pair = g_pair_seq;
+    bool share = o_queryPoll && g_flare_share.load(std::memory_order_relaxed);
+    {
+      std::lock_guard lk(g_fqmu);
+      std::erase_if(g_flare_queries, [&](const FlareQuery& e) { return !share || g_pair_seq - e.used > 64; });
+    }
     for (uint32_t i = 0; i < l.count; i++) {
       uint8_t* f = l.data[i];
       g_flare_saved.push_back({f, at<uint64_t>(f, kFlareRing), at<uint64_t>(f, kFlareFade), at<uint32_t>(f, kFlareSeen)});
+      if (share) flare_choose(f, g_flare_saved.back());
     }
   } else if (ph == 2 && g_flare_pair == g_pair_seq && g_flare_replay.load(std::memory_order_relaxed)) {
     // Only flares in this render's own list are touched (a saved pointer is compared, not followed).
@@ -414,7 +518,27 @@ void __fastcall hk_flareEngine(void* eng, void* a2, void* list) {
       }
     }
   }
+  // Both eyes read the chosen results; the engine's own are put back after the call (unless a poll wrote a new one).
+  struct Put {
+    void* q;
+    uint32_t was, use;
+  };
+  static std::vector<Put> put;  // renderer thread
+  put.clear();
+  if (ph && g_flare_pair == g_pair_seq)
+    for (uint32_t i = 0; i < l.count; i++)
+      for (const auto& s : g_flare_saved) {
+        if (s.flare != l.data[i]) continue;
+        for (int k = 0; s.share && k < 2; k++) {
+          if (at<void*>(s.flare, k ? kFlareQueryTotal : kFlareQueryVisible) != s.q[k]) continue;
+          put.push_back({s.q[k], at<uint32_t>(s.q[k], kQueryPixels), s.pixels[k]});
+          at<uint32_t>(s.q[k], kQueryPixels) = s.pixels[k];
+        }
+        break;
+      }
   o_flareEngine(eng, a2, list);
+  for (size_t i = put.size(); i-- > 0;)
+    if (at<uint32_t>(put[i].q, kQueryPixels) == put[i].use) at<uint32_t>(put[i].q, kQueryPixels) = put[i].was;
   if (ph == 0 || g_flare_log.load(std::memory_order_relaxed) <= 0) return;
   std::string line;
   for (uint32_t i = 0; i < l.count; i++) {
@@ -423,8 +547,8 @@ void __fastcall hk_flareEngine(void* eng, void* a2, void* list) {
       if (s.flare != l.data[i]) continue;
       if (ph == 1) s.left = v;
       else if (v > 0 || s.left > 0) {
-        char b[64];
-        snprintf(b, sizeof b, " %p %.4f %.4f", s.flare, s.left, v);
+        char b[160];
+        snprintf(b, sizeof b, " %p %.4f %.4f %s", s.flare, s.left, v, s.note.empty() ? "-" : s.note.c_str());
         line += b;
       }
       break;
@@ -1620,11 +1744,11 @@ std::string status_json() {
            (unsigned long long)present_frame(), hypr_display_stereo(), gpu_status().c_str(),
            eyestate_status().c_str(), window_status().c_str(), (unsigned long long)g_n_pause_sbs.load(),
            ui_status().c_str());
-  char cb[1024];
+  char cb[1536];
   snprintf(cb, sizeof cb,
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
            "\"cinematic\":%s,\"cinematic_why\":%d,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
-           "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu},"
+           "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu,\"share\":%s,\"drawn\":[%llu,%llu],\"one_eye\":%llu},"
            "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
            g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_cine_why.load(), g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
@@ -1633,6 +1757,8 @@ std::string status_json() {
            o_flareEngine && g_flare_replay.load() ? "true" : "false", (unsigned long long)g_n_flares[0].load(),
            (unsigned long long)g_n_flares[1].load(), (unsigned long long)g_n_flares[2].load(),
            (unsigned long long)g_n_flare_replays.load(),
+           o_queryPoll && g_flare_share.load() ? "true" : "false", (unsigned long long)g_n_flare_drawn[0].load(),
+           (unsigned long long)g_n_flare_drawn[1].load(), (unsigned long long)g_n_flare_one_eye.load(),
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
            (unsigned long long)g_n_dejitter_odd.load(), (unsigned long long)g_n_upscale.load(),
            g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1);
@@ -1799,6 +1925,8 @@ void stereo_register() {
       g_gfx_eye_view = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.gfxgraph_replay") {
       g_gfx_replay = !(v == "0" || v == "false" || v == "off");
+    } else if (id == "stereo.flare_share") {
+      g_flare_share = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.flare_replay") {
       g_flare_replay = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.load_mono") {
@@ -1968,6 +2096,10 @@ void stereo_start() {
       !sig_match(fe, kSigFlareEngine) ||
       !hook_fn(fe, (void*)hk_flareEngine, (void**)&o_flareEngine, "FlareEngine (stereo: lens flares in both eyes)"))
     TH_LOG("stereo: flare engine not matched or hooked: lens flares in the left eye only");
+  else if (void* qp = reinterpret_cast<void*>(g_rimg.at(kRvaQueryPoll));
+           !sig_match(qp, kSigQueryPoll) ||
+           !hook_fn(qp, (void*)hk_queryPoll, (void**)&o_queryPoll, "occlusion query poll (stereo: one flare visibility per pair)"))
+    TH_LOG("stereo: occlusion query poll not matched or hooked: a flare may differ between the eyes for single pairs");
   if (HMODULE crt = GetModuleHandleW(L"ucrtbase.dll")) {
     void* r = (void*)GetProcAddress(crt, "rand");
     if (!r || !hook_fn(r, (void*)hk_rand, (void**)&o_rand, "ucrtbase!rand"))
