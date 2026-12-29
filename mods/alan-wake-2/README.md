@@ -1,0 +1,35 @@
+# Overlap: stereoscopic 3D for Alan Wake II
+
+First test version (0.1.6), for the Epic version of the game (build 1.2.11; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
+
+## Before the first start
+
+In the game's display settings:
+
+- **DLSS on** as the upscaler, any quality.
+- **Off:** ray tracing, path tracing, Ray Reconstruction, frame generation. With any of them on you get the normal picture twice, without depth.
+
+Then set **3D mode** to *Side by side* on the mod's Options page in Quiver. It works while the game runs. Your display has to be in half side-by-side mode.
+
+## Options
+
+| Option | Default | |
+|---|---|---|
+| 3D mode | Off | Side by side = 3D |
+| Output | Half side-by-side | Full is twice as wide and untested; read at launch |
+| Eye separation | 32.5 mm | Per eye. Less = flatter and easier on the eyes |
+| Screen distance | 4 m | Nearer things come out of the screen, farther ones lie behind it |
+| Close-up limit | 3 % | When a face or object comes closer than that, the whole picture gets less depth until it fits. 0 = no limit |
+| Swap eyes | Off | If near and far look the wrong way round |
+
+If something in the picture looks wrong, change *Side-by-side test stage* on the Development page from f to e: that is the older, simpler way, with distortion, lamp glow and lens flares in one eye only.
+
+## Known limits
+
+- About twice the work for the graphics card. How many frames per second that costs hasn't been measured.
+- No 3D with ray tracing, path tracing, Ray Reconstruction or frame generation.
+- Menus, the loading screen and prerendered videos are flat, the same in both halves.
+- The mouse pointer in the menus belongs to the full-width picture: it isn't where the squeezed entry is. The keyboard or a controller is easier.
+- Some effects may play too fast (not decided yet).
+- Conversations and the depth-of-field blur in 3D haven't been checked yet.
+- `overlap.log` in the game's folder says why there is no 3D, if there isn't.

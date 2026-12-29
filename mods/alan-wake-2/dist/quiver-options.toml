@@ -1,7 +1,7 @@
 format = 1
 surface = "overlap"
 title = "Overlap"
-help = "Alan Wake II: stereoscopic 3D (first test version). Distortion and lamp glow are still in one eye only."
+help = "Alan Wake II: stereoscopic 3D (first test version). Turn DLSS on, and ray tracing, path tracing, Ray Reconstruction and frame generation off."
 
 [match]
 files = ["overlap.ini"]
@@ -56,10 +56,10 @@ values = [
   { value = "b", label = "b: each eye's DLSS history" },
   { value = "c", label = "c: each eye's camera" },
   { value = "d", label = "d: each eye's shadow and fog light history" },
-  { value = "e", label = "e: both eyes side by side (default)" },
-  { value = "f", label = "f: distortion, glow and lens flares in both (untested)" },
+  { value = "e", label = "e: both eyes side by side; distortion, glow and lens flares in one" },
+  { value = "f", label = "f: distortion, glow and lens flares in both (default)" },
 ]
-default = "e"
+default = "f"
 level = "debug"
 apply = "live"
 
@@ -89,7 +89,7 @@ apply = "live"
 [option."stereo.max_crossed"]
 type = "float"
 label = "Close-up limit"
-help = "How far things may come out of the screen, in percent of its width. When something comes closer, the whole picture gets less depth until it fits (not tested yet)."
+help = "How far things may come out of the screen, in percent of its width. When something comes closer, the whole picture gets less depth until it fits."
 min = 0
 max = 10
 step = 0.5
@@ -101,7 +101,7 @@ apply = "live"
 [option."stereo.effects_once"]
 type = "bool"
 label = "Effects take one step per frame"
-help = "For test stage f; not tested yet. On, an effect or the depth may be lost. Off: the second eye repeats every step of an effect's simulation, which plays it at double speed."
+help = "For stage f. Off: the second eye repeats every step of an effect's simulation, which may play it too fast. On: one step, little tested."
 default = false
 level = "debug"
 apply = "live"

@@ -126,7 +126,7 @@ void report_eye(const void* ri, const uint8_t* game, const Options& o, int eye) 
 // ---- both eyes in one frame
 
 Pair g_pair;
-std::atomic<bool> g_pair_ready{false}, g_effects_once{false};
+std::atomic<bool> g_pair_tried{false}, g_pair_ready{false}, g_effects_once{false};
 constexpr int kShown = -1;  // the eye rendered last, which gets the HUD: the left one
 std::atomic<char> g_stage{kDefaultStage};
 
@@ -153,6 +153,7 @@ std::string refusal(const void* ri, char stage) {
     std::lock_guard lk(g_mu);
     if (!g_tripped.empty()) return g_tripped;
   }
+  if (!g_pair_tried) return "getting ready";
   if (!g_pair_ready) return "a function it needs wasn't recognised";
   if (stage == '0') return "stage 0";
   if (std::string why = settings_refusal(ri, stage); !why.empty()) return why;
@@ -451,6 +452,7 @@ void prepare_pair() {
     g_roll = reinterpret_cast<decltype(g_roll)>(function(rva::kRollCamera));
     g_pair_ready = g_join && g_roll &&
                    install(rva::kStorePrevious, reinterpret_cast<void*>(store_hook), reinterpret_cast<void**>(&o_store));
+    g_pair_tried = true;
     TH_LOG("overlap: both eyes in one frame: %s", g_pair_ready ? "ready" : "not possible with this game");
   });
 }

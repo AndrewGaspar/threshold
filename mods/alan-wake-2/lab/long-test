@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Rehearses `long` on this machine with stand-ins for slot and quiver: the order of the steps, and that each one stops when it must.
+set -uo pipefail
+L=$(cd "$(dirname "$0")" && pwd); W=$(cd "$L/../../.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; fails=0; mkdir -p "$T/bin" "$T/out" "$T/rayblaster/r1"
+ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); sed 's/^/      /' "$T/o"; fi; }
+cat >"$T/slot" <<'S'
+#!/usr/bin/env bash
+echo "slot $*" >>"$T/calls"
+case $1 in
+check) echo "[1] person's game: $(cat "$T/person")"; echo "exe: the known build"; echo "proton: right"; echo "instance: $(cat "$T/inst")";;
+live) [[ ! -e $T/abort ]] || { echo "ABORTED: test"; exit 1; };;
+run0|sync) echo "NOFSYNC=[${NOFSYNC-unset}] SYNC=$SYNC $INSTANCE $PROTON $RELEASE" >>"$T/calls"; [[ ! -e $T/fsync ]];;
+esac
+S
+cat >"$T/bin/quiver" <<'S'
+#!/usr/bin/env bash
+shift 2; echo "$*" >>"$T/calls"
+case "$*" in "lab exec"*) [[ ! -e $T/nodev ]];; "lab logs"*) echo "$T/rayblaster/r1/overlap.log";; "lab shot"*) echo x >"$4";; esac
+S
+chmod +x "$T/slot" "$T/bin/quiver"; export T PATH=$T/bin:$PATH OUT=$T/out SLOT=$T/slot TICK=0 RELEASE=${RELEASE:?the build to rehearse}
+reset() { rm -f "$T"/{abort,fsync,nodev} "$T/out/sync.txt"; : >"$T/calls"; echo none >"$T/person"; echo "not made yet" >"$T/inst"; }
+run() { (cd "$W" && "$L/long" "$@") >"$T/o" 2>&1; }
+seq_() { grep -oE "^(slot [a-z0-9]+|lab (exec|key|click|shot|mouse|set))" "$T/calls" | uniq | paste -sd,; }
+
+reset; run start; r=$?; ok "start: the steps in order" '((r == 0)) && [[ $(seq_) == "slot check,slot create,slot up,lab exec,slot run0" ]] && grep -q "ntsync" "$T/out/sync.txt"'
+ok "start: ntsync asked for, fsync not turned off, the person's Proton" 'grep -q "NOFSYNC=\[\] SYNC=ntsync overlap-long GE-Proton11-12-hypxr-aw2 $RELEASE" "$T/calls"'
+reset; echo exists >"$T/inst"; run start; ok "start: an instance that is there is kept" '! grep -q "slot create" "$T/calls"'
+reset; echo "Some Game" >"$T/person"; run start; r=$?; ok "start: not while the person plays" '((r != 0)) && [[ $(seq_) == "slot check" ]]'
+reset; touch "$T/nodev"; run start; r=$?; ok "start: no /dev/ntsync, no launch" '((r != 0)) && grep -q "slot stop" "$T/calls" && ! grep -q "slot run0" "$T/calls"'
+reset; touch "$T/fsync"; run start; r=$?; ok "start: another wait method is said" '((r != 0)) && grep -q STOP "$T/o" && [[ ! -e $T/out/sync.txt ]]'
+lg=$T/rayblaster/r1/overlap.log
+sed -nE 's/^(mode|output|separation|convergence|max_crossed|swap_eyes|stage|effects_once) = (.*)/[    0.002   532]   stereo.\1 = \2/p' "$W/build/release/$RELEASE/overlap.ini" >"$lg"; echo "[  9.0   5]   stereo.mode = sbs" >>"$lg"
+reset; run on; r=$?; ok "on: the shipped settings, no stage given" '((r == 0)) && grep -qx "slot on3d" "$T/calls" && grep -q "stage = f" "$T/o" && grep -q "effects_once = 0" "$T/o" && grep -q "max_crossed = 3" "$T/o"'
+echo "[ 10.0   5]   stereo.max_crossed = 0" >>"$lg"; run on; r=$?; ok "on: a setting that isn't as shipped is said" '((r != 0)) && grep -q "max_crossed is 0, ships 3" "$T/o"'
+reset; run ask; ok "ask: asks, and doesn't confirm" '[[ $(seq_) == "slot live,lab key,lab click,lab shot" ]] && ! grep -q Return "$T/calls" && [[ -s $OUT/ask.png ]]'
+reset; run scene; ok "scene: confirms, starts, reports" 'grep -q "Return" "$T/calls" && grep -q "space" "$T/calls" && grep -q "NO SCENE" "$T/o"'
+reset; run walk 1; ok "walk: moves, then asks for the wait method again" 'grep -q "lab key --hold" "$T/calls" && [[ $(tail -2 "$T/calls" | head -1) == "slot sync ntsync" ]] && grep -q "after walking" "$T/out/sync.txt"'
+reset; touch "$T/abort"; run walk 1; r=$?; ok "walk: stops when the guard has" '((r != 0)) && grep -q "ABORTED" "$T/o"'
+cat >"$lg" <<'S'
+[  10.0  8] trace:   last_second=updates 60, frames 60, world 60, hud 60, cuts 0
+[  10.0  8] trace:   pair=stage f, pairs 100, longest 1 + 1 ms, history restarts 3, resets repeated 0
+[  10.0  8] trace:   closeup=separation 32.50 mm, near 1.76 m, it asks for 1 %, cutscene no (signal alive), readings 1 (1 updates old), missed 0, limited in 0 updates, steps 0, cuts 2
+[  11.0  8] trace:   last_second=updates 60, frames 60, world 60, hud 60, cuts 30
+[  11.0  8] trace:   pair=stage f, pairs 160, longest 1 + 1 ms, history restarts 5, resets repeated 0
+[  11.0  8] trace:   closeup=separation 9.50 mm, near 1.76 m, it asks for 1 %, cutscene yes (signal alive), readings 1 (1 updates old), missed 0, limited in 9 updates, steps 2, cuts 20
+[  12.0  8] trace:   pair=stage f, pairs 220, longest 1 + 1 ms, history restarts 9, resets repeated 0
+[  12.0  8] trace:   closeup=separation 32.50 mm, near 1.76 m, it asks for 1 %, cutscene no (signal alive), readings 1 (1 updates old), missed 0, limited in 9 updates, steps 6, cuts 20
+S
+run report "$lg"; r=$?; ok "report: a scene counts from the line before it" '((r == 0)) && grep -q "history restarts 6, limiter steps 6, cut flags up to 30/s, smallest separation 9.5" "$T/o" && grep -q "pairs f 120" "$T/o"'
+echo "[ 13.0 8] fault: 0xc0000005 on thread 1" >>"$lg"; run report "$lg"; r=$?; ok "report: a fault fails it" '((r != 0))'
+((fails)) && { echo "$fails FAILED"; exit 1; }; echo PASSED

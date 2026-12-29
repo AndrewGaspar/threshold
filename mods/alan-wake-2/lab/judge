@@ -10,7 +10,7 @@ LIMIT, REFUSED = 30, 15
 
 class Judge:
     def __init__(s):
-        s.o = {"mode": "off", "pair": "0", "stage": "e"}; s.since = s.world = s.good = None; s.prev = s.now = None; s.why = ""; s.fault = None; s.t = 0
+        s.o = {"mode": "off", "pair": "0", "stage": "f"}; s.since = s.world = s.good = None; s.prev = s.now = None; s.why = ""; s.fault = None; s.t = 0
 
     def wanted(s): return (s.o["mode"] == "sbs" or s.o["pair"] == "1") and s.o["stage"] != "0"
 

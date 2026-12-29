@@ -2,14 +2,15 @@
 # The first lab runs (LAB.md) as single commands, driven from here, run on rayblaster.
 #   slot check                  read only: person's game running? VRAM, build, Proton
 #   slot create saves-ok        make the instance from the gold copy. The gold copy holds the person's
-#                               saves and the instance gets them too: only with the person's OK
+#                               saves and the instance gets them too: only with the person's OK. Changes only what 3D needs in the game's
+#                               settings; PLAIN=1 also turns motion blur, grain, distortion, vignette and depth of field off
 #   slot up                     network, container, settings check, guard
 #   slot run0                   launch with everything off, screenshot, log
 #   slot key KEY                one key, then a screenshot (look at it before the next one)
 #   slot trace                  trace on (live), 15 s, call order, view, flags
 #   slot eye left|right|off MM  one moved eye, screenshot
 #   slot opt K=V...             [stereo] settings, live: opt mode=sbs stage=a
-#   slot on3d [STAGE]           FIRST check, once the world is there: 3D on (stage e), pairs rise, both eyes drawn
+#   slot on3d [STAGE]           FIRST check, once the world is there: 3D on (at STAGE, or the one set), pairs rise, both eyes drawn
 #                               (lab/judge), and the halves show two views (lab/depth). Never stops the game
 #   slot depths [CFG...]        shift between the halves at e, f with effects_once 0 and 1, at 32.5 and 100 mm
 #   slot stage 0|a|...|f        one step of the walk: set it, 60 s, screenshot, call order, verdict
@@ -101,15 +102,18 @@ create)
   idle
   say "create"; Q create $GAME --name $I --display 1920x1080@60 --proton $PROTON | tail -3
   say "settings"
-  R "$I" <<'S'
+  R "$I" "${PLAIN:-}" <<'S'
 set -eu
 d=~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2
 case $(realpath "$d") in */quiver-lab/instances/overlap*/*) ;; *) echo "not our clone: $d"; exit 1;; esac
 f=$d/renderer.ini
 s() { sed -i -E "s/(\"$1\": )[^,]*(,?)\$/\1$2\2/" "$f"; }
 for k in m_ePTQuality m_ePTDenoisingQuality m_eRTReflectionQuality m_eRTTransparentQuality m_eRTIndirectDiffuseQuality m_eRTReSTIRQuality \
-         m_eRTDirectLightDenoisingQuality m_eRTDebrisQuality m_eDLSSFGMode m_eFSRFGMode m_eMotionBlur; do s $k 0; done
-for k in m_DLSSRR m_bFilmGrain m_bLensDistortion m_bVignette m_bDepthOfField; do s $k false; done
+         m_eRTDirectLightDenoisingQuality m_eRTDebrisQuality m_eDLSSFGMode m_eFSRFGMode; do s $k 0; done
+s m_DLSSRR false; s m_eSSAAMethod 2   # DLSS
+# The person's own picture effects stay as they are, unless PLAIN=1 asks for a picture without them.
+if [[ ${2:-} == 1 ]]; then s m_eMotionBlur 0; for k in m_bFilmGrain m_bLensDistortion m_bVignette m_bDepthOfField; do s $k false; done; fi
+echo "effects: $(grep -oE '"m_(eMotionBlur|bFilmGrain|bLensDistortion|bVignette|bDepthOfField|eSSAAMethod)": [^,]*' "$f" | tr -d '"' | paste -sd' ')"
 s m_iOutputResolutionX 1920; s m_iOutputResolutionY 1080; s m_iRenderResolutionX 1280; s m_iRenderResolutionY 720
 S
   Q edit $I mod_dir="$PWD/build/alan-wake-2/mod" dll.dxgi=n,b env.VKD3D_DEBUG=info net=quiver-only \
@@ -228,8 +232,8 @@ opt)
   setw "${a[@]}"; live ;;
 on3d)
   # Only in a drawn world. Says what it finds and leaves the game up: look at the picture and the log, then decide.
-  live; st=${2:-e}; J=mods/alan-wake-2/lab
-  setw 'install:overlap.ini:[trace]enabled=1' 'install:overlap.ini:[trace]interval_ms=2000' 'install:overlap.ini:[stereo]mode=sbs' "install:overlap.ini:[stereo]stage=$st" || true
+  live; st=(${2:+"install:overlap.ini:[stereo]stage=$2"}); J=mods/alan-wake-2/lab
+  setw 'install:overlap.ini:[trace]enabled=1' 'install:overlap.ini:[trace]interval_ms=2000' 'install:overlap.ini:[stereo]mode=sbs' "${st[@]}" || true
   for ((i = 0; i < 20; i++)); do
     sleep 3; r=0; m=$($J/judge "$(log)/overlap.log") || r=$?
     # Not drawn: nothing to judge. Come back when the world is there.
@@ -250,7 +254,9 @@ depths)
     sleep 7; n=depth-${c//:/-}; shot "$n" 0 >/dev/null
     say "$c  $($J/depth "$OUT/$n.png" "$mm") | $($J/judge "$(log)/overlap.log" | cut -c1-90)" ; $J/depth "$OUT/$n.png" "$mm" >/dev/null || bad=1
   done
-  setw 'install:overlap.ini:[stereo]separation=32.5' >/dev/null
+  # Back to what the build ships.
+  a=(); while IFS='=' read -r k v; do a+=("install:overlap.ini:[stereo]$k=$v"); done < <(sed -nE 's/^(stage|effects_once|separation|max_crossed) = (.*)/\1=\2/p' mods/alan-wake-2/dist/overlap.ini)
+  setw "${a[@]}" >/dev/null
   live; exit $bad ;;
 stage)
   live; l=$(log)/overlap.log; "$SELF" opt mode=sbs "stage=$2"; sleep "${3:-60}"; live

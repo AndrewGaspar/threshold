@@ -103,11 +103,11 @@ touch "$T/dead"; "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a game tha
 echo "[ 1.0 8] fault: 0xc0000005" >>"$T/rayblaster/log/overlap.log"
 "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a fault in the log stops the walk" 'grep -q "STOP: a fault" "$T/stage.log"'; sed -i '/fault:/d' "$T/rayblaster/log/overlap.log"
 lg=$T/rayblaster/log/overlap.log; cp "$lg" "$T/lg"
-status() { echo "[ $1 8] trace: $4"; echo "[ $1 8] trace:   pair=stage e, pairs $2, longest 1 + 1 ms$3"; echo "[ $1 8] trace:   picture=hsbs, both eyes $2, one eye twice 3, failed 0"; }
+status() { echo "[ $1 8] trace: $4"; echo "[ $1 8] trace:   pair=stage f, pairs $2, longest 1 + 1 ms$3"; echo "[ $1 8] trace:   picture=hsbs, both eyes $2, one eye twice 3, failed 0"; }
 sbs() { cp "$T/lg" "$lg"; echo "[ 10.0 8]   stereo.mode = sbs" >>"$lg"; : >"$T/calls"; }
 magick -size 960x1080 xc: +noise Random -resize 25% -resize 960x1080! "$T/n.png"; magick "$T/n.png" \( "$T/n.png" -roll +9+0 \) +append "$T/two.png"; magick "$T/n.png" "$T/n.png" +append "$T/same.png"
 cp "$T/two.png" "$T/screen.png"; sbs; for i in 1 2 3; do status $((10 + i)) ${i}00 "" rendering-world >>"$lg"; done; "$L/slot" on3d >"$T/on.log" 2>&1; r=$?
-ok "on3d: pairs rise and the halves differ" '(( r == 0 )) && grep -q "3D IS ON" "$T/on.log" && grep -q "depth:.*ok" "$T/on.log" && grep -q "mode=sbs.*stage=e --wait" "$T/calls"'
+ok "on3d: pairs rise and the halves differ" '(( r == 0 )) && grep -q "3D IS ON" "$T/on.log" && grep -q "depth:.*ok" "$T/on.log" && grep -q "mode=sbs --wait" "$T/calls"'
 cp "$T/same.png" "$T/screen.png"; "$L/slot" on3d >"$T/on.log" 2>&1; r=$?
 ok "on3d: the same view twice fails though every counter rises" '(( r != 0 )) && grep -q "3D IS ON" "$T/on.log" && grep -q "BAD: both" "$T/on.log" && ! grep -qE "lab (down|kill)" "$T/calls"'
 sbs; for i in $(seq 1 20); do status $((10 + i)) 0 "; now no 3D: frame generation is on [FSR setting 1]" rendering-world >>"$lg"; done; "$L/slot" on3d >"$T/on.log" 2>&1; r=$?
