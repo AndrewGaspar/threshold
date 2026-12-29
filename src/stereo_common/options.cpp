@@ -14,7 +14,16 @@ namespace {
 unsigned g_supported = 0;
 std::atomic<Mode> g_mode{Mode::off};
 std::atomic<double> g_sep{Options{}.separation_mm}, g_conv{Options{}.convergence_m};
-std::atomic<bool> g_swap{false};
+std::atomic<bool> g_swap{false}, g_output_fixed{false};
+std::atomic<Output> g_output{Options{}.output};
+
+void set_output(const std::string& v) {
+  Output o = v == "sbs" ? Output::sbs : Output::hsbs;
+  if (!v.empty() && v != output_name(o)) TH_LOG("stereo: output \"%s\" isn't available in this version: hsbs", v.c_str());
+  if (o == g_output) return;
+  if (g_output_fixed) TH_LOG("stereo: output %s takes effect at the next launch", output_name(o));
+  else g_output = o;
+}
 
 Mode parse_mode(const std::string& v) {
   Mode m = Mode::off;
@@ -56,10 +65,18 @@ void options_register(unsigned modes_supported) {
     else if (id == "stereo.separation") g_sep = parse_num(id, v, 0, 1000, Options{}.separation_mm);
     else if (id == "stereo.convergence") g_conv = parse_num(id, v, 0, 1000, Options{}.convergence_m);
     else if (id == "stereo.swap_eyes") g_swap = v == "1" || v == "true" || v == "on" || v == "yes";
+    else if (id == "stereo.output") set_output(v);
   });
 }
 
-Options options() { return {g_mode.load(), g_sep.load(), g_conv.load(), g_swap.load()}; }
+Options options() { return {g_mode.load(), g_sep.load(), g_conv.load(), g_swap.load(), g_output.load()}; }
+
+Output options_latch_output() {
+  g_output_fixed = true;
+  return g_output;
+}
+
+const char* output_name(Output o) { return o == Output::sbs ? "sbs" : "hsbs"; }
 
 int mode_eye(Mode m) { return m == Mode::left ? -1 : m == Mode::right ? 1 : 0; }
 

@@ -1,4 +1,5 @@
 // Host test (no game needed): scripts/build test
+#include "stereo_common/output.h"
 #include "stereo_common/view.h"
 
 #include <cmath>
@@ -110,6 +111,14 @@ int main() {
     b = o, b.p[0][0] = -0.9, refused(b);
     refused(View{});
   }
+  // Side by side: the halves tile the buffer, the left eye on the left.
+  for (Output o : {Output::hsbs, Output::sbs})
+    for (int W : {1920, 1367}) {
+      Rect l = output_half(o, 0, W, 1080), r = output_half(o, 1, W, 1080);
+      CHECK(l.x == 0 && l.y == 0 && r.y == 0 && l.h == 1080 && r.h == 1080);
+      CHECK(r.x == l.w && r.x + r.w == W * int(output_width_scale(o)));
+      CHECK(o == Output::sbs ? l.w == W && r.w == W : l.w == W / 2);
+    }
   puts(fails ? "view: FAILED" : "view: ok");
   return fails != 0;
 }

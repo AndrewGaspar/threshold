@@ -1,4 +1,5 @@
 #pragma once
+#include "stereo_common/output.h"
 
 // The [stereo] options every game's 3D shares, with Threshold's names, units and meanings
 // (src/features/stereo/stereo.cpp at b56cb61, dist/quiver-options.toml):
@@ -7,7 +8,8 @@
 //   stereo.separation   each eye's offset from the game camera in millimetres (default 32.5)
 //   stereo.convergence  distance of the screen plane in metres, 0 = parallel (default 4)
 //   stereo.swap_eyes    0 | 1
-// stereo.output comes with the first game that composes both eyes.
+//   stereo.output       hsbs | sbs (output.h). Default hsbs here (Threshold's is auto). Read once:
+//                       a change applies at the next launch.
 namespace th::stereo_common {
 
 enum class Mode { off, left, right, sbs, automatic };
@@ -18,6 +20,7 @@ struct Options {
   double separation_mm = 32.5;
   double convergence_m = 4;
   bool swap = false;
+  Output output = Output::hsbs;
 };
 
 // Listen to the config (from features_register). `modes_supported` = mode_bit()s the game has; any
@@ -25,6 +28,9 @@ struct Options {
 void options_register(unsigned modes_supported);
 // The current values. No lock: safe on the render thread; read it once per frame.
 Options options();
+
+// Fix stereo.output for this run (from features_start, before the swapchain exists) and return it.
+Output options_latch_output();
 
 // The eye of a one-eye mode: -1 left, +1 right, 0 for the rest.
 int mode_eye(Mode m);
