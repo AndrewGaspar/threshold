@@ -335,6 +335,16 @@ Static, renderFrame `renderer+0x11dc50`:
   constant NDC shift. Apply it through `m::View::setViewToClip` (rl+0x1115f0). It then flows into
   the main view, the jittered view, the TAA ring's stored views and the previous-clip uniforms
   consistently. Doing it per eye on the **unjittered** projection keeps it out of the jitter.
+- **But the engine reads the jitter back from `[2][0]`** (static), so an off-axis term there is taken for jitter:
+  - "TAA and Upscale Depth" (`renderer+0x12ff20`, captures {r, jittered view, main view}) moves the
+    output-size `gbufferdepth` / `lineardepth` by `[2][0]*0.5, [2][1]*-0.5` of the jittered view;
+  - renderFrame publishes the same as `g_vPostProcessDejitter` (id renderer+0x12944d8, value +0x12944e0) right before
+    the graph build `renderer+0x11ee20`, from the jittered view if renderer+0x802922 is set, else the main view;
+  - the TAA resolves (`renderer+0x146a20`, `+0x1477c0`) use it for `g_vSSAAJitterOffset`.
+- **renderer+0x802922** (early upscale) is chosen by `renderer+0x1374b0` and cleared by `renderer+0x11b4c0` when the DLSS
+  feature can't be created; live, with `m_eDLSSQuality` 2 (RR refused) it is 0, with 1 it is 1.
+- **renderer+0x802923** is the camera-cut flag: written by `VectorBlur::makeCameraCut`, read by slot 15 (drops the
+  previous camera, sets the DLSS reset) and renderFrame (`g_uCameraCut`), cleared by `end`.
 
 ---
 

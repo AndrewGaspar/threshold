@@ -223,6 +223,7 @@ constexpr uintptr_t kRvaUpscaleDepth = 0x12ff20;
 constexpr char kSigUpscaleDepth[] =
     "48 8b c4 48 89 48 08 55 56 57 41 54 41 55 41 56 41 57 48 81 ec d0 01 00 00 48 c7 80 80 fe ff ff fe ff ff ff 48 89 "
     "58 10";
+constexpr uintptr_t kRvaEarlyUpscale = 0x802922;  // u8
 constexpr uintptr_t kRvaBuildGraph = 0x11ee20;
 constexpr char kSigBuildGraph[] =
     "48 8b c4 55 56 57 41 54 41 55 41 56 41 57 48 8d a8 98 f9 ff ff 48 81 ec 30 07 00 00 48 c7 85 e0 02 00 00 fe ff ff "

@@ -974,10 +974,11 @@ void make_eye_view(const void* src, ViewBuf& dst, double off, double conv_ndc) {
 // eye's convergence term; the two places that take the jitter get it without the term.
 double g_eye_ndc = 0;                          // renderer thread
 std::atomic<bool> g_depth_dejitter{true};      // stereo.depth_dejitter (dev, live): 0 = the fault
-std::atomic<uint64_t> g_n_dejitter{0}, g_n_dejitter_odd{0};
+std::atomic<uint64_t> g_n_dejitter{0}, g_n_dejitter_odd{0}, g_n_upscale{0};
 using UpscaleDepth_t = void(__fastcall*)(void** cap, void* data);
 UpscaleDepth_t o_upscaleDepth;
 void __fastcall hk_upscaleDepth(void** cap, void* data) {
+  g_n_upscale++;
   double ndc = g_eye_ndc;
   if (ndc == 0 || !g_depth_dejitter.load(std::memory_order_relaxed)) return o_upscaleDepth(cap, data);
   void* jview = cap[1];
@@ -1020,7 +1021,7 @@ stereo_comfort::Limiter g_limit;
 constexpr int kDepthRows = 18, kDepthStep = 32;  // 18 x 60 samples at 1920x1080
 constexpr double kNearFraction = 0.05;           // near over 5 % of the image
 uint64_t g_depth_want = 0;                       // the pair whose depth Present reads (0: none)
-std::atomic<uint64_t> g_n_depth_read{0}, g_n_depth_miss{0}, g_n_limited{0};
+std::atomic<uint64_t> g_n_depth_read{0}, g_n_depth_miss{0}, g_n_limited{0}, g_n_snap{0};
 uint64_t g_depth_lag = 0;
 double limited_separation(const Params& p, const void* view, uint64_t id) {
   static LARGE_INTEGER freq{}, last{};
@@ -1051,6 +1052,11 @@ double limited_separation(const Params& p, const void* view, uint64_t id) {
   }
   double e = g_limit.update(f);
   if (e < f.separation) g_n_limited++;
+  // A step of the separation is a camera cut for the engine: its own flag, cleared by its `end`.
+  if (g_limit.snapped() && p.max_crossed > 0 && !rglob<uint8_t>(kRvaCameraCut)) {
+    rglob<uint8_t>(kRvaCameraCut) = 1;
+    g_n_snap++;
+  }
   return e;
 }
 void comfort_present() {
@@ -1143,9 +1149,9 @@ void __fastcall hk_renderWorld(void* r, const void* view, void* a3, void* a4, vo
   // Without DLSS there is nothing to generate from, and the game's TAA takes its jitter from the projection
   // like the depth upscale (static, renderer+0x146a20): the image shift again.
   bool shift_conv = p.conv_shift != 0 && !(g_fg_linked && (!g_dlss_on || *g_dlss_on));
-  // Close-ups: everything below (both eyes, convergence, the UI) uses the limited separation. The
-  // previous cameras (eyestate) stay the ones the previous images were rendered with, so motion vectors
-  // describe a change of separation as what it does to the image.
+  // Close-ups: everything below (both eyes, convergence, the UI) uses the limited separation. While it
+  // eases, the previous cameras (eyestate) stay the ones the previous images were rendered with, so
+  // history reprojects to where it really was; a step is a camera cut (limited_separation).
   p.separation_mm = limited_separation(p, view, g_pair_seq + 1) * 1000.0;
   g_shift[0] = g_shift[1] = 0;
   if (shift_conv && p.convergence_m > 0) {
@@ -1499,14 +1505,15 @@ std::string status_json() {
   char cb[512];
   snprintf(cb, sizeof cb,
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
-           "\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
-           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu}}",
+           "\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
+           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
            g_limit.requested_disparity() * 100, g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
-           (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_depth_read.load(),
+           (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_snap.load(), (unsigned long long)g_n_depth_read.load(),
            (unsigned long long)g_n_depth_miss.load(), (unsigned long long)g_depth_lag,
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
-           (unsigned long long)g_n_dejitter_odd.load());
+           (unsigned long long)g_n_dejitter_odd.load(), (unsigned long long)g_n_upscale.load(),
+           g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1);
   std::string s = b;
   if (!s.empty() && s.back() == '}') s.pop_back(), s += cb;
   return s;

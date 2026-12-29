@@ -81,6 +81,8 @@ class Limiter {
 
   double update(const Frame& f) {
     bool cut = f.cut || !have_ || jumped(f);
+    double before = have_ ? e_ : 0;
+    snapped_ = false;
     have_ = true;
     last_ = f;
     if (s.max_crossed <= 0 || !(f.separation > 0) || !(f.m00 > 0)) {
@@ -103,6 +105,7 @@ class Limiter {
     if (waiting_ && !fresh_) {
       e_ = goal_ = std::min(f.separation, allowed(f, s.cut_near));
       room_ = 0;
+      snapped_ = stepped(before);
       return e_;
     }
     double room = allowed(f, z_), want = std::min(f.separation, room);
@@ -110,6 +113,7 @@ class Limiter {
       waiting_ = false;
       e_ = goal_ = want;
       room_ = 0;
+      snapped_ = stepped(before);
       return e_;
     }
     if (f.separation != setting_) {  // the user moved the setting: follow at once within the limit
@@ -132,6 +136,11 @@ class Limiter {
     return e_;
   }
 
+  // The last update moved the separation in one step (a cut, or a new shot's first measurement): the
+  // renderer should start its temporal history afresh, as for a camera cut, or its motion vectors
+  // carry the step as motion (a frame of motion blur, opposite in each eye).
+  bool snapped() const { return snapped_; }
+
   // Status.
   double near_m() const { return z_; }
   double effective() const { return e_; }
@@ -147,6 +156,7 @@ class Limiter {
     double per_m = disparity(1, f.m00, z, f.screen);
     return per_m > 1e-9 ? s.max_crossed / per_m : 1e9;
   }
+  bool stepped(double before) const { return std::fabs(e_ - before) > 0.02 * std::max(e_, before); }
   bool jumped(const Frame& f) const {
     double d = 0;
     for (int i = 0; i < 3; i++) d += (f.pos[i] - last_.pos[i]) * (f.pos[i] - last_.pos[i]);
@@ -162,7 +172,7 @@ class Limiter {
   }
 
   Frame last_;
-  bool have_ = false, waiting_ = false, fresh_ = false;
+  bool have_ = false, waiting_ = false, fresh_ = false, snapped_ = false;
   uint64_t shot_ = 0, cuts_ = 0;
   int age_ = 0;
   double z_ = 0, e_ = 0, goal_ = 0, room_ = 0, setting_ = 0;
