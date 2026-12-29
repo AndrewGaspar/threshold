@@ -8,18 +8,28 @@ In the game's display settings:
 
 - **DLSS on** as the upscaler, any quality. With FSR the picture is noisy in 3D.
 - **Off:** path tracing, ray tracing, Ray Reconstruction, frame generation. With any of them on you get the normal flat picture, and `aberrant.log` says which one it was.
-- **HDR off** for now: HDR in 3D hasn't been tried in the game.
+- **HDR off for 3D for now**: HDR in 3D hasn't been tried in the game. This is not a cure for the hang described next.
 
 Depth of field, motion blur, film grain, lens distortion and vignette can stay as you like them.
 
 Then set **3D mode** to *Side by side* on the mod's Options page in Quiver. It works while the game runs. Your display has to be in half side-by-side mode; if Hyprland runs the display, the mod tells it.
+
+## The first start: the game can hang the graphics card, with or without this mod
+
+On at least one Linux desktop (Hyprland, NVIDIA) the game has hung the graphics card several times **without the mod** (`Xid 109` in the kernel log). The cause isn't known, and nothing is proven to prevent it. The mod wasn't tested against it: the hang never came up in the test setup. So, for the first start:
+
+- Pick a moment when a reboot would be acceptable, and save your work elsewhere first.
+- Pause a video wallpaper before you start. It was running during one of the hangs, and hours of play with it paused had none. That is a suspicion, not proof.
+- X11 instead of Wayland is worth a try: no hang is on record there, but the game was only played that way for a short time. In Quiver, set the game's window system to *X11*. HDR isn't available that way on a normal desktop.
+
+**3D on X11:** half side-by-side works; the mod's tests ran that way, inside gamescope. On a Hyprland desktop (XWayland) it hasn't been tried. With several monitors, choose the 3D display under *Play on* in Quiver, and check that the game runs at the display's full resolution: a rescaled picture spoils the two halves. *Full side-by-side* needs Wayland (`PROTON_ENABLE_WAYLAND=1`) and a Proton that allows larger swapchains; it is untested.
 
 ## Options
 
 | Option | Default | |
 |---|---|---|
 | 3D mode | Off | Side by side = 3D |
-| Output | Half side-by-side | Full is twice as wide and untested; read at launch |
+| Output | Half side-by-side | Full is twice as wide, untested and not for X11; read at launch |
 | Eye separation | 32.5 mm | Per eye. Less = flatter and easier on the eyes |
 | Screen distance | 4 m | Nearer things come out of the screen, farther ones lie behind it |
 | Close-up limit | 3 % | When a face or object comes closer than that, the whole picture gets less depth until it fits. 0 = no limit |
