@@ -26,6 +26,13 @@ set(TH_CORE_SOURCES
   ${CMAKE_SOURCE_DIR}/src/core/module.cpp
   ${CMAKE_SOURCE_DIR}/src/core/hyprland.cpp)
 
+# 3D code that games with the same engine generation share: a mod lists ${TH_STEREO_SOURCES} in SOURCES.
+# (Control's own 3D predates it: src/features/stereo.)
+set(TH_STEREO_SOURCES
+  ${CMAKE_SOURCE_DIR}/src/stereo_common/view.cpp
+  ${CMAKE_SOURCE_DIR}/src/stereo_common/options.cpp
+  ${CMAKE_SOURCE_DIR}/src/stereo_common/calltrace.cpp)
+
 # th_product(TARGET MANIFEST): the dxgi.dll build settings, and the mod's id, name and version from
 # its quiver-mod.toml (their only source).
 function(th_product target manifest)
