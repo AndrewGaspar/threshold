@@ -830,8 +830,9 @@ After the split (live, laptop, hsbs with 2x frame generation):
   features were made again without failures and the limit went on.
 
 Not checked: the Ahti scene itself, the Odyssey 3D, a fight with enemies, and how the first two frames after a cut look
-in 3D. Run r44 ended by itself with exit code 1, 1 to 2 s after a live change of `max_crossed` and `near_poll_ms`;
-cause unknown, not seen again in 444 such changes (r45). The limit does not cover things *behind* the
+in 3D. Run r44 ended with exit code 1, 1 to 2 s after a live change
+of `max_crossed` and `near_poll_ms`; almost certainly not the mod: the game exited at 02:36:27, the second in which
+systemd-oomd killed programs on the lab laptop for lack of memory (journal), and 444 more such changes ran clean (r45). The limit does not cover things *behind* the
 screen: at m00 5.9 the far background is 4.8 % behind at full separation (computed).
 
 ## Options (`[stereo]`, Quiver page "Stereoscopic 3D")
