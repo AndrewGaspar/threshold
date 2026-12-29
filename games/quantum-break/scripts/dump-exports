@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# dump-exports [DIR]: write DIR/exports/<dll>.txt (mangled) and .dem (mangled<TAB>demangled) for Quantum
+# Break's *_x64_f.dll, the counterpart of scripts/dump-exports (Control's *_rmdwin10_f.dll).
+# DIR holds copies of the game's binaries; default re/bin/quantum-break (gitignored).
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+dir=${1:-$root/re/bin/quantum-break}
+mkdir -p "$dir/exports"
+for f in "$dir"/*_x64_f.dll; do
+  b=$dir/exports/$(basename "$f" .dll)
+  x86_64-w64-mingw32-objdump -p "$f" | sed -n '/\[Ordinal\/Name Pointer\] Table/,/^$/p' |
+    grep -E '^\s*\[ *[0-9]+\]' | awk '{print $NF}' > "$b.txt"
+  python3 -I - "$b.txt" "$b.dem" <<'PY'
+import subprocess, sys
+names = [l.strip() for l in open(sys.argv[1]) if l.strip()]
+out = subprocess.run(['llvm-undname'], input='\n'.join(names) + '\n', capture_output=True, text=True).stdout.split('\n')
+res, i = [], 0
+for n in names:
+    while i < len(out) and out[i] != n: i += 1
+    d = out[i + 1] if i + 1 < len(out) and out[i + 1] and not out[i + 1].startswith('error') else n
+    res.append(f'{n}\t{d}'); i += 2
+open(sys.argv[2], 'w').write('\n'.join(res) + '\n')
+PY
+  echo "$(basename "$b"): $(wc -l < "$b.txt") exports"
+done
