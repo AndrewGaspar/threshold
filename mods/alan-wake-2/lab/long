@@ -29,7 +29,7 @@ start)
   else echo "STOP: look at the lines above, then 'slot stop'"; exit 1; fi ;;
 on)
   "$S" on3d; Q set "$INSTANCE" 'install:overlap.ini:[trace]interval_ms=1000' >/dev/null
-  l=$(folder)/overlap.log; grep -oE 'stereo\.[a-z_]+ = .*' "$l" | awk '{v[$1]=$0} END{for(k in v)print v[k]}' | sort | tee "$OUT/settings.txt"
+  l=$(folder)/overlap.log; tr -d '\r' <"$l" | grep -oE 'stereo\.[a-z_]+ = .*' | awk '{v[$1]=$0} END{for(k in v)print v[k]}' | sort | tee "$OUT/settings.txt"
   # Anything but mode that isn't what the build ships would make the run say less.
   bad=$(while read -r k _ v; do w=$(sed -nE "s/^${k#stereo.} = (.*)/\1/p" "build/release/$RELEASE/overlap.ini"); [[ $k == stereo.mode || $w == "$v" ]] || echo "$k is $v, ships $w"; done <"$OUT/settings.txt")
   [[ -z $bad ]] || { echo "NOT THE SHIPPED SETTINGS: $bad"; exit 1; } ;;

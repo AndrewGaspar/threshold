@@ -506,13 +506,26 @@ One run. Not checked: which wait method a normal Quiver session on rayblaster us
 - The stretch at e ran without the close-up limit: `slot depths` had left `max_crossed` at 0. It goes back to the shipped values since 0.1.6.
 - Not reached: a conversation, depth of field looked at up close, whether effects play too fast at effects_once 0.
 
+## Results: launch E, `overlap-long` r1, 2026-12-29 13:41-14:15 [live]
+
+Build 3812be8 (0.1.6) as shipped, `mode=sbs` the only change to the picture; GE-Proton11-12-hypxr-aw2; the person's own picture effects on (depth of field, motion blur, film grain, vignette, lens distortion), RT, PT, RR and FG off, DLSS, HDR on; 1080p60. 34 minutes, no freeze, no crash, no Xid.
+With launch D that makes two clean runs of this Proton build on **ntsync** (`/dev/ntsync` open in the game at 13:41, 14:11 and 14:15; 1814 ntsync entries in wineserver's list, so the command in section E works).
+
+- Stage f throughout: about 81,600 pairs (23 minutes), failed 0, median 60 updates/s. No picture stood still for 5 s after the start of the first world.
+- **The scene that crashed r21 passed four times.** History restarts per pass: 0, 1, 1, 1 (0.1.4: 46), and the separation glides from 32.5 to about 9 mm and back. Near stays at -27 to -33 px.
+- The repeated cut flag came in passes 2 to 4, after a load from the pause menu, and not in pass 1, straight after the start.
+- **Depth of field**: at two moments of that scene's close-up the face is sharp to its edge and the background blurred, the same in both halves. No shifted cut-out as in Control.
+- **Conversation** (sheriff's station, play camera, two people): depth right (-36, +3 px), prompts and goals in both halves. The limit does nothing there, as meant: in play it is 2.5 times looser. A prompt cut off at the right edge is so with 3D off too.
+- Not seen: a conversation with the game's own close-up cameras; whether effects play too fast.
+- The laptop's connection held. Fetching a picture through Quiver took up to 30 s at times (0.7 s on rayblaster itself), so only 2 pictures of pass 3.
+
 ## The next launches, planned 2026-12-29 [not run]
 
 **First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.
 `effects_once` is off by default since 0.1.3: in Aberrant, where the filter comes from, both halves showed the same view with it, while every counter looked right.
 `lab/judge replay DIR` asks the same questions of saved logs: of r13 to r20 the guard ends only r16 (crash), and only r15 at e (function not recognised) and r18 (HDR) count as "no 3D".
 
-### E. The long run in the shipped configuration (next)
+### E. The long run in the shipped configuration (done, results above)
 
 Decided 2026-12-29: stage f is the default from 0.1.6. One launch, new instance `overlap-long`, GE-Proton11-12-hypxr-aw2 on ntsync, 30 minutes or more, only on the coordinator's word. Script: `lab/long`, rehearsed with stand-ins by `lab/long-test`; not yet run against the lab.
 
@@ -529,7 +542,7 @@ Settings: the build's own, with `mode=sbs` as the only change that touches the p
 In the person's own session (no container; quiver checked read-only that nothing turns ntsync off, not seen in a running session): `for p in $(pgrep -x wineserver); do ls -l /proc/$p/fd | grep -c ntsync; done`. More than 0 = ntsync. 0 = fsync or neither: the freeze of 4 of 4 runs could come back.
 
 Common to all: a frozen build in `build/release/COMMIT`; before each launch `slot check` (nobody plays, build, Proton), then `INSTANCE=... RELEASE=COMMIT lab/slot up`, `run0`, `lab/menus`, one instance at a time, `slot stop` after. An Xid or NVRM line, a hang or a black screen stops the run by
-the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is f since 0.1.6. **Order: E, B, C** (A and D are done), each on the coordinator's word, with other games' launches in between.
+the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is f since 0.1.6. **Order: B, C** (A, D and E are done), each on the coordinator's word, with other games' launches in between.
 
 ### A. hsbs: effects, moving fog, a cutscene with blur and close-ups
 

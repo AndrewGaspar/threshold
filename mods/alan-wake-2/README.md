@@ -31,5 +31,5 @@ If something in the picture looks wrong, change *Side-by-side test stage* on the
 - Menus, the loading screen and prerendered videos are flat, the same in both halves.
 - The mouse pointer in the menus belongs to the full-width picture: it isn't where the squeezed entry is. The keyboard or a controller is easier.
 - Some effects may play too fast (not decided yet).
-- Conversations and the depth-of-field blur in 3D haven't been checked yet.
+- Tested for about an hour in all, in a few places of the game. Combat hasn't been tested.
 - `overlap.log` in the game's folder says why there is no 3D, if there isn't.
