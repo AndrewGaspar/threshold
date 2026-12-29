@@ -358,7 +358,7 @@ No ending thread closed a Wine pipe in any of them. So the freeze did not come b
 **What would tell Proton from the sign-in**: thread samples and stacks at both points, no swapchain after 75 s and no present for 20 s after the sign-in. Frames in ntdll, Wine or the driver point one way, frames in Epic's SDK the other. `lab/slot`
 now takes them by itself. After that: the same start without our mod, without the vkd3d cache, and on 11-12. The sign-in itself stays untouched.
 
-## Step 3 procedure: two world renders (not run yet)
+## Step 3 procedure: two world renders
 
 Rules of section 0. **Launch only when the coordinator says rayblaster is free.** RT, PT, FG off, DLSS on; GE-Proton11-19-hypxr-r2 with fsync on (`run0` picks that from the instance's Proton).
 
@@ -379,10 +379,10 @@ Stages d and e are in later builds: a launch of their own, `MOD=$PWD/build/alan-
 |---|---|
 | Xid or NVRM line in the kernel journal | Game and container down at once; the lines with their times in `gpu-faults.log`. `stop` asks the journal again for the whole time since `up` |
 | The person starts a game, or no answer about that three times | Down at once |
-| No swapchain 75 s after the start (slowest good start 39 s), or nothing presented for about 20 s (longest good pause 7 s) | Thread samples, screenshot, every thread's stack, logs into `hang-TIME/`, at most 2 minutes, then down |
+| No swapchain 75 s after the start (slowest good start 44 s), or nothing presented for about 20 s (longest good pause 7 s) | Thread samples, screenshot, every thread's stack, logs into `hang-TIME/`, at most 2 minutes, then down |
 | Nothing brighter than 6 % on screen for 60 s | The same |
 
-`lab/test` checks this with stand-ins for ssh and Quiver; **the script hasn't driven a real run in this form**. The limits come from r1 to r13; `START`, `STALL`, `BLACK_S` and `HANG_S` change them.
+`lab/test` checks this with stand-ins for ssh and Quiver. It drove r14 to r16; none of the three limits was reached. In r16 it called a crashed game "clean" (fixed: no answer to `calls`, or a fault in the log, now stops the walk). The limits come from r1 to r13; `START`, `STALL`, `BLACK_S` and `HANG_S` change them.
 
 `slot pair NAME` cuts off the edges, where the HUD and subtitles are. It can't know what the scene shows: stand still in an empty spot, and look at the file before it goes anywhere. `slot pair NAME packed` takes both eyes from one shot (stage e).
 
@@ -399,3 +399,30 @@ On a hang: which stage, the last log line, what `hang-TIME/` holds. No relaunch.
 
 **Stages d and e (later build).** d: `slot stage d`; shadows and light shafts must not flicker more than in one-eye mode. e: `slot opt output=hsbs`, `slot stage e`: log "both eyes in one picture: ready" and "the picture holds both eyes"; `picture=` line with
 failed 0; left eye in the left half, HUD in both, the whole picture squeezed (not its left half cut off); then the pause menu and `mode=off`. `output=sbs` last, set before the start together with `mode=left`, `pair=1`, `stage=e`.
+
+## Results: step 3, r14 to r16, 2026-12-29 05:58-06:34 [live]
+
+GE-Proton11-19-hypxr-r2 with fsync, 1920x1080@60, DLSS on (render 1280x720), RT, PT, RR and FG off. LD_PRELOAD fdwatch still set, as in r11 and r13.
+Three starts, no black screen like r12's: swapchain after 28, 44 and 38 s, pauses of 4 to 6 s at the start in r14 and r15. No Xid or NVRM line in the kernel journal of any run.
+
+| Stage | Run, build | Two renders per update | Result |
+|---|---|---|---|
+| 0 | r14, 1d7734f | none | Hooks ready |
+| a | r14 | about 3,900 pairs, 1 min | Clean. The picture is like the one-render reference |
+| b | r14 | about 6,100 pairs, 1.7 min | Clean, stores skipped once per pair |
+| c | r14 | about 38,200 pairs, 10.6 min | Clean, with the switches, the pause menu and an area change |
+| d | r15, 7fa0a9d | about 5,900 pairs, 1.6 min | No fault. Flicker not settled, see below |
+| e | r15 | - | Refused itself: MinHook can't hook "set viewport" (VEX prologue). One eye shown, game fine |
+| e | r16, 31bbd7f | 0 | **Crashed as it switched on**, 06:33:55 |
+
+- Call order from a on: `F[wh](W() W() H() E()) P(D)`. 60 updates/s, the display's limit, in every stage; not a measure of cost (no GPU lock, no uncapped run).
+- History restarts: one per switch (mode, pair, stage), none while playing. Resets repeated: 0.
+- **Area change** (r14, at c): on foot from the office through the hall, then two loads of other saves (a forest checkpoint, which begins with a video, and the Lake House). No second render during video and loading; pairs resumed by themselves.
+- **Per eye** (c): left and right show the shift expected, more for near things, HUD at the same place in both. In the Lake House the red light differs between shots; it turns, and does so in one eye and with `pair=0` as well.
+- **d, flicker**: eight shots a second apart, still camera, office. Mean difference between shots 0.51 to 1.12 (of 255) in one set at d against 0.59 to 1.28 with `pair=0`; another set at d, 4 s after the switch, 0.59 to 3.23. Shots a second apart
+  can't show frame-to-frame flicker. Not judged.
+- Not seen: a cutscene with depth of field, frame rate without the 60 Hz limit, `output=sbs`.
+
+**The crash in r16.** `fault: 0xc0000005 on thread 812 at overlap+0x2da37, reading 0x70`, the renderer's thread, 11 ms after "both eyes in one picture: ready", in `picture_refusal`: our code, before any drawing. `context()` read the thread's block one
+pointer too deep: `gs:58` is the list of blocks and its first entry the exe's block, which the game uses directly (0x2025567). We took that block's first word, zero, as the block, and read its ready flag at +0x70. No test ran that file.
+Fixed in the build after r16, **not run in the game yet**; `test/engine_test.cpp` runs the real `picture_engine.cpp` under Wine and crashes with the old line put back.

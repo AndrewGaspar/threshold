@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# The offline tests: two on the host, one under Wine in a throwaway prefix. No game, no display, no lab.
+set -euo pipefail
+cd "$(dirname "$0")/.."; t=$(mktemp -d)
+export WINEPREFIX=$t/pfx WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" DISPLAY= WAYLAND_DISPLAY=
+trap 'wineserver -k 2>/dev/null || true; rm -rf "$t"' EXIT
+f=(-std=c++20 -Wall -Wextra -Isrc -I../../src); rc=0
+for n in pair picture; do
+  g++ "${f[@]}" test/${n}_test.cpp src/$n.cpp $(grep -o 'src/stereo_common[^ ]*\.cpp' test/${n}_test.cpp | sed 's|^|../../|' | sort -u) -o "$t/$n"
+  echo "== $n"; "$t/$n" || rc=1
+done
+x86_64-w64-mingw32-g++ "${f[@]}" -O1 -static -DNOMINMAX test/engine_test.cpp src/picture_engine.cpp src/picture.cpp -o "$t/engine.exe"
+echo "== engine"; timeout 120 wine "$t/engine.exe" 2>/dev/null || { echo "engine: failed or crashed"; rc=1; }
+exit $rc

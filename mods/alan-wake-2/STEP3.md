@@ -1,11 +1,11 @@
-# Overlap step 3: both eyes in one frame (first build, unverified in the game)
+# Overlap step 3: both eyes in one frame (stages 0 to d have run in the game, e hasn't)
 
 2026-12-28. Continues the [feasibility note](../../games/alan-wake-2/feasibility.md), same build (Epic 1.2.11), RVAs in `AlanWake2.exe`.
 **Everything here is static analysis** (disassembly and decompilation) unless marked [inference]. Lab results are in [LAB.md](LAB.md).
 
 ## The first build
 
-`src/pair.{h,cpp}`: the order of steps, no addresses, with a host test (`test/pair_test.cpp`). `src/overlap.cpp`: hooks and refusals. **Nothing here has run in the game.** The test passes, and fails when any one of the fixes is taken out; it
+`src/pair.{h,cpp}`: the order of steps, no addresses, with a host test (`test/pair_test.cpp`). `src/overlap.cpp`: hooks and refusals. Stages 0 to c ran in the game for 13 minutes on 2026-12-29, d for 1.6 ([LAB.md](LAB.md)). The test passes, and fails when any one of the fixes is taken out; it
 checks our logic against a model of the table below, not the game.
 
 With `stereo.pair = 1` and `mode = left | right`, both eyes are rendered inside the world hook: the other eye first, the **shown** eye last. So the engine puts the HUD on the shown eye and presents it, and HUD, end and present run once.
@@ -15,7 +15,7 @@ The UI is therefore painted once per update, which CONTROL Resonant needed. The 
 |---|---|
 | 0 | None: hooks only |
 | a | Same camera, shared histories. Jobs joined between the calls, history reset repeated |
-| b | Adds a previous camera, kept textures and a Streamline viewport per eye; the previous-transform store is left to the last call. Whether its upload state allows that is this stage's question |
+| b | Adds a previous camera, kept textures and a Streamline viewport per eye; the previous-transform store is left to the last call. Whether its upload state allows that is this stage's question: it does (r14) |
 | c | Adds each eye's own camera. **The default**, and the last stage of build 1d7734f |
 | d | Later build. Adds a shadow and a volumetric-light history per eye, the latter with its camera |
 | e | Later build. Both eyes in one picture, HUD in both |
@@ -148,7 +148,7 @@ All static. This is Aberrant's way (`mods/resonant/src/pair.cpp`): exchange poin
 
 ## Both eyes in one picture (stage e)
 
-Static, and **unverified in the game**. `src/picture.{h,cpp}` holds the order (host test `test/picture_test.cpp`), `src/picture_engine.cpp` the engine's functions.
+Static, and **unverified in the game**: r16 crashed before its first drawing (LAB.md; fixed since). `src/picture.{h,cpp}` holds the order (host test `test/picture_test.cpp`), `src/picture_engine.cpp` the engine's functions (`test/engine_test.cpp`). `test/run` runs all tests.
 
 - Each world render leaves its finished picture at `RI+0x448` (0x223bf80), a texture of the pool at 0x38a6f90, and gives it back at once. The next render would get the same one. So the pool's in-use byte is set after each render, under
   the pool's lock, and cleared by its own release (0x22271d0) after the end of the frame.
@@ -157,6 +157,12 @@ Static, and **unverified in the game**. `src/picture.{h,cpp}` holds the order (h
 - Before the end call (0x2239730) both pictures are drawn into the halves of a third pool texture with the engine's own copy (0x2367e50, copy.rfx). That one becomes `RI+0x448`, and the engine's end treats it as usual, HDR and gamma included.
 - **hsbs**: the third texture has the normal width. **sbs**: twice that; the back buffer is made twice as wide at the start, and the end's viewport (0x20404b0) is widened with it. The game keeps seeing its own width.
 - An update with one render, a menu or a video goes into both halves. With sbs that holds for the whole run, also with 3D off.
+
+**Compared with Aberrant** (`wip/aberrant`, `mods/resonant/src/pair.cpp`, which has composed a picture in its game). It has no third texture: it lets the engine's end run per eye, straight into half of the back buffer, and sets viewport and scissor
+again after every bind. Ours draws two copies into a texture first and lets the end run once, because here the HUD call and the end stay single. It gets the device context from a function of its game; Alan Wake II inlines that, so we read the thread's
+block ourselves, and got it wrong (r16). Taken over: the scissor is set with the viewport. Checked against the game's code after r16 [static]: the context's address, the bind structure (a pool texture's first pointer at +0xc8), and that the copy binds nothing.
+
+**sbs is not possible yet**: it needs a hook on "set viewport" (0x20404b0), whose first instructions are VEX-coded, and MinHook refuses those (r15). hsbs only calls it.
 
 Open until it has run: whether copy.rfx samples by position in the viewport (else the squeeze is wrong), whether Streamline accepts the wider back buffer, and the pause menu's frozen background (`RI+0x430`), which is made from the shown
 eye and drawn on it only. The composition uses Northlight's own calls, so little of it can be shared; the halves come from `src/stereo_common/output.h`.

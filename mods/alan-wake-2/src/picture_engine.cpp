@@ -31,8 +31,9 @@ DWORD g_wide_end = 0;
 void* d3d_of(Texture* t) { return *static_cast<void**>(t); }
 uint8_t* pool() { return *global_at<uint8_t*>(rva::kTexturePool); }
 void* context() {
-  auto* tls = **reinterpret_cast<uint8_t***>(__readgsqword(0x58));
-  return tls[kTlsReady] ? tls + kTlsContext : nullptr;
+  // gs:58 is the thread's list of blocks; the exe's is the first. The game reads it the same way (0x2025567).
+  uint8_t* block = *reinterpret_cast<uint8_t**>(__readgsqword(0x58));
+  return block && block[kTlsReady] ? block + kTlsContext : nullptr;
 }
 
 // The pool's own lock, held the way its functions do: they may be called inside it by the same thread.
@@ -73,7 +74,9 @@ void draw_half(void* copy_program, Output layout, Texture* into, int half, Textu
   g_bind(targets, 0);
   const int w = field<int>(target, 0), h = field<int>(target, 4);
   const Rect r = output_half(layout, half, w / int(output_width_scale(layout)), h);
-  o_viewport(context(), r.x, r.y, r.w, r.h, 0, 1);
+  void* ctx = context();
+  o_viewport(ctx, r.x, r.y, r.w, r.h, 0, 1);
+  g_scissor(ctx, r.x, r.y, r.x + r.w, r.y + r.h);  // binding set both to the whole target
   g_copy(copy_program, source, nullptr, nullptr, field<int>(source, 0), field<int>(source, 4));
 }
 

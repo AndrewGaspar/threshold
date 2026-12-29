@@ -21,6 +21,8 @@ case "$*" in
   "lab show"*) echo 'proton = "GE-Proton-test"';;
   "lab shot"*) cp "$T/screen.png" "$4"; echo "$4";;
   "lab launch"*) "$T/fake" 1 60 >/dev/null 2>&1 & echo $! >"$T/game"; echo "{\"event\":\"process up (pid $!)\"}" >>"$HOME/Games/quiver-lab/instances/overlap/events.jsonl";;
+  "lab call"*) [[ ! -e $T/dead ]];;
+  "lab set"*) [[ ! -e $T/same ]] || { echo "Error: no reload line matching /config reloaded/"; exit 1; };;
   "lab logs"*) echo "$T/rayblaster/log";;
 esac
 S
@@ -71,6 +73,11 @@ stereo:   both done" >>"$T/rayblaster/log/overlap.log"
 "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: clean" '(($? == 0)) && grep -q "clean so far" "$T/stage.log" && grep -q "stage=a --wait" "$T/calls"'
 echo "stereo: pair 2, stage a" >>"$T/rayblaster/log/overlap.log"
 "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: an unfinished pair stops the walk" 'grep -q "STOP" "$T/stage.log"'
+sed -i '/stereo: pair/d; /both done/d' "$T/rayblaster/log/overlap.log"
+touch "$T/same"; "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a setting that is already so is no error" 'grep -q "clean so far" "$T/stage.log"'; rm "$T/same"
+touch "$T/dead"; "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a game that doesn't answer stops the walk" '(($? != 0)) && grep -q "STOP: the game" "$T/stage.log"'; rm "$T/dead"
+echo "[ 1.0 8] fault: 0xc0000005" >>"$T/rayblaster/log/overlap.log"
+"$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a fault in the log stops the walk" 'grep -q "STOP: a fault" "$T/stage.log"'; sed -i '/fault:/d' "$T/rayblaster/log/overlap.log"
 echo "2026 rayblaster kernel: NVRM: Xid 31 late" >"$T/journal"
 "$L/slot" stop >"$T/stop.log" 2>&1; ok "stop: a late GPU fault is still reported" 'grep -q "Xid 31 late" "$T/stop.log" && [[ ! -e $OUT/looking ]]'
 : >"$T/journal"; "$L/slot" stop >"$T/stop.log" 2>&1; ok "stop: none" 'grep -q "no GPU fault" "$T/stop.log"'

@@ -51,6 +51,8 @@ proton() { local p; p=$(Q show $I 2>/dev/null | sed -nE 's/^proton = "(.*)"/\1/p
 black() { [[ $(magick "$1" -resize 25% -colorspace gray -format '%[fx:maxima<0.06]' info: 2>/dev/null) == 1 ]]; }
 # LEFT RIGHT OUT CROP: cut the same piece out of both, side by side, without metadata.
 join_pair() { magick "$1" "$2" -crop "$4" +repage +append -strip "$3"; }
+# Change settings. A value that is already so makes no reload line, and `lab set --wait` calls that an error.
+setw() { local o; o=$(Q set $I "$@" --wait 2>&1) || grep -q 'no reload line' <<<"$o" || { echo "$o"; return 1; }; tail -1 <<<"$o"; }
 shot() { Q shot $I "$OUT/$1.png" --settle "${2:-2}" | tail -1; }
 
 case ${1:-} in
@@ -158,17 +160,18 @@ fds)
 shot)  shot "${2:-shot}" 1 ;;
 key)   live; Q key $I "$2"; shot "key-$(date +%H%M%S)" 2 ;;
 trace)
-  live; Q set $I 'install:overlap.ini:[trace]enabled=1' --wait | tail -1; sleep 15
+  live; setw 'install:overlap.ini:[trace]enabled=1'; sleep 15
   Q call $I calls; Q call $I view || true; shot trace 1; tail -45 "$(log)/overlap.log"; live ;;
 eye)
-  live; Q set $I "install:overlap.ini:[stereo]mode=$2" "install:overlap.ini:[stereo]separation=${3:-32.5}" --wait | tail -1
+  live; setw "install:overlap.ini:[stereo]mode=$2" "install:overlap.ini:[stereo]separation=${3:-32.5}"
   shot "eye-$2-${3:-32.5}" 3; grep 'stereo:' "$(log)/overlap.log" | tail -2; live ;;
 opt)
   live; shift; a=(); for x in "$@"; do a+=("install:overlap.ini:[stereo]$x"); done
-  Q set $I "${a[@]}" --wait | tail -1; live ;;
+  setw "${a[@]}"; live ;;
 stage)
   live; l=$(log)/overlap.log; "$SELF" opt pair=1 "stage=$2"; sleep "${3:-60}"; live
-  shot "stage-$2" 1; Q call $I calls || true; l=$(log)/overlap.log
+  shot "stage-$2" 1; Q call $I calls || { log >/dev/null; grep -m3 'fault:' "$l" || true; say "STOP: the game doesn't answer"; exit 1; }
+  l=$(log)/overlap.log; ! grep -m3 'fault:' "$l" || { say "STOP: a fault in the log"; exit 1; }
   grep -E 'one render per frame|took over|access violation|picture ' "$l" | tail -5 || true
   # A pair that began and didn't end names the call that is stuck or crashed.
   awk '/stereo: pair [0-9]+, stage/{a++} /both done/{b++} END{print "pairs logged: " a+0 ", finished: " b+0; exit a!=b}' "$l" || { say "STOP: a pair didn't finish"; exit 1; }
@@ -179,8 +182,8 @@ pair)
   if [[ ${3:-} == packed ]]; then      # stage e: both eyes are in one shot
     shot raw 2; magick "$OUT/raw.png" -crop 2x1@ +repage -resize '200%x100%!' "$OUT/raw-%d.png"
   else
-    for e in left:0 right:1; do Q set $I "install:overlap.ini:[stereo]mode=${e%:*}" --wait | tail -1; shot "raw-${e#*:}" 4; done
-    Q set $I "install:overlap.ini:[stereo]mode=$m" --wait | tail -1
+    for e in left:0 right:1; do setw "install:overlap.ini:[stereo]mode=${e%:*}"; shot "raw-${e#*:}" 4; done
+    setw "install:overlap.ini:[stereo]mode=$m"
   fi
   w=$(magick identify -format '%w %h' "$OUT/raw-0.png"); read -r w h <<<"$w"
   for x in 0 1; do ! black "$OUT/raw-$x.png" || { say "black picture: no pair"; exit 1; }; done
