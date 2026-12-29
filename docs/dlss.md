@@ -32,13 +32,31 @@ dlssd driver fallback snippet"), RR is created, and the first in-world evaluatio
 | r12 | 2 | false | RR guard | alive, preset K |
 
 The user's real install has `m_eDLSSQuality: 2` (the menu's DLSS on with RT effects on), so a real
-session would hit this too. **Threshold tells the game RR is unavailable** (`src/features/dlss.cpp`, a hook on the
-game's exported `NVSDK_NGX_D3D12_GetFeatureRequirements`, feature 13, asked once at start) unless `[dlss]
-ray_reconstruction = 1`, which puts the game on its own Windows fallback path. If that hook can't be made, or RR is
-tried anyway, its creation is refused (`NVSDK_NGX_D3D12_CreateFeature`). Until this fix only that refusal existed. It
-keeps the game alive, but the game then moves DLSS after post-processing and gives it the tone-mapped picture (LDR)
-instead of the scene (HDR); re/dlss.md 1.6. threshold.log's `CreateFeature(SuperSampling=1)` lines say which input
-DLSS gets.
+session would hit this too. **Threshold applies 2 as 1** (`src/features/dlss.cpp`, a hook on the
+renderer's "apply settings", renderer+0x1374b0) unless `[dlss] ray_reconstruction = 1`: plain Super Resolution with the game's own
+ray-tracing filters. The game's menu and renderer.ini keep the 2. If that hook can't be made, or RR is tried anyway, its creation
+is refused (`NVSDK_NGX_D3D12_CreateFeature`), as before.
+
+Until this fix only the refusal existed. It keeps the game alive, but DLSS then runs after post-processing, on the tone-mapped
+picture (LDR) instead of the scene (HDR). Removing the RR DLL gives HDR input, but the game leaves its ray-tracing filters off, and
+surfaces speckle (re/dlss.md 1.6). Live, laptop lab, 1920x1080 output, same save, spot and camera; the input is from
+threshold.log's `CreateFeature(SuperSampling=1)` line and the NGX overlay; "speckle" is the mean difference from a blurred
+copy on one wall (0-255), about 0.9 being clean:
+
+| run | build | RR DLL | render | `m_eDLSSQuality` | input | speckle |
+|---|---|---|---|---|---|---|
+| r62 | this fix, test commands added | found | 1920x1080, 1280x720 | 2 | HDR | 0.9, 0.9 |
+| r62 | same | found | 1920x1080, 1280x720 | 1 | HDR | 0.9, 0.8 |
+| r62 | same | found | 1920x1080, 1280x720 | 0 | (DLSS off) | 0.8, 0.7 |
+| r62 | same | found | 2400x1350, fresh start | 2 | HDR | 0.9, picture normal |
+| r62 | same, only the old refusal | found | 1920x1080, 1280x720 | 2 | **LDR** | 0.9, 0.9 |
+| r61 | RR reported as unavailable | found | 1920x1080, 1280x720 | 2 | HDR | **2.6, 3.1** |
+| r53 | no mod | `nvngx_dlssd=d` | 2400x1350 | 2 | HDR | **1.8** |
+| r63 | this fix as shipped, stereo `hsbs` + 2x frame generation | found | 1280x720 per eye | 2 | HDR, both eyes | clean by eye |
+| r64 | this fix as shipped | `nvngx_dlssd=d` | 1280x720 | 2 | HDR | 0.9 |
+
+At normal sizes LDR input made no visible difference in matched stills (r62). Not compared in motion, in bright or high-contrast
+scenes, or on an HDR display.
 
 **Without the mod:** the Wine DLL override `nvngx_dlssd=d` also stops it. The disabled load order
 covers NGX's full-path load of `/usr/lib/nvidia/wine/nvngx_dlssd.dll`, and NGX then reports
@@ -46,7 +64,8 @@ covers NGX's full-path load of `/usr/lib/nvidia/wine/nvngx_dlssd.dll`, and NGX t
 same SR fallback, and the vanilla game with `m_eDLSSQuality: 2` stays up in-world (live, run r15,
 `--no-mod`). Quiver ships it as the built-in fix `control-no-ray-reconstruction` (quiver
 0.1.0.r696, `[launch] dll = { nvngx_dlssd = "d" }`), installed for the user's Control on 2026-11-22.
-Threshold does the same itself for installs without that fix.
+That fix alone
+leaves the ray-tracing filters off (above); with Threshold they are on.
 
 ## Render resolution larger than the output (game writes it; Threshold clamps it)
 

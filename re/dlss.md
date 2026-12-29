@@ -195,26 +195,31 @@ native-resolution SDR (DLAA-like, tone-mapped input, IsHDR=0).
   and the renderer clears the RR flag (static `FUN_18011b4c0` 0x11b6a7..0x11b6ad). **Do not enable RR without supplying those inputs.**
   The world/view matrices in the RR eval block stay zero (memset; nothing writes eval index 0x45/0x46).
 
-**How the game decides on RR, and why refusing the feature is too late** (all static):
+**How the game decides on RR, and why refusing the feature is too late** (static unless marked):
 
 1. Once, in `initDLSS` (d3d 0x1e951): the exported `NVSDK_NGX_D3D12_GetFeatureRequirements` (0x52b10) for feature 13.
    Success and `FeatureSupported == 0` set DLSSData+0x09, which `isRRSupported` returns. Nothing asks again. (The capability
    parameters are read for Super Resolution only.) Under Proton the driver's `nvngx_dlssd.dll` makes the answer yes.
 2. coregame 0xacf20 (settings defaults) stores `m_eDLSSQuality` = 0 without SR, 1 with SR, **2 with SR and RR support**.
 3. Applying settings (renderer 0x137dca..0x137e2f): `m_eDLSSQuality == 2`, `isRaytracingSupported()` and an RT effect on set the
-   renderer's RR flag (0x914620). **It doesn't look at RR support.** The RR flag also sets "DLSS before post"
-   (0x802922; section 1.5).
+   renderer's RR flag (the tweakable's value, 0x914620). **It doesn't look at RR support.** The flag
+   - sets "DLSS before post" (0x802922; section 1.5);
+   - **turns the ray-tracing filters off**, for RR to do their work: 0x12b8a6 uses 0 for "rt:DGI Filter Pass Count", 0x12cd3e skips
+     the "rt:Reflection Filter Pass Count" passes, 0x12bd9d changes the scale of "rt:Indirect diffuse radius";
+   - takes the jitter index modulo 1024 instead of the length for the render scale (0x11de2e).
+   The three ray-tracing readers go through the tweakable object (0x914570), so a search for 0x914620 misses them.
 4. Each frame (renderer 0x11b697): `resetDLSSFeature(.., hdr = early || hdrDisplay, rr = RR flag, ..)`.
-   - **RR unsupported** (+0x09 = 0): `rr` is ANDed away inside, an SR feature is made with IsHDR, the call succeeds and both renderer
-     flags stay set. DLSS runs before post-processing. This is what an install without `nvngx_dlssd.dll` does.
-   - **RR supported, but its CreateFeature fails**: the call returns false, and 0x11b6a7 clears the RR flag **and the
-     "DLSS before post" flag**. The next frame makes an SR feature without IsHDR, and DLSS runs on the late path, on the
-     tone-mapped picture, also when upscaling, which the game never does by itself. The flags are only computed
-     again when settings are applied, and then RR is tried and refused again.
-     Above the output size the late path's picture goes black (live, laptop lab r49).
+   - **RR unsupported** (no `nvngx_dlssd.dll`, as on Windows, or `nvngx_dlssd=d`): `rr` is ANDed away inside, an SR feature is made
+     with IsHDR, the call succeeds and both flags stay set. DLSS gets HDR input, but **the filters stay off with
+     nothing in their place: white speckle on surfaces lit by diffuse GI** (live, r53 without the mod, r54, r61).
+   - **RR supported, but its CreateFeature fails**: the call returns false, and 0x11b6a7 clears the RR flag **and "DLSS before
+     post"**. The filters are back, but the next frame makes an SR feature without IsHDR, and DLSS runs on the late path, on
+     the tone-mapped picture, also when upscaling, which the game never does by itself. Above the output size that
+     picture goes black (live, r49).
 
-So RR has to be refused at step 1. Left set, the RR flag has one other direct reader: 0x11de2e takes the jitter index modulo
-1024 instead of modulo the length computed from the render scale.
+So neither refusing the creation nor reporting RR as unavailable is right: the renderer must not see the 2. With
+`m_eDLSSQuality` 1 it runs the same Super Resolution on HDR input with the filters on. Threshold hooks step 3's function (0x1374b0,
+`(RendererX86*, const UserRendererSettings*)`) and passes a copy with 1; the game's own settings and renderer.ini keep the 2.
 
 ### 1.7 Where to set presets M / L / K
 
@@ -464,7 +469,6 @@ d3d_rmdwin10_f.dll:
 | 0x2dc50 | `DeviceUtil::create` (export) | `48 8b c4 55 41 54 41 55 41 56 41 57 48 8d 68 b8 48 81 ec 20 01 00 00 48` |
 | 0x2a6e0 | factory/device/swapchain init | `48 8b c4 57 41 54 41 55 41 56 41 57 48 81 ec 40 07 00 00 48 c7 80 80 f9` |
 | 0x2bfb0 | swapchain resize | `48 8b c4 55 56 57 41 54 41 55 41 56 41 57 48 8d 68 b8 48 81 ec 10 01 00` |
-| 0x52b10 | `NVSDK_NGX_D3D12_GetFeatureRequirements` (export) | `40 55 56 57 48 81 ec 60 01 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4` |
 | 0x3a520 | `NativeTexture::prepareForConsuming` (export) | `41 56 48 83 ec 50 48 c7 44 24 20 fe ff ff ff 48 89 5c 24 68 48 89 74 24` |
 
 renderer_rmdwin10_f.dll:
