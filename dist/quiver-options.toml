@@ -429,3 +429,13 @@ help = "The size the game renders at before DLSS upscales it (one eye's in stere
 group = "Upscaling"
 order = 11
 level = "basic"
+roles = ["render.resolution"]
+
+[metric."output.resolution"]
+kind = "text"
+label = "Output resolution"
+help = "The size DLSS upscales to: the game's output (one eye's in stereo 3D, before half side-by-side squeezes it)."
+group = "Upscaling"
+order = 12
+level = "basic"
+roles = ["output.resolution"]

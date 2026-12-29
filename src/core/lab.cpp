@@ -8,6 +8,7 @@
 #include <mutex>
 #include <sstream>
 
+#include "core/config.h"
 #include "core/log.h"
 
 namespace th {
@@ -166,6 +167,13 @@ void lab_init() {
   CreateDirectoryW((g_lab + L"\\req").c_str(), nullptr);
   CreateDirectoryW((g_lab + L"\\rsp").c_str(), nullptr);
   TH_LOG("lab: channel at %s", narrow(g_lab).c_str());
+  // `option ID VALUE`: a value as Quiver's SDK callback hands it over (core/quiver.cpp on_values), which
+  // the lab's read-only SDK channel never sends.
+  lab_verb("option", [](const std::vector<std::string>& a, bool& ok) -> std::string {
+    if (a.size() != 2) return ok = false, json_str("option ID VALUE");
+    cfg_set(a[0], a[1], "quiver (lab)");
+    return json_str(cfg_str(a[0]));
+  });
   lab_verb("ping", [](const std::vector<std::string>&, bool&) { return json_str("pong"); });
   CloseHandle(CreateThread(nullptr, 0, lab_thread, nullptr, 0, nullptr));
 }

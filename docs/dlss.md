@@ -31,10 +31,33 @@ dlssd driver fallback snippet"), RR is created, and the first in-world evaluatio
 | r11 | 2 | true | RR guard | alive, RR refused, SR created |
 | r12 | 2 | false | RR guard | alive, preset K |
 
-The user's real install has `m_eDLSSQuality: 2` (the menu's DLSS on with RT effects on), so a real
-session would hit this too. **Threshold refuses RR feature creation** (`src/features/dlss.cpp`, a hook
-on the game's exported `NVSDK_NGX_D3D12_CreateFeature`, feature 13) unless `[dlss]
-ray_reconstruction = 1`, which puts the game on its own Windows fallback path.
+The user's real install has `m_eDLSSQuality: 2` (the game's own default where it finds RR; its menu's DLSS switch writes 0 and 1
+only, live r66), so a real
+session would hit this too. **Threshold applies 2 as 1** (`src/features/dlss.cpp`, a hook on the
+renderer's "apply settings", renderer+0x1374b0) unless `[dlss] ray_reconstruction = 1`: plain Super Resolution with the game's own
+ray-tracing filters. The game's menu and renderer.ini keep the 2. If that hook can't be made, or RR is tried anyway, its creation
+is refused (`NVSDK_NGX_D3D12_CreateFeature`), as before.
+
+Until this fix only the refusal existed. It keeps the game alive, but DLSS then runs after post-processing, on the tone-mapped
+picture (LDR) instead of the scene (HDR). Removing the RR DLL gives HDR input, but the game leaves its ray-tracing filters off, and
+surfaces speckle (re/dlss.md 1.6). Live, laptop lab, 1920x1080 output, same save, spot and camera; the input is from
+threshold.log's `CreateFeature(SuperSampling=1)` line and the NGX overlay; "speckle" is the mean difference from a blurred
+copy on one wall (0-255), about 0.9 being clean:
+
+| run | build | RR DLL | render | `m_eDLSSQuality` | input | speckle |
+|---|---|---|---|---|---|---|
+| r62 | this fix, test commands added | found | 1920x1080, 1280x720 | 2 | HDR | 0.9, 0.9 |
+| r62 | same | found | 1920x1080, 1280x720 | 1 | HDR | 0.9, 0.8 |
+| r62 | same | found | 1920x1080, 1280x720 | 0 | (DLSS off) | 0.8, 0.7 |
+| r62 | same | found | 2400x1350, fresh start | 2 | HDR | 0.9, picture normal |
+| r62 | same, only the old refusal | found | 1920x1080, 1280x720 | 2 | **LDR** | 0.9, 0.9 |
+| r61 | RR reported as unavailable | found | 1920x1080, 1280x720 | 2 | HDR | **2.6, 3.1** |
+| r53 | no mod | `nvngx_dlssd=d` | 2400x1350 | 2 | HDR | **1.8** |
+| r63 | this fix as shipped, stereo `hsbs` + 2x frame generation | found | 1280x720 per eye | 2 | HDR, both eyes | clean by eye |
+| r64 | this fix as shipped | `nvngx_dlssd=d` | 1280x720 | 2 | HDR | 0.9 |
+
+At normal sizes LDR input made no visible difference in matched stills (r62). Not compared in motion, in bright or high-contrast
+scenes, or on an HDR display.
 
 **Without the mod:** the Wine DLL override `nvngx_dlssd=d` also stops it. The disabled load order
 covers NGX's full-path load of `/usr/lib/nvidia/wine/nvngx_dlssd.dll`, and NGX then reports
@@ -42,7 +65,8 @@ covers NGX's full-path load of `/usr/lib/nvidia/wine/nvngx_dlssd.dll`, and NGX t
 same SR fallback, and the vanilla game with `m_eDLSSQuality: 2` stays up in-world (live, run r15,
 `--no-mod`). Quiver ships it as the built-in fix `control-no-ray-reconstruction` (quiver
 0.1.0.r696, `[launch] dll = { nvngx_dlssd = "d" }`), installed for the user's Control on 2026-11-22.
-Threshold's own refusal stays in place for installs without that fix.
+That fix alone
+leaves the ray-tracing filters off (above); with Threshold they are on.
 
 ## Render resolution larger than the output (game writes it; Threshold clamps it)
 
@@ -57,16 +81,21 @@ not known.
   and frame generation got no input. The game rendered 66 MP and was killed for lack of memory 37 s in
   (kernel: anon-rss 21.8 GB plus 3.4 GB swap; VRAM peak 11.6 GB per Quiver).
 
-Control's own menu offers at most 1.5x the output ("DLAA+Supersampling", live r25), and this guard
-undoes those choices too. At launch (DllMain, the
-same pass that sets the intro and DLSS-model keys), `rsettings.cpp` sets a larger render resolution back
-to the output size. It logs `renderer.ini: render resolution WxH is larger than the output WxH; set to
-WxH`. `[game] clamp_render_resolution = 0` turns this off.
+It also keeps a size from another display: rayblaster's Steam file held render 5120x1440 with output 3840x1080 (2026-12-29).
+
+What stays is what Control's own menu can set (`src/features/render_size.h`, used by the clamp and by "back on `game`" below):
+anything up to the output, and above it only the menu's supersampling: the output times 1.25, 4/3 or 1.5, rounded, neither side
+over 8192, and only if `m_ePostProcessQuality` isn't 1 (static, `addDLSSResolutionOptions`, re/dlss.md 5; 1.25x and 1.5x also live, r25).
+At launch (DllMain, the same pass that sets the intro and DLSS-model keys), `rsettings.cpp` puts any other size that is above the output
+on either axis back to the output size. It logs `renderer.ini: render resolution WxH is above the output WxH and not a size the menu
+offers; set to WxH`. `[game] clamp_render_resolution = 0` turns this off. Host test: `tools/render-size-test.cpp`.
+
+**Not told apart:** a leftover that is also a menu size for the new output. 5120x1440 at 3840x1080 is exactly 4/3, so
+that Steam file's size stays, like a choice. Any `render_scale` other than `game` replaces it, as does a pick in the menu.
 
 Verified live in lab run r17 (laptop `control`). The instance's file was set to 5760x3240 at 1920x1080.
 Threshold logged the clamp, the file read 1920x1080 afterwards, and DLSS created its feature at
-1920x1080. A render resolution at or below the output is left alone (static: the guard only acts when
-either axis exceeds the output).
+1920x1080 (the guard then acted on anything above the output; the exception for the menu's sizes is newer).
 
 ## DLSS mode (render resolution): `[dlss] render_scale`
 
@@ -93,8 +122,8 @@ numbers: an exact match is what makes `resetDLSSFeature` pick the mode directly.
   Quality when Windowed is chosen in its menu with DLSS on (static, coregame 0x1c8ef0; seen in r29): that
   counts as a menu choice.
 - **Back on `game`**, the player's own last choice returns: exact at the output size it was made for, else
-  the same mode or ratio, and never above the output (the menu's "DLAA+Supersampling" sizes come back as
-  DLAA). It is kept in `threshold-render-scale.ini` next to renderer.ini while a mode is in force; if that
+  the same mode or ratio. A "DLAA+Supersampling" size comes back at the same output size; at another one it
+  is capped at the output (DLAA). It is kept in `threshold-render-scale.ini` next to renderer.ini while a mode is in force; if that
   file can't be written, the size can't be restored after a restart (logged).
 - **`game`** from the start: no hook, no edit.
 - **DLSS off** (`m_eDLSSQuality` 0): it waits until DLSS is on.
@@ -128,10 +157,24 @@ the world, from the NGX overlay in screenshots:
 | r32-r34 | 3840x1080 display, stereo `full`, off, `full` (main menu) | 960x540 -> 1920x1080 per eye; 1920x540 -> 3840x1080; and back |
 | r35 | 5120x1440 (main menu) | Quality 3413x960, Balanced 2970x835, Performance 2560x720, Ultra Perf 1707x480, each the intended NGX mode |
 | r36 | 3840x2160 `hsbs` after 5120x1440 (main menu) | Quality 2560x1440, Performance 1920x1080, Balanced 2227x1253, Ultra Perf 1280x720, each the intended mode |
+| r37 | in the world, mono, 1920x1080 output, file at 2400x1350 (1.25x): quality, performance, game, quality, game through the lab verb `option` | the clamp left 2400x1350 alone; 1280x720, 960x540 and 2400x1350 again, each applied live. At 2400x1350 the picture was wrong, see below |
+
+The lab verb `option ID VALUE` sets a value with the call the Quiver SDK callback uses (`cfg_set`). The
+lab's SDK channel carries no option values, so a real SDK `set` can't be tested there. At home Quiver sends
+one only for options a mod declares with `quiver_handle_option`; Threshold declares none, so a change on
+Quiver's Options page reaches the running game as an edit of threshold.ini, the path of r25-r36 (read in
+Quiver's source, `deliver_live`).
+
+(The wrong picture in r37 was Threshold's old way of refusing Ray Reconstruction, fixed since: see "The Ray Reconstruction
+crash" above, run r62.)
+
+r55, stereo `hsbs`, in the world, quality 2 with `nvngx_dlssd=d`: `option` to quality, performance and
+back to `game` gave 1280x720, 960x540 and 1920x1080 in both eyes' overlays; `output.resolution` stayed 1920x1080
+(one eye's size).
 
 Not checked: 5120x1440 and 3840x2160 in the world, a monitor mode change while the game runs (only
-its own menu's resolution change), HDR, HypXRland, and a change sent through Quiver's SDK (these came
-through threshold.ini). At a changed display size the first frames after the start render at native size.
+its own menu's resolution change), HDR, HypXRland, and a change sent through
+Quiver's SDK. At a changed display size the first frames after the start render at native size.
 Quiver's `dlss.sr.scale` tweak drives the option through `[provides."dlss.sr.scale"]` in
 `dist/quiver-options.toml` (`app` and `custom` map to `@keep`). The option is
 `apply = "live"`.
@@ -165,6 +208,9 @@ tweak), and choose M or L with Quiver's DLSS Super Resolution model tweak.
 `dlss.cpp` reports the upscaler to Quiver's Sight (`threshold.upscaler`, `threshold.res.internal`,
 docs/fg.md section 11): `DLSS <mode> <preset>` (the preset the game hints for that mode; a DRS
 override can replace it, and Quiver's own NGX-log row shows the one used) and the SR feature's render
-size, at each SR feature creation. Once the game has released every SR feature (a `ReleaseFeature`
-hook), the upscaler reads `off` and the resolution `native`. Live on rayblaster 2026-11-23: `DLSS DLAA F`
+size, at each SR feature creation or return to an earlier size. `threshold.output.resolution` (the
+catalog's name and role; `res.internal` claims `render.resolution`) is what DLSS upscales to (when
+supersampling, the render size: DLSS runs as DLAA there and the game scales down afterwards). In stereo 3D
+both are **one eye's**: `sbs`/`full` shows it 1:1, `hsbs` squeezes it to half the screen's width. Once the game has released every SR feature (a `ReleaseFeature`
+hook), the upscaler reads `off` and the resolution `native`, and the output is the swapchain's size as the game asked for it. Live on rayblaster 2026-11-23: `DLSS DLAA F`
 with the legacy model and `DLSS DLAA K` without, `1920×1080`. The `off` path is static only.
