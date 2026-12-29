@@ -12,6 +12,7 @@
 
 #include "core/config.h"
 #include "core/log.h"
+#include "core/product.h"
 
 namespace th {
 namespace {
@@ -21,7 +22,7 @@ std::mutex g_metrics_mu;
 std::vector<std::pair<std::string, ::quiver_metric>> g_metrics;  // declared, for the verdict log
 
 // Quiver answers declarations after connecting (metrics_ok): log each verdict once, so a refused
-// metric (a kind this Quiver doesn't take, a bad descriptor) shows in threshold.log.
+// metric (a kind this Quiver doesn't take, a bad descriptor) shows in the log.
 void log_verdicts() {
   for (int i = 0; i < 20; i++) {
     bool pending = false;
@@ -51,7 +52,7 @@ int on_values(void*, const quiver_value* v, int n) {
 }  // namespace
 
 void quiver_init() {
-  g_q = quiver_open("threshold", nullptr, 0);
+  g_q = quiver_open(TH_ID, nullptr, 0);
   quiver_on_values_cb(g_q, on_values, nullptr);
   TH_LOG("quiver SDK: %s", quiver_connected(g_q) ? "connected" : "opened (connects in background)");
   if (g_q && !g_layout.empty()) quiver_set_stereo_layout(g_q, g_layout.c_str());

@@ -11,6 +11,7 @@
 #include "core/hook.h"
 #include "core/lab.h"
 #include "core/log.h"
+#include "core/product.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -104,7 +105,7 @@ std::string where(uintptr_t a) {
   std::wstring base = slash == std::wstring::npos ? w : w.substr(slash + 1);
   uintptr_t off = a - reinterpret_cast<uintptr_t>(m);
   if (off < 0x1000) return {};  // the module base / headers: data, not a return address
-  if (m == reinterpret_cast<HMODULE>(&__ImageBase)) base = L"threshold";
+  if (m == reinterpret_cast<HMODULE>(&__ImageBase)) base = TH_ID_W;
   char b[160];
   snprintf(b, sizeof b, "%ls+%#llx", base.c_str(), (unsigned long long)off);
   return b;
