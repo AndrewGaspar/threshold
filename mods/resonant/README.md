@@ -7,12 +7,20 @@ First test version (0.2.0), for the Steam version of the game (build 27132321; w
 In the game's display settings:
 
 - **DLSS on** as the upscaler, any quality. With FSR the picture is noisy in 3D.
-- **Off:** path tracing, ray tracing, Ray Reconstruction, frame generation. With any of them on you get the normal flat picture, and `aberrant.log` says which one it was.
+- **Off:** path tracing, ray tracing, Ray Reconstruction, frame generation. With any of them on you get the normal flat picture over the whole screen, and `aberrant.log` says which one it was.
 - **HDR** can stay on: in the lab it passed with 3D at 3840x2160 (a short run in a test setup, not on a real desktop). Turning it off isn't known to prevent the hang described next; start without it once if you want to be cautious.
 
 Depth of field, motion blur, film grain, lens distortion and vignette can stay as you like them.
 
-Then set **3D mode** to *Side by side* on the mod's Options page in Quiver. It works while the game runs. Your display has to be in half side-by-side mode; if Hyprland runs the display, the mod tells it.
+Then set **3D mode** to *Side by side* on the mod's Options page in Quiver. It works while the game runs.
+
+**Telling Hyprland that the window is 3D.** The mod tells Quiver, and the mod's own message to Hyprland can't get out of Steam's container. Until Quiver passes it on for Steam games, tag the window yourself, once 3D is on:
+
+```sh
+hyprctl dispatch 'hl.dsp.window.tag({ tag = "+stereo-hsbs", window = "class:steam_app_3669870" })'
+```
+
+The same with `-stereo-hsbs` takes the tag off again. Do that when you turn 3D off, or the flat picture is treated as two halves.
 
 ## The first start: the game can hang the graphics card, with or without this mod
 

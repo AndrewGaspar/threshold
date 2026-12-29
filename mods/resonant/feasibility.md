@@ -286,9 +286,13 @@ again. With an upscaler other than DLSS or TAA the histories are reset every fra
 switched off, the left eye's kept textures stay allocated until it is on again. Streamline's second viewport is never freed.
 Histories that both eyes still share: section 14.
 
-**Telling the display.** While the picture is packed, the game's window carries the Hyprland tag `stereo-hsbs` or `stereo-sbs`
-and Quiver's overlay is told the same (`src/core/hyprland`, `src/core/quiver`, unchanged from Control). Checked against the
-stand-in only. The tag needs a Hyprland session: none was there in the lab runs.
+**Telling the display.** The mod says `mono` to Quiver at launch, `hsbs` in the update of the first pair, and `mono` again in the update
+in which 3D goes off or is refused (`quiver_set_stereo_layout`, `settle_packing` in `pair.cpp`). The picture changes in the same
+update: a refused one is the game's own, over the whole width. Two exceptions keep the halves, with one picture in both: menus and loading
+screens without a world after a pair, and up to 10 updates in a row in which the camera isn't one we know. With `output = sbs` the
+back buffer is always in halves, so it says `sbs` from the first update on. The window's Hyprland tag follows the same rule, but needs
+the compositor's socket, which Steam's container doesn't share: there Quiver has to set the tag, or the user (README). Checked
+against the stand-in only: what the mod asks of the SDK, not that Quiver receives it.
 
 ## 12. First live run and what it settled
 
@@ -470,7 +474,7 @@ All [S]. Neither has been run with the mod.
 | | in this version | what happens |
 |---|---|---|
 | the game's frame generation: DLSS (any multiplier, dynamic) and FSR | **refused in 3D** | half side-by-side: one call, the game's own full picture, no halves, no window tag, one log line. Full side-by-side: the swapchain is twice as wide from launch, so there is no "own picture": **the mod keeps frame generation off** (below), at launch and when it is switched on later, and 3D goes on. One log line |
-| Ray Reconstruction, ray tracing, path tracing | **refused in 3D** | one call, its picture in both halves |
+| Ray Reconstruction, ray tracing, path tracing | **refused in 3D** | one call, the game's own full-width picture, "mono" to Quiver |
 | HDR output | **passed through, seen right at 3840x2160 under gamescope** | the pair is drawn into its halves by the game's own HDR drawing (`0x3085040`) |
 | Reflex, DLSS Super Resolution, DLAA | passed through | DLSS with one viewport per eye |
 
