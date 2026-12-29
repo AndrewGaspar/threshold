@@ -193,7 +193,7 @@ geometry is right and there was no Xid.
 
 # Step 4: the ten-minute session
 
-**Status: main session run; `new` failed once (no depth), its second try had depth but was cut short, the third passed, and the fourth launch and `hdr` ran. Left: the black left eye at one cut (below), `full` and `perf`.** Wait for the GO. The rules at the top hold.
+**Status: main session run; `new` failed once (no depth), its second try had depth but was cut short, the third passed, and the fourth launch and `hdr` ran. The black left eye is found and fixed, and `perf` ran (both below). Left: `full`.** Wait for the GO. The rules at the top hold.
 `lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
 picture tests on made-up pictures.
 
@@ -253,19 +253,48 @@ GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, ga
 | `hdr` at 3840x2160 | swapchain A2B10G10R10, HDR10 PQ, gamescope sees HDR. All 966 draws the HDR way; each half is the whole picture (0.98 alike), as bright as in 2D (40 and 40 of 255, tone-mapped), 89 % of 137 tiles shifted; peak 1097 nits, 0.1 % above 203. No repeat in SDR needed | measured |
 | graphics memory | 12.4 GB in use on the whole card at 3840x2160 with 3D on (3.9 GB before the first launch) | measured |
 
-**The black left eye, so far.** Probably not the HUD's composite (`0x353e3c0`): it only reads and runs in both calls [S]. A guess, not
-established: something that blacks out the picture is used up by the first call or skipped in the second, as in section 13 of
-feasibility.md. The mod itself skips the UI paint, both video steps and the transform stores there. To find it: the same cut again
-with those skips switched off one by one. Other fades (falls, deaths, scene ends) weren't checked for it.
+**The black left eye:** found and fixed since, see the results of the black-eye slot below.
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
-## The next slot (30 minutes, waits for the GO): the black left eye, then `perf`
+## Results of the black-eye slot and `perf` (2026-12-29, 15:02 to 15:24, three launches)
+
+GE-Proton11-19-hypxr-r2 with ntsync, gamescope. No Xid, no `NVRM` line, no fault, no stall report. Every presented picture was read back
+in the first two launches (1920x1080 half side-by-side), none missed.
+
+**Cause.** The game's fades to and from black are a full-screen shape, queued once per update in the shape engine. The first eye's render
+drew it and its end emptied the queue, so the right eye was drawn without the fade: **the left eye was right, the right one wrong**.
+feasibility.md, section 13. The fix keeps the update's shapes for the second render.
+
+| | before (build ad3b872) | after (the fix) | |
+|---|---|---|---|
+| opening scene to play | left half black alone for 486 ms (57 pictures), then darker for 239 ms | both black for 485 ms (58 pictures), then up alike | measured |
+| Exit to Menu | left black alone for 89 ms, then darker for 229 ms | both black for 40 ms, no difference between the halves | measured |
+| Load Game | not compared | both black for 58 ms, then up alike | measured |
+| with `ui_paint=1` | still black in the left half only: not the UI paint | | measured |
+
+The two columns are two launches with two builds; `shapes=0` against `shapes=1` in one launch wasn't tried. In the second launch the
+shapes were kept in all 26129 pairs, `undrawn` 0. In the first, the first New Game showed no fade in either eye, the second did. Not
+tried: the fade of a fall and respawn, and fades in conversations.
+
+**`perf`**, third launch, same build as the second, under the GPU lock: 3840x2160 half side-by-side, HDR, DLSS Quality (2560x1440), the
+person's settings but for RT, PT, RR and frame generation, vertical sync off; one corridor, camera still, 5 rounds of 20 s each way.
+
+| | 2D | 3D |
+|---|---|---|
+| frames per second | 113.5 | 57.4 (-49 %) |
+| frame time, mean / p99 | 8.81 / 9.50 ms | 17.43 / 18.71 ms (mean +98 %) |
+| 1 % low | 103.2 | 52.3 |
+
+The card was at about 574 W and 82 to 83 °C in both, probably its power limit. Load average 3.6 before and 4.0 after; a video wallpaper
+(8 % of a core, 710 MB of graphics memory) and an eye tracker ran throughout. One quiet place: fights and open levels may cost more or less.
+
+## The black-eye slot: the plan (run, results above)
 The probe (`src/probe.h`, `lab/debug.ini`, not in the package) needs `probe = 1` at launch, which `cut-launch` does. It reads nine rows of
 every presented picture back and logs each time a half is black or darker, with its length. From each cut, start or end of a
 cinematic, or black half on it logs for 60 pairs what only one of the two renders has: shader constants (by name; those that sound like a
 fade in any case), shaders, UI views, and words of the exe's data and the renderer object that the first render left changed for the second.
-What always differs is taken from a pair in 64 before, and listed once. Seen with stand-ins only.
+What always differs is taken from a pair in 64 before, and listed once. It has since worked in the game.
 1. `cut-launch`. Look at each picture before a key. Load the save first: `cut load 25` just before (a fade from black, cheap).
 2. New Game; if the scene shows a way to skip it, use that from the second try on. `cut base 125` right after starting it.
 3. What only one render has at the black pictures tells which switch to try: `cut NAME 125 ui_paint=1`, `world_videos`, `hud_videos`, `stores`,

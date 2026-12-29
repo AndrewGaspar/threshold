@@ -39,10 +39,9 @@ The Development page is for testing; leave it as it is.
 
 ## Known limits
 
-- About twice the work for the graphics card. How many frames per second that costs hasn't been measured.
+- About half the frame rate of 2D. Measured in one corridor on an RTX 5090 at 3840x2160 (half side-by-side, DLSS Quality, no ray tracing): 113 frames per second in 2D, 57 in 3D.
 - No 3D with ray tracing, path tracing, Ray Reconstruction or frame generation.
 - Tried at 1920x1080, 1280x720 and, briefly, 3840x2160; not on an ultrawide screen.
-- After the opening scene, the left eye can be black for up to about a second while the right one already shows the next picture. Other fades to black may do the same.
 - When a scene cuts to an extreme close-up, there can be too much depth for about a third of a second before the limit catches up.
 - Some effects may play too fast.
 - Conversations, videos in the world and long fights in 3D haven't been checked.
