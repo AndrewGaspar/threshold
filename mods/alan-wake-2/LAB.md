@@ -609,9 +609,9 @@ The same instance. The setting must be there at the start: copy the release fold
 
 ### P. Frame times at the person's size (was C)
 
-Script `lab/perf`, rehearsed with stand-ins (`lab/perf-test`), not yet run in the lab. Its own launch and instance (`overlap-perf`), a366e72 (0.1.7, meant to replace the installed build), about 20 minutes, **under the GPU lock**, which slows other instances.
+Script `lab/perf`, rehearsed with stand-ins (`lab/perf-test`), not yet run in the lab. Its own launch and instance (`overlap-perf`), 47cd913 (0.1.8, meant to replace the installed build), about 20 minutes, **under the GPU lock**, which slows other instances.
 
-1. `RELEASE=a366e72 lab/perf prep`, `lab/perf start`. Display 3840x2160 at 240 Hz, output 3840x2160, DLSS from 1920x1080, hsbs, the person's picture effects, RT, PT, RR and FG off, vertical sync off, no frame limit (theirs: vertical sync on, 60).
+1. `RELEASE=47cd913 lab/perf prep`, `lab/perf start`. Display 3840x2160 at 240 Hz, output 3840x2160, DLSS from 1920x1080, hsbs, the person's picture effects, RT, PT, RR and FG off, vertical sync off, no frame limit (theirs: vertical sync on, 60).
 2. `lab/menus look` and `do sN` (they shrink the picture to their references), Lake House save, camera still.
 3. `lab/perf run`: 3D judged once, trace off, then 2D, 3D at f and 3D at e in turn, 5 rounds of 20 s. It says DON'T USE at a frame limit, over 3 % between rounds, 2D drifting, or 3D that costs nothing.
 4. If there is time, the same in the forest: more geometry, no lamp effects.
@@ -625,7 +625,7 @@ HDR pictures through our composition haven't been looked at in an HDR display.
 
 ### G. A black half at cuts, a fight, a close-up conversation
 
-One launch, 1080p60, instance `overlap-long`'s settings, the build with the fade's fix (0.1.7) and the strip recorder. The first row once with 3812be8 only if that costs under 8 minutes. 30 to 40 minutes. The order puts the surest first.
+One launch, 1080p60, instance `overlap-long`'s settings, 47cd913 (0.1.8: the fade's fix, the strip recorder, and the layout rule). Along the way: full-width menus and "stereo layout mono" in the log until the first scene, "hsbs" from then on, also in the pause menu; mode off and on again once: "mono", full width, "hsbs" (STEP3.md, stage e). The first row once with 3812be8 only if that costs under 8 minutes. 30 to 40 minutes. The order puts the surest first.
 
 | Part | Do | Pass |
 |---|---|---|
