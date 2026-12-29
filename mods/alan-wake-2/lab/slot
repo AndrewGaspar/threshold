@@ -8,30 +8,49 @@
 #   slot key KEY                one key, then a screenshot (look at it before the next one)
 #   slot trace                  trace on (live), 15 s, call order, view, flags
 #   slot eye left|right|off MM  one moved eye, screenshot
+#   slot opt K=V...             [stereo] settings, live: opt pair=1 stage=a
+#   slot stage 0|a|b|c|d|e      one step of the walk: set it, 60 s, screenshot, call order, verdict
+#   slot pair NAME              a left and right picture side by side, edges cut off (HUD, subtitles): $OUT/pair-NAME.png
 #   slot freeze                 the game is stuck: Wine's own debugger lists every thread's stack. LAST step
 #                               before stop: attaching may kill the game. Tried on a test program only
 #   slot watch on|off           before run0: preload lab/fdwatch.c, which names who closed a descriptor
 #                               that Wine still used. slot fds prints what it found
 #   slot stop                   take the instance down, collect the log
-# MOD=DIR or MOD=none before run0 picks another mod folder, or none. diag/bisect drives these for the freeze.
-# run0 turns fsync off: this Proton's fsync closes wrong descriptors and freezes the game (LAB.md). NOFSYNC= keeps it.
+# run0 launches the frozen build in build/release/$RELEASE, never the last one built. MOD=DIR or MOD=none picks
+# another folder, or none. diag/bisect drives these for the freeze.
+# run0 turns fsync off on GE-Proton11-12, whose fsync closes wrong descriptors and freezes the game (LAB.md).
 # `menus` then walks the known start screens into the world.
-# The guard runs from `up` to `stop`: a GPU fault in the kernel journal, or a game of the person's
-# starting, takes our instance down at once and leaves $OUT/ABORT; every later step then refuses.
+# The guard runs from `up` to `stop`, ends the run by itself and leaves $OUT/ABORT; every later step then refuses.
+#   at once: a GPU fault in the kernel journal (kept in $OUT/gpu-faults.log), a game of the person's starting
+#   after thread samples and stacks (about 2 minutes, in $OUT/hang-TIME): a hang (freeze-watch's verdict), or
+#   a black screen for BLACK_S seconds
 set -euo pipefail
-cd "$(dirname "$0")/../../.."
+SELF=$(realpath "$0"); cd "$(dirname "$SELF")/../../.."
 export QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
 I=overlap GAME=epic:dc9d2e595d0e4650b35d659f90d41059 PROTON=GE-Proton11-12-hypxr-aw2 HOST=rayblaster
 EXE_SHA=09135f128c07cfa4598b22dd4754a98b2c1f4ff816bfcb1e336ecfb4462b4163
 D3D_SHA=e93902bd04233670a19659f0e3dc0b5733084706aed2851fe883452ba8f875ae
 OUT=${OUT:-$PWD/build/slot}; mkdir -p "$OUT"
+RELEASE=${RELEASE:-1d7734f} BLACK_S=${BLACK_S:-60} HANG_S=${HANG_S:-120} CROP=${CROP:-}
+MOD=${MOD:-$PWD/build/release/$RELEASE}
 Q() { quiver --machine $HOST lab "$@"; }
 R() { ssh -o BatchMode=yes $HOST nice -n19 bash -s -- "$@"; }   # script on stdin
 say() { echo "[$(date +%T)] $*"; }
 live() { [[ ! -e $OUT/ABORT ]] || { say "ABORTED: $(cat "$OUT/ABORT")"; exit 1; }; }
-playing() { Q host | grep -oE '[^ ,;]+\.exe \(host\)' || true; }
+# Two sources: programs on the GPU, and Quiver's own record. An answer we can't read counts as playing.
+playing() {
+  local h q; h=$(Q host) || { echo "unknown: no answer from $HOST"; return; }
+  grep -oE '[^ ,;]+\.exe \(host\)' <<<"$h" || true
+  q=$(quiver --machine $HOST playing --json | jq -r '.playing[] | .name // .ref // "a game"') || q="unknown: no list of games"
+  [[ -z $q ]] || echo "$q"
+}
 idle() { local p; p=$(playing); [[ -z $p ]] || { say "the person is playing ($p): not now"; exit 1; }; }
 log() { local d; d=$(Q logs $I 2>/dev/null | grep -oE '/[^ ]*rayblaster[^ ]*' | head -1); [[ -d $d ]] || d=$(dirname "${d:-/x/x}"); echo "$d"; }
+proton() { local p; p=$(Q show $I 2>/dev/null | sed -nE 's/^proton = "(.*)"/\1/p' | head -1); echo "${p:-$PROTON}"; }
+# Nothing brighter than 6 % anywhere: loading screens and dark scenes always have something.
+black() { [[ $(magick "$1" -resize 25% -colorspace gray -format '%[fx:maxima<0.06]' info: 2>/dev/null) == 1 ]]; }
+# LEFT RIGHT OUT CROP: cut the same piece out of both, side by side, without metadata.
+join_pair() { magick "$1" "$2" -crop "$4" +repage +append -strip "$3"; }
 shot() { Q shot $I "$OUT/$1.png" --settle "${2:-2}" | tail -1; }
 
 case ${1:-} in
@@ -43,7 +62,7 @@ check)
 journalctl -k -n1 --no-pager >/dev/null && echo "journal: readable"
 [[ -e ~/Games/quiver-lab/instances/$I ]] && echo "instance: exists" || echo "instance: not made yet"
 S
-  ls -la build/alan-wake-2/mod/dxgi.dll ;;
+  if [[ $MOD != none ]]; then echo "build: $MOD, dxgi.dll $(sha256sum <"$MOD/dxgi.dll" | cut -c1-16)"; fi ;;
 create)
   [[ ${2:-} == saves-ok ]] || { echo "the instance would hold a copy of the person's saves: needs their OK (create saves-ok)"; exit 2; }
   idle
@@ -69,37 +88,61 @@ up)
   R <<'S'
 grep -E 'PT|RT|FG|DLSSRR' ~/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini | grep -vE ': (0|false),?$' && { echo "RAY TRACING SETTINGS ARE ON: stop"; exit 1; } || echo "RT, PT, FG, RR: off"
 S
-  : >"$OUT/kernel.log"
-  setsid "$PWD/mods/alan-wake-2/lab/slot" guard >"$OUT/guard.log" 2>&1 </dev/null & echo $! >"$OUT/guard.pid"
+  : >"$OUT/kernel.log"; : >"$OUT/gpu-faults.log"; rm -f "$OUT/freeze.log" "$OUT/looking"
+  R <<<"date '+%F %T'" >"$OUT/up-since"
+  setsid "$SELF" guard >"$OUT/guard.log" 2>&1 </dev/null & echo $! >"$OUT/guard.pid"
   sleep 2; say "up; guard: $(tail -1 "$OUT/guard.log")" ;;
 guard)
-  ssh -o BatchMode=yes $HOST journalctl -kf -n0 --no-pager >"$OUT/kernel.log" & j=$!
+  ssh -o BatchMode=yes $HOST journalctl -kf -n0 -o short-iso-precise --no-pager >"$OUT/kernel.log" & j=$!
   trap 'kill $j 2>/dev/null' EXIT
   say "watching"
   down() { echo "$1" >"$OUT/ABORT"; say "ABORT: $1"; Q kill $I || true; Q down $I || true; exit; }
-  n=0
+  fault() { grep -E 'NVRM|Xid' "$OUT/kernel.log" >"$OUT/gpu-faults.log" && down "kernel: $(head -1 "$OUT/gpu-faults.log")"; true; }
+  # Later steps refuse from here on; the game stays up until the evidence is in or HANG_S is over.
+  hang() {
+    local d; d=$OUT/hang-$(date +%H%M%S); echo "$1" >"$OUT/ABORT"; say "HANG: $1"; mkdir -p "$d"
+    { "$SELF" shot hang; cp "$OUT/hang.png" "$d/"; "$SELF" freeze; cp "$OUT/winedbg.log" "$d/"; } >"$d/steps.log" 2>&1 & local e=$!
+    for ((i = 0; i < HANG_S; i++)); do kill -0 $e 2>/dev/null || break; fault; sleep 1; done
+    cp "$OUT"/{freeze,kernel}.log "$(log)/overlap.log" "$d/" 2>/dev/null || true
+    say "evidence: $d"; down "$1"
+  }
+  n=0 dark= blind=0
   while sleep 1; do
-    if x=$(grep -m1 -E 'NVRM|Xid' "$OUT/kernel.log"); then down "kernel: $x"; fi
+    fault
     kill -0 $j 2>/dev/null || down "lost the kernel journal"
-    if (( ++n % 4 == 0 )); then p=$(playing) || true; [[ -z $p ]] || down "the person started $p"; fi
+    if x=$(grep -m1 '^HANG' "$OUT/freeze.log" 2>/dev/null); then hang "$x"; fi
+    if (( ++n % 4 == 0 )); then p=$(playing) || true
+      # One missing answer is no reason to stop, three in a row are.
+      if [[ $p == unknown:* ]]; then (( ++blind < 3 )) || down "can't tell whether the person plays: $p"
+      else blind=0; [[ -z $p ]] || down "the person started $p"; fi
+    fi
+    if [[ -e $OUT/looking ]] && (( n % 10 == 0 )); then
+      if timeout 30 quiver --machine $HOST lab shot $I "$OUT/guard.png" >/dev/null 2>&1 && black "$OUT/guard.png"; then
+        : "${dark:=$SECONDS}"; (( SECONDS - dark < BLACK_S )) || hang "black screen for $((SECONDS - dark)) s"
+      else dark=; fi
+    fi
   done ;;
 run0)
   live; idle; [[ -e $OUT/guard.pid ]] || { echo "run 'up' first"; exit 1; }
-  Q edit $I net=quiver-only env.TH_DIAG_OFF="${DIAG_OFF:-}" env.PROTON_NO_FSYNC="${NOFSYNC-1}" | tail -1
-  if [[ ${MOD:-} == none ]]; then m=(--no-mod); elif [[ -n ${MOD:-} ]]; then m=(--mod "$MOD"); else m=(); fi
-  say "launch"; Q launch $I "${m[@]}" --wait frame --timeout 120 | tail -3; say "frame"
+  kill -0 "$(cat "$OUT/guard.pid")" || { echo "the guard isn't running"; exit 1; }
+  [[ $MOD == none || -e $MOD/dxgi.dll ]] || { echo "no build in $MOD"; exit 1; }
+  pr=$(proton); case $pr in GE-Proton11-12*) nf=1;; *) nf=;; esac
+  Q edit $I net=quiver-only env.TH_DIAG_OFF="${DIAG_OFF:-}" env.PROTON_NO_FSYNC="${NOFSYNC-$nf}" | tail -1
+  if [[ $MOD == none ]]; then m=(--no-mod); else m=(--mod "$MOD"); fi
+  # The watch starts first, so it also sees a start that never gets to a picture.
+  e=Games/quiver-lab/instances/$I/events.jsonl; k=$(R <<<"wc -l <~/$e")
+  ssh -o BatchMode=yes $HOST nice -n19 env START="${START:-75}" STALL="${STALL:-20}" bash -s -- "$e:$k" <mods/alan-wake-2/lab/freeze-watch >"$OUT/freeze.log" 2>&1 & echo $! >"$OUT/freeze.pid"
+  say "launch: $pr, ${MOD##*/}"; touch "$OUT/looking"; Q launch $I "${m[@]}" --wait frame --timeout 120 | tail -3; say "frame"
   shot run0 3; d=$(log); say "log folder: $d"; cat "$d/overlap.log" || echo "NO overlap.log: the proxy didn't load"
   grep -m2 'vkd3d-proton - build' "$d/game.log" || echo "no vkd3d build line"
   R <<S
-[[ \$(sha256sum <~/Games/quiver-lab/instances/$I/prefix/drive_c/windows/system32/d3d12core.dll) == $D3D_SHA* ]] && echo "d3d12core in the prefix: right" || echo "d3d12core in the prefix: WRONG, stop"
+cmp -s ~/Games/quiver-lab/instances/$I/prefix/drive_c/windows/system32/d3d12core.dll ~/.local/share/Steam/compatibilitytools.d/$pr/files/lib/wine/vkd3d-proton/x86_64-windows/d3d12core.dll && echo "d3d12core in the prefix: $pr's" || echo "d3d12core in the prefix: NOT $pr's, stop"
 S
-  pid=$(R <<<"grep -oE 'process up \\(pid [0-9]+' ~/Games/quiver-lab/instances/$I/events.jsonl | tail -1 | grep -oE '[0-9]+'")
-  ssh -o BatchMode=yes $HOST nice -n19 bash -s -- "$pid" <mods/alan-wake-2/lab/freeze-watch >"$OUT/freeze.log" 2>&1 & echo $! >"$OUT/freeze.pid"
-  sleep 2; tail -1 "$OUT/freeze.log"
+  tail -2 "$OUT/freeze.log"
   live; say "done" ;;
 freeze)
   tail -130 "$OUT/freeze.log"; P=$(Q show $I | sed -n 's/^prefix = "\(.*\)"/\1/p' | head -1)
-  b=/home/ajg/.local/share/Steam/compatibilitytools.d/$PROTON/files/bin
+  b=/home/ajg/.local/share/Steam/compatibilitytools.d/$(proton)/files/bin
   scp -q mods/alan-wake-2/lab/stacks $HOST:Games/quiver-lab/instances/$I/lab/stacks
   timeout 90 quiver --machine $HOST lab exec $I -- env WINEPREFIX="$P" bash /lab/stacks AlanWake2.exe "$b/wine" /lab >"$OUT/winedbg.log" 2>&1 || true
   say "stacks: $(wc -l <"$OUT/winedbg.log") lines in $OUT/winedbg.log"; head -5 "$OUT/winedbg.log" ;;
@@ -120,11 +163,42 @@ trace)
 eye)
   live; Q set $I "install:overlap.ini:[stereo]mode=$2" "install:overlap.ini:[stereo]separation=${3:-32.5}" --wait | tail -1
   shot "eye-$2-${3:-32.5}" 3; grep 'stereo:' "$(log)/overlap.log" | tail -2; live ;;
+opt)
+  live; shift; a=(); for x in "$@"; do a+=("install:overlap.ini:[stereo]$x"); done
+  Q set $I "${a[@]}" --wait | tail -1; live ;;
+stage)
+  live; l=$(log)/overlap.log; "$SELF" opt pair=1 "stage=$2"; sleep "${3:-60}"; live
+  shot "stage-$2" 1; Q call $I calls || true; l=$(log)/overlap.log
+  grep -E 'one render per frame|took over|access violation|picture ' "$l" | tail -5 || true
+  # A pair that began and didn't end names the call that is stuck or crashed.
+  awk '/stereo: pair [0-9]+, stage/{a++} /both done/{b++} END{print "pairs logged: " a+0 ", finished: " b+0; exit a!=b}' "$l" || { say "STOP: a pair didn't finish"; exit 1; }
+  live; say "stage $2: clean so far; look at stage-$2.png" ;;
+pair)
+  # Stand still, nobody talking, no prompt, no text in the world: look at the file before it goes anywhere.
+  live; n=${2:-pair}; m=$(grep -oE 'stereo\.mode = [a-z]+' "$(log)/overlap.log" | tail -1 | grep -oE '[a-z]+$' || echo off)
+  if [[ ${3:-} == packed ]]; then      # stage e: both eyes are in one shot
+    shot raw 2; magick "$OUT/raw.png" -crop 2x1@ +repage -resize '200%x100%!' "$OUT/raw-%d.png"
+  else
+    for e in left:0 right:1; do Q set $I "install:overlap.ini:[stereo]mode=${e%:*}" --wait | tail -1; shot "raw-${e#*:}" 4; done
+    Q set $I "install:overlap.ini:[stereo]mode=$m" --wait | tail -1
+  fi
+  w=$(magick identify -format '%w %h' "$OUT/raw-0.png"); read -r w h <<<"$w"
+  for x in 0 1; do ! black "$OUT/raw-$x.png" || { say "black picture: no pair"; exit 1; }; done
+  # Text sits at the edges: keep the middle 70 % by 60 %.
+  join_pair "$OUT/raw-0.png" "$OUT/raw-1.png" "$OUT/pair-$n.png" "${CROP:-$((w * 7 / 10))x$((h * 6 / 10))+$((w * 15 / 100))+$((h * 18 / 100))}"
+  live; say "left | right: $OUT/pair-$n.png (check it for story content; not in git)" ;;
 stop)
   if [[ -e $OUT/guard.pid ]]; then kill -- -"$(cat "$OUT/guard.pid")" 2>/dev/null || true; rm "$OUT/guard.pid"; fi
   if [[ -e $OUT/freeze.pid ]]; then kill "$(cat "$OUT/freeze.pid")" 2>/dev/null || true; rm "$OUT/freeze.pid"; fi
-  cp "$(log)/overlap.log" "$OUT/" 2>/dev/null || true
+  rm -f "$OUT/looking"; cp "$(log)/overlap.log" "$OUT/" 2>/dev/null || true
   Q kill $I | tail -1 || true; Q down $I | tail -1 || true
-  grep -E 'NVRM|Xid' "$OUT/kernel.log" || say "no GPU fault in the kernel journal"; Q list | grep "^$I " ;;
-*) sed -n '2,15p' "$0"; exit 2 ;;
+  # Asked again from the journal itself: the guard's copy ends with the guard.
+  if [[ -s $OUT/up-since ]]; then
+    R "$(cat "$OUT/up-since")" >"$OUT/gpu-faults.log" <<<"journalctl -k --since \"\$1\" -o short-iso-precise --no-pager >/tmp/overlap-k.\$\$ && echo asked; grep -E 'NVRM|Xid' /tmp/overlap-k.\$\$; rm -f /tmp/overlap-k.\$\$; true" || true
+    if ! grep -q '^asked$' "$OUT/gpu-faults.log"; then say "GPU FAULTS UNKNOWN: the journal didn't answer"
+    elif sed -i '/^asked$/d' "$OUT/gpu-faults.log"; [[ -s $OUT/gpu-faults.log ]]; then say "GPU FAULTS:"; cat "$OUT/gpu-faults.log"
+    else say "no GPU fault in the kernel journal since $(cat "$OUT/up-since")"; fi
+  fi
+  Q list | grep "^$I " ;;
+*) sed -n '2,/^set -/{/^#/p}' "$SELF"; exit 2 ;;
 esac

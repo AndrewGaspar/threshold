@@ -355,21 +355,36 @@ No ending thread closed a Wine pipe in any of them. So the freeze did not come b
 - **Our mod had hooked nothing in the engine**, in none of the three; only the dxgi proxy, its config and its log were active. r11 and r13 had the same.
 - Host load, free memory and video memory were alike. The one difference in the logs: only r12's vkd3d merged an old write cache ("Read-only cache is out of date"), in 3.4 ms, after the wait. One case, so a weak lead.
 
-**What would tell Proton from the sign-in**: thread samples and stacks at both points, no swapchain after 60 s and no present for 20 s after the sign-in. Frames in ntdll, Wine or the driver point one way, frames in Epic's SDK the other. `lab/slot`
+**What would tell Proton from the sign-in**: thread samples and stacks at both points, no swapchain after 75 s and no present for 20 s after the sign-in. Frames in ntdll, Wine or the driver point one way, frames in Epic's SDK the other. `lab/slot`
 now takes them by itself. After that: the same start without our mod, without the vkd3d cache, and on 11-12. The sign-in itself stays untouched.
 
 ## Step 3 procedure: two world renders (not run yet)
 
-Rules of section 0. **Launch only when the coordinator says rayblaster is free.** RT, PT, FG off, DLSS on; r2 with fsync on (`NOFSYNC= lab/slot run0`; its "d3d12core in the prefix: WRONG" line is expected on r2, the script knows the 11-12 build).
+Rules of section 0. **Launch only when the coordinator says rayblaster is free.** RT, PT, FG off, DLSS on; GE-Proton11-19-hypxr-r2 with fsync on (`run0` picks that from the instance's Proton).
 
-    lab/slot check; lab/slot up; NOFSYNC= lab/slot run0     # pair = 0
+**The build is frozen**: 1d7734f in `build/release/1d7734f` (dxgi.dll sha256 `8ae5108e99bda7bd...`), stages 0 to c. `run0` launches that folder and no other unless `MOD=` says so; `build/alan-wake-2/mod` is whatever was built last.
+Stages d and e are in later builds: a launch of their own, `MOD=$PWD/build/alan-wake-2/mod`, only after a to c are clean.
+
+    lab/slot check; lab/slot up; lab/slot run0              # pair = 0
     # menus by `slot key`, looking at each shot: Load, the manual save (Continue leads into a video)
-    opt() { quiver --machine rayblaster lab set overlap "install:overlap.ini:[stereo]$1" --wait; }
     lab/slot trace; lab/slot eye left 32.5                  # one render; reference picture
-    opt stage=0; opt pair=1                                 # log: "both eyes in one frame: ready", "one render per frame: stage 0"
-    opt stage=a                                             # then b, then c
+    lab/slot stage 0                                        # log: "both eyes in one frame: ready", "one render per frame: stage 0"
+    lab/slot stage a; lab/slot stage b; lab/slot stage c    # each: 60 s, screenshot, call order; look before going on
+    lab/slot pair room                                      # left | right, one eye at a time
+    lab/slot stop
 
-At each stage: 60 s, a screenshot, `quiver … lab call overlap calls`, the kernel journal. Go on only if clean.
+**It stops by itself** and then refuses every later step (`build/slot/ABORT` says why):
+
+| Seen | What happens |
+|---|---|
+| Xid or NVRM line in the kernel journal | Game and container down at once; the lines with their times in `gpu-faults.log`. `stop` asks the journal again for the whole time since `up` |
+| The person starts a game, or no answer about that three times | Down at once |
+| No swapchain 75 s after the start (slowest good start 39 s), or nothing presented for about 20 s (longest good pause 7 s) | Thread samples, screenshot, every thread's stack, logs into `hang-TIME/`, at most 2 minutes, then down |
+| Nothing brighter than 6 % on screen for 60 s | The same |
+
+`lab/test` checks this with stand-ins for ssh and Quiver; **the script hasn't driven a real run in this form**. The limits come from r1 to r13; `START`, `STALL`, `BLACK_S` and `HANG_S` change them.
+
+`slot pair NAME` cuts off the edges, where the HUD and subtitles are. It can't know what the scene shows: stand still in an empty spot, and look at the file before it goes anywhere. `slot pair NAME packed` takes both eyes from one shot (stage e).
 
 | Look for | Expect |
 |---|---|
@@ -380,4 +395,7 @@ At each stage: 60 s, a screenshot, `quiver … lab call overlap calls`, the kern
 | Picture, c | The shown eye like the one-render picture of that eye |
 
 Then at stage c: `mode=right`, `mode=off`, `mode=left`, `pair=0`, `pair=1`, the pause menu, and **10 minutes with one area change**. Pass: no hang, no Xid, no "took over 2 s".
-On a hang: which stage, the last log line, `lab/slot freeze`, `lab/slot stop`. No relaunch.
+On a hang: which stage, the last log line, what `hang-TIME/` holds. No relaunch.
+
+**Stages d and e (later build).** d: `slot stage d`; shadows and light shafts must not flicker more than in one-eye mode. e: `slot opt output=hsbs`, `slot stage e`: log "both eyes in one picture: ready" and "the picture holds both eyes"; `picture=` line with
+failed 0; left eye in the left half, HUD in both, the whole picture squeezed (not its left half cut off); then the pause menu and `mode=off`. `output=sbs` last, set before the start together with `mode=left`, `pair=1`, `stage=e`.

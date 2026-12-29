@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# freeze-watch PID [THREAD]: runs on the lab machine (slot pipes it over ssh). Reads /proc only: no
+# freeze-watch PID|EVENTS:LINES [THREAD]: runs on the lab machine (slot pipes it over ssh). Reads /proc only: no
 # debugger, no signal, nothing of our DLL. When THREAD (default vkd3d-swapchain, woken by every
 # present) hasn't been scheduled for 4 s, it prints every thread twice, 1 s apart: state, CPU ticks
 # and context switches in that second, wait channel, name. Again after 15 s and 40 s of the same
 # stall. Pauses while loading are captured too: harmless.
+# EVENTS:LINES instead of a pid: wait for the next "process up" in that file, after its first LINES lines.
+# A line starting with HANG is a verdict, and `slot guard` ends the run on it: THREAD isn't there START s
+# after the game's start (39 s was the slowest good one), or it slept for STALL s (7 s was the longest good one).
 # ptrace_scope=1 on rayblaster: syscall numbers and native backtraces aren't readable from here.
-pid=$1 name=${2:-vkd3d-swapchain}
+pid=$1 name=${2:-vkd3d-swapchain} START=${START:-75} STALL=${STALL:-20}
 now() { date '+%F %T.%3N'; }
 sw() { awk '/ctxt_switches/{s+=$2} END{print s+0}' "/proc/$pid/task/$1/status" 2>/dev/null; }
 sample() {   # tid ticks switches state wchan name
@@ -24,15 +27,28 @@ capture() {
   rm -f "/tmp/fw.$$.a" "/tmp/fw.$$.b"
 }
 find_tid() { grep -lx "$name" /proc/$pid/task/*/comm 2>/dev/null | head -1 | cut -d/ -f5; }
+if [[ $pid == *:* ]]; then
+  ev=${pid%:*} n=${pid##*:} pid=
+  for ((i = 0; i < 240 && !${pid:-0}; i++)); do
+    pid=$(tail -n +$((n + 1)) "$ev" 2>/dev/null | grep -oE 'process up \(pid [0-9]+' | tail -1 | grep -oE '[0-9]+$'); [[ $pid ]] || sleep 0.5
+  done
+  [[ $pid ]] || { echo "HANG $(now) no game process after 120 s"; exit; }
+fi
 echo "$(now) watching pid $pid"
-tid= last= quiet=0 n0=0
+tid= last= quiet=0 n0=0 t0=$SECONDS seen=
 while [[ -d /proc/$pid ]]; do
   sleep 1
-  [[ -n $tid && -d /proc/$pid/task/$tid ]] || { tid=$(find_tid); last= quiet=0; continue; }
+  [[ -n $tid && -d /proc/$pid/task/$tid ]] || {
+    tid=$(find_tid); last= quiet=0
+    if [[ -n $tid && -z $seen ]]; then seen=1; echo "$(now) $name after $((SECONDS - t0)) s"; fi
+    if [[ -z $seen ]] && ((SECONDS - t0 >= START)); then seen=late; capture $((SECONDS - t0)); echo "HANG $(now) no $name $((SECONDS - t0)) s after the start"; fi
+    continue
+  }
   c=$(sw "$tid"); n=$(ls /proc/$pid/task | wc -l)
   (( n == n0 )) || { echo "$(now) threads: $n0 -> $n"; n0=$n; }   # threads starting or ending, to set against the stall
   if [[ $c == "$last" ]]; then
     quiet=$((quiet + 1)); case $quiet in 4|15|40) capture $quiet;; esac
+    ((quiet != STALL)) || echo "HANG $(now) nothing presented for about $STALL s"
   else
     (( quiet < 4 )) || echo "$(now) running again after $quiet s"
     quiet=0; last=$c

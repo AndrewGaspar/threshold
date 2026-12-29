@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Tests slot's guard, pair and freeze-watch on this machine, with stand-ins for ssh, quiver and journalctl. No lab, no game.
+set -uo pipefail
+L=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d); mkdir -p "$T/bin" "$T/out"; fails=0; kids=()
+trap 'kill "${kids[@]}" 2>/dev/null; rm -rf "$T"' EXIT
+ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); fi; }
+cat >"$T/bin/ssh" <<'S'
+#!/usr/bin/env bash
+while [[ $1 == -o ]]; do shift 2; done; shift; cd "$HOME"; exec "$@"
+S
+cat >"$T/bin/journalctl" <<'S'
+#!/usr/bin/env bash
+[[ $* == *-kf* ]] && exec tail -n +1 -f "$T/journal"; cat "$T/journal"
+S
+cat >"$T/bin/quiver" <<'S'
+#!/usr/bin/env bash
+shift 2; echo "$*" >>"$T/calls"
+case "$*" in
+  "playing --json") [[ -e $T/noplay ]] && exit 1; cat "$T/playing";;
+  "lab host") echo "GPU idle";;
+  "lab show"*) echo 'proton = "GE-Proton-test"';;
+  "lab shot"*) cp "$T/screen.png" "$4"; echo "$4";;
+  "lab launch"*) "$T/fake" 1 60 >/dev/null 2>&1 & echo $! >"$T/game"; echo "{\"event\":\"process up (pid $!)\"}" >>"$HOME/Games/quiver-lab/instances/overlap/events.jsonl";;
+  "lab logs"*) echo "$T/rayblaster/log";;
+esac
+S
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/scp"   # scp would use the real ssh, not the stand-in
+chmod +x "$T"/bin/*; export T PATH=$T/bin:$PATH OUT=$T/out HOME=$T/home
+mkdir -p "$HOME/Games/quiver-lab/instances/overlap" "$T/mod"; echo x >"$T/mod/dxgi.dll"
+mkdir -p "$T/rayblaster/log"; echo 'stereo.mode = left' >"$T/rayblaster/log/overlap.log"
+magick -size 200x100 gradient:gray20-white "$T/normal.png"; magick -size 200x100 xc:gray2 "$T/dark.png"
+reset() { rm -rf "$T/out" "$T/noplay"; mkdir "$T/out"; : >"$T/journal"; : >"$T/calls"; echo '{"playing":[]}' >"$T/playing"; cp "$T/normal.png" "$T/screen.png"; : >"$T/out/looking"; }
+guard() { HANG_S=5 BLACK_S=${BLACK_S:-3} timeout "$1" "$L/slot" guard >"$T/guard.log" 2>&1; }
+
+reset; guard 14; ok "a clean run goes on" '[[ ! -e $OUT/ABORT ]] && grep -q "lab shot" "$T/calls"'
+reset; (sleep 2; echo "2026 rayblaster kernel: NVRM: Xid (PCI:0000:01:00): 109, test" >>"$T/journal") & guard 10
+ok "an Xid stops at once and is kept" 'grep -q Xid "$OUT/ABORT" && grep -q "109, test" "$OUT/gpu-faults.log" && grep -q "lab down" "$T/calls" && ! ls -d "$OUT"/hang-* 2>/dev/null'
+reset; echo '{"playing":[{"name":"Some Game"}]}' >"$T/playing"; guard 10; ok "the person's game stops it" 'grep -q "Some Game" "$OUT/ABORT"'
+reset; touch "$T/noplay"; guard 25; ok "no answer about the person stops it" 'grep -q "tell whether" "$OUT/ABORT"'
+reset; echo "HANG now nothing presented" >"$OUT/freeze.log"; guard 40
+ok "a hang: evidence, then down" 'grep -q "nothing presented" "$OUT/ABORT" && ls "$OUT"/hang-*/hang.png "$OUT"/hang-*/overlap.log >/dev/null && grep -q "lab down" "$T/calls"'
+reset; cp "$T/dark.png" "$T/screen.png"; guard 60; ok "a black screen stops it" 'grep -q "black screen" "$OUT/ABORT"'
+
+reset; magick -size 200x100 xc:red "$T/screen.png"; "$L/slot" pair t >"$T/pair.log" 2>&1
+ok "pair: both eyes, edges cut" '[[ $(magick identify -format %wx%h "$OUT/pair-t.png") == 280x60 ]] && grep -q "mode=left --wait" "$T/calls" && grep -q "mode=right" "$T/calls"'
+magick -size 100x100 xc:red xc:blue +append "$T/screen.png"; "$L/slot" pair p packed >"$T/pair.log" 2>&1
+ok "pair: from one packed picture" '[[ $(magick "$OUT/pair-p.png" -format "%w %[pixel:p{5,5}] %[pixel:p{275,5}]" info:) == "280 "*"255,0,0"*"0,0,255"* || $(magick "$OUT/pair-p.png" -format "%w %[pixel:p{5,5}] %[pixel:p{275,5}]" info:) == "280 red blue" ]]'
+cp "$T/dark.png" "$T/screen.png"; "$L/slot" pair d >"$T/pair.log" 2>&1; ok "pair: refuses black" '[[ ! -e $OUT/pair-d.png ]]'
+
+cat >"$T/fake.c" <<'S'
+#include <pthread.h>
+#include <stdlib.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+static int run, start;
+static void *f(void *x) { prctl(PR_SET_NAME, "vkd3d-swapchain"); for (int i = 0; i < run * 20; i++) usleep(50000); pause(); return x; }
+int main(int c, char **v) { (void)c; start = atoi(v[1]), run = atoi(v[2]); sleep(start); pthread_t t; if (run) pthread_create(&t, 0, f, 0); sleep(60); }
+S
+gcc -O1 -o "$T/fake" "$T/fake.c" -lpthread
+watch() { "$T/fake" "$1" "$2" & local p=$!; kids+=($p); echo '{"event":"process up (pid 1)"}' >"$T/events"; ( sleep 1; echo "{\"event\":\"process up (pid $p)\"}" >>"$T/events") &
+  START=4 STALL=5 timeout "$3" bash "$L/freeze-watch" "$T/events:1" >"$T/w.log" 2>&1; kill $p; }
+watch 1 60 14; ok "watch: a running game, found by its event" 'grep -q "vkd3d-swapchain after" "$T/w.log" && ! grep -q ^HANG "$T/w.log"'
+watch 0 4 18; ok "watch: presents that stop" 'grep -q "^HANG.*nothing presented" "$T/w.log" && grep -q "stalled for 4 s" "$T/w.log"'
+watch 1 0 10; ok "watch: no picture at all" 'grep -q "^HANG.*no vkd3d-swapchain" "$T/w.log" && grep -q "fake" "$T/w.log"'
+
+reset; echo old >"$HOME/Games/quiver-lab/instances/overlap/events.jsonl"; export MOD=$T/mod
+setsid "$L/slot" guard >"$T/guard.log" 2>&1 & echo $! >"$OUT/guard.pid"; kids+=($!); echo "2026-12-29 00:00:00" >"$OUT/up-since"
+"$L/slot" run0 >"$T/run0.log" 2>&1; r=$?; sleep 5; ok "run0: launches the named build, watches from the start" '((r == 0)) && grep -q -- "--mod $T/mod" "$T/calls" && grep -q "vkd3d-swapchain after" "$OUT/freeze.log"'
+echo "stereo: pair 1, stage a
+stereo:   both done" >>"$T/rayblaster/log/overlap.log"
+"$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: clean" '(($? == 0)) && grep -q "clean so far" "$T/stage.log" && grep -q "stage=a --wait" "$T/calls"'
+echo "stereo: pair 2, stage a" >>"$T/rayblaster/log/overlap.log"
+"$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: an unfinished pair stops the walk" 'grep -q "STOP" "$T/stage.log"'
+echo "2026 rayblaster kernel: NVRM: Xid 31 late" >"$T/journal"
+"$L/slot" stop >"$T/stop.log" 2>&1; ok "stop: a late GPU fault is still reported" 'grep -q "Xid 31 late" "$T/stop.log" && [[ ! -e $OUT/looking ]]'
+: >"$T/journal"; "$L/slot" stop >"$T/stop.log" 2>&1; ok "stop: none" 'grep -q "no GPU fault" "$T/stop.log"'
+kill "$(cat "$T/game")" 2>/dev/null
+((fails)) && { cat "$T/run0.log" "$OUT/freeze.log" "$T/calls" 2>/dev/null | head -40; echo "$fails FAILED"; exit 1; }; echo PASSED
