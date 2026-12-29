@@ -193,7 +193,7 @@ geometry is right and there was no Xid.
 
 # Step 4: the ten-minute session
 
-**Status: main session run (results next), `full`, `perf` and `hdr` not yet.** Wait for the GO. The rules at the top hold.
+**Status: main session run (results next); `full`, with the checks of what was written since, `perf` and `hdr` not yet.** Wait for the GO. The rules at the top hold.
 `lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
 picture tests on made-up pictures.
 
@@ -217,14 +217,14 @@ minutes, but for the speed and flare tests.
 **Faults**
 
 1. **Lens flares only in the left half**, in d, e and f. With the eyes swapped they stay in the left half, so the first call gets them and
-   the second doesn't: an effect of the order. Control had the same (fixed on main: 332899a, ef0cfe5). **Fix 7f318ed, not run in the
-   game yet**: the flare's samples are emptied unless it was seen at the update before, and both eyes share that number
-   (static). The second eye now starts from the first one's state and uses its occlusion results. So a light that only the right eye
-   sees has no flare in either. To check: the bridge of the 27 h 37 min save, looking at the bright opening; `flares_again` counts up.
+   the second doesn't: an effect of the order. Control had the same (fixed on main: 332899a, ef0cfe5). **Fixed in the code, not run in the
+   game yet** (feasibility.md section 14): the second eye starts from the first one's state, and both use the result of the eye
+   that sees more of the light.
 2. **Extreme close-ups can't be looked at**: in one shot of the opening the face is shifted by about half a picture between the
-   eyes. Aberrant has no limit like Control's `stereo.max_crossed`.
+   eyes. **Control's limit is now in Aberrant too (`max_crossed`), not run in the game yet.**
 
-To look at again: in one cutscene picture a wall right beside the camera is smooth in the left half and shows its texture in the right one.
+In one cutscene picture a wall right beside the camera is smooth in the left half and shows its texture in the right one: most likely the
+view itself, not a fault (feasibility.md section 14).
 
 Not covered: a real fight, a scene in the middle of the game, effect speed.
 
@@ -248,9 +248,9 @@ Only if none is, consider a downloaded one, as an **untrusted file**:
 | 0 | 3D as a player has it | `launch`, keys into the world, `ready` | pairs, no refusal |
 | 1 | the floor highlight | stand by a shiny floor, still: `glint` (about 1 minute), again with its crop if the tile isn't the highlight | VIEW, or no difference. ORDER: note whether stage f removes it |
 | 2.5 | in motion | `walk-look`: turning and walking, in e and in f | by eye: no light or fog that trails or sits differently in one half; f no worse than e |
-| 3 | effect speed | a looping effect fills the crop: `rate WxH+X+Y` (about 1.5 minutes) | d left and e both near 1. e near 2: effects run at double speed, as feared in feasibility.md section 13: ship d or repair it. CAN'T TELL: another effect |
+| 3 | effect speed | a looping effect fills the crop: `rate WxH+X+Y` (about 1.5 minutes) | d left and e both near 1. e near 2: an effect still takes two steps: look at `steps_mixed` in `check`. CAN'T TELL: another effect |
 | 4 | pause menus | `mark pause`, open and leave each page and the map, `check pause` | HUD and menus in both halves; no stop |
-| 5 | combat | `mark combat`, a fight of a minute or two, two or three `shot`s, `check combat` | effects in both halves, no `effects_lost`, no ghosts in one eye |
+| 5 | combat | `mark combat`, a fight of a minute or two, two or three `shot`s, `check combat` | effects in both halves, effect lists as expected, no ghosts in one eye |
 | 7 | cutscene | `mark cutscene`, let one play, a `shot` at a close-up and one with a blurred background, `check cutscene` | faces and the edge of the background blur fit in both halves (Control's cutout was shifted), close-ups can be looked at |
 | 8 | level load | `mark load`, load a checkpoint or travel, `check load` | single updates while loading, then pairs again |
 | 9 | resolution | `mark resolution`, change the resolution or DLSS quality in the menu, back, `check resolution` | restarts of the histories, then pairs; both halves right |
@@ -261,10 +261,27 @@ If the save has no scene or fight near, that row is **not covered**, and the rep
 **Runs of their own**, each a relaunch, only if the session passed:
 
 - `full`: 3840 wide with `output = sbs`, in a nested Hyprland, so it also shows the window tag (`check full` prints it).
+  It also has the checks below.
 - `hdr`: an HDR display; the picture in each half must be whole, `drawn` must count under `hdr`.
 - `perf-launch`, then `perf`: off, 3D (e), 3D (f), five rounds of 20 s each, **under the GPU lock**, from one spot, vertical sync and frame
   limits off. About eight minutes. Quote the numbers with the lock, the resolution, the DLSS mode and the card.
 - `restore` puts the instance back.
+
+**In `full`: what was written after the main session** (all of it has only met the stand-in program). `mark` and `check` around each; `check` prints
+the counters named here. If the game faults or a picture is wrong, first `effects_once = 0`, then `max_crossed = 0`, to see which part it is.
+
+| Part | Do | Passes if |
+|---|---|---|
+| lens flares | the bridge of the 27 h 37 min save, looking at the bright opening; `swap_eyes` 0 and 1 | the flare in both halves, equally bright, no flicker; `taken over` counts up, `queries drawn` in both eyes |
+| a light one eye sees | step sideways until an edge hides the light from one eye, then the other | the flare in both halves until neither eye sees the light; `in one eye only` counts up |
+| close-up limit, reading | `closeup 20` standing in the world, then close to a wall | readings, none missed; `near m` fits what is seen (it is assumed to be metres) |
+| close-up limit, cutscene | the opening of a new game: `closeup 120`, shots at close-ups, the worst one also with `max_crossed = 0` | `cutscene` in the scenes and `play` in play; close-ups can be looked at; no jump except at a cut |
+| the same in a conversation | any conversation | `cutscene`; if `play`, the signal misses conversations: note `signal` |
+| the same in play | walk, aim, stand by walls for some minutes | the depth doesn't pulse |
+| a video | one that plays in the world or while loading, 3D on and off | same speed, same picture in both halves; `video steps skipped` counts up |
+| effect speed | `rate` on a slow, steady effect; then `effects_once = 0` for comparison | e near 1; no effect missing in the right half; `held` counts up. `mixed` above 0: some effects still run twice as fast |
+| the wall | the same shot with `max_crossed` 3 and 0, and with `swap_eyes = 1` | the smooth side changes halves with the eyes: it is the view. It stays: an effect of the order |
+| frame generation | switch it on once in the game's menu, then off | 3D stops and the log says why; 3D comes back afterwards |
 
 **Afterwards:** `down` prints any kernel lines. Write down what each `check` said, what wasn't covered, and what was judged by eye.
 
