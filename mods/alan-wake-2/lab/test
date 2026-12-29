@@ -21,6 +21,8 @@ case "$*" in
   "lab show"*) echo 'proton = "GE-Proton-test"';;
   "lab shot"*) cp "$T/screen.png" "$4"; echo "$4";;
   "lab launch"*) "$T/fake" 1 60 >/dev/null 2>&1 & echo $! >"$T/game"; echo "{\"event\":\"process up (pid $!)\"}" >>"$HOME/Games/quiver-lab/instances/overlap/events.jsonl";;
+  "lab call"*"frames 30"*) mkdir -p "$HOME/Games/quiver-lab/instances/overlap/lab/runs/log"; echo raw >"$HOME/Games/quiver-lab/instances/overlap/lab/runs/log/t1.raw"; echo '"recording"';;
+  "lab call"*frames) echo '"ok 30 8x8 pitch 256 format 28"';;
   "lab call"*) [[ ! -e $T/dead ]];;
   "lab set"*) [[ ! -e $T/same ]] || { echo "Error: no reload line matching /config reloaded/"; exit 1; };;
   "lab logs"*) echo "$T/rayblaster/log";;
@@ -35,7 +37,8 @@ reset() { rm -rf "$T/out" "$T/noplay"; mkdir "$T/out"; : >"$T/journal"; : >"$T/c
 guard() { HANG_S=5 BLACK_S=${BLACK_S:-3} timeout "$1" "$L/slot" guard >"$T/guard.log" 2>&1; }
 
 reset; guard 14; ok "a clean run goes on" '[[ ! -e $OUT/ABORT ]] && grep -q "lab shot" "$T/calls"'
-reset; (sleep 2; echo "2026 rayblaster kernel: NVRM: Xid (PCI:0000:01:00): 109, test" >>"$T/journal") & guard 10
+reset; (sleep 2; "$L/slot" tape t1 >"$T/tape.log" 2>&1; ok "tape: fetched, and removed there" 'grep -q "tape t1: ok 30" "$T/tape.log" && [[ -s $OUT/t1.txt && ! -e $HOME/Games/quiver-lab/instances/overlap/lab/runs/log/t1.raw ]]'
+echo "2026 rayblaster kernel: NVRM: Xid (PCI:0000:01:00): 109, test" >>"$T/journal") & guard 10
 ok "an Xid stops at once and is kept" 'grep -q Xid "$OUT/ABORT" && grep -q "109, test" "$OUT/gpu-faults.log" && grep -q "lab down" "$T/calls" && ! ls -d "$OUT"/hang-* 2>/dev/null'
 reset; echo '{"playing":[{"name":"Some Game"}]}' >"$T/playing"; guard 10; ok "the person's game stops it" 'grep -q "Some Game" "$OUT/ABORT"'
 reset; touch "$T/noplay"; guard 25; ok "no answer about the person stops it" 'grep -q "tell whether" "$OUT/ABORT"'

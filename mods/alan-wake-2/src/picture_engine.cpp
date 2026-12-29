@@ -16,7 +16,8 @@ namespace {
 using namespace th::stereo_common;
 
 void (*o_ui)(void* self, void* colour, void* depth, char hdr);
-void (*o_viewport)(void* ctx, int x, int y, int w, int h, float zn, float zf);
+void (*g_viewport)(void* ctx, int x, int y, int w, int h, float zn, float zf);
+void (*o_rect)(void* ctx, const float* rect);  // x, y, w, h, near, far
 void (*g_scissor)(void* ctx, int left, int top, int right, int bottom);
 void (*g_bind)(void* targets, int);
 void (*g_copy)(void* program, void* d3d, void*, void*, int w, int h);
@@ -75,7 +76,7 @@ void draw_half(void* copy_program, Output layout, Texture* into, int half, Textu
   const int w = field<int>(target, 0), h = field<int>(target, 4);
   const Rect r = output_half(layout, half, w / int(output_width_scale(layout)), h);
   void* ctx = context();
-  o_viewport(ctx, r.x, r.y, r.w, r.h, 0, 1);
+  g_viewport(ctx, r.x, r.y, r.w, r.h, 0, 1);
   g_scissor(ctx, r.x, r.y, r.x + r.w, r.y + r.h);  // binding set both to the whole target
   g_copy(copy_program, source, nullptr, nullptr, field<int>(source, 0), field<int>(source, 4));
 }
@@ -86,10 +87,15 @@ void ui_hook(void* self, void* colour, void* depth, char hdr) {
   if (g_also) o_ui(self, d3d_of(g_also), depth, hdr);
 }
 
-void viewport_hook(void* ctx, int x, int y, int w, int h, float zn, float zf) {
-  if (!g_wide_end || g_wide_end != GetCurrentThreadId()) return o_viewport(ctx, x, y, w, h, zn, zf);
-  o_viewport(ctx, x * 2, y, w * 2, h, zn, zf);
-  g_scissor(ctx, x * 2, y, (x + w) * 2, y + h);  // binding the target set it to the width the game knows
+// Every viewport passes here. "Set viewport" gets here by a jump, so the return address is its caller's: the end of
+// the frame has one such call, for the back buffer.
+__attribute__((noinline)) void rect_hook(void* ctx, const float* rect) {
+  if (!g_wide_end || g_wide_end != GetCurrentThreadId() || __builtin_return_address(0) != global_at<uint8_t>(rva::kEndViewportReturn))
+    return o_rect(ctx, rect);
+  const float wide[6] = {rect[0] * 2, rect[1], rect[2] * 2, rect[3], rect[4], rect[5]};
+  o_rect(ctx, wide);
+  // Binding the target set the scissor to the width the game knows.
+  g_scissor(ctx, int(wide[0]), int(wide[1]), int(wide[0] + wide[2]), int(wide[1] + wide[3]));
 }
 
 template <typename F>
@@ -109,7 +115,7 @@ bool picture_prepare() {
   static std::once_flag once;
   std::call_once(once, [] {
     g_ready = find(rva::kScissor, g_scissor) && find(rva::kBindTargets, g_bind) && find(rva::kCopy, g_copy) &&
-              find(rva::kPoolGet, g_get) && find(rva::kPoolRelease, g_release) && find(rva::kViewport, o_viewport) &&
+              find(rva::kPoolGet, g_get) && find(rva::kPoolRelease, g_release) && find(rva::kViewport, g_viewport) &&
               install(rva::kUiCompose, reinterpret_cast<void*>(ui_hook), reinterpret_cast<void**>(&o_ui));
     TH_LOG("overlap: both eyes in one picture: %s", g_ready ? "ready" : "not possible with this game");
   });
@@ -121,11 +127,7 @@ bool picture_prepare_wide() {
   static bool ready = false;
   if (!picture_prepare()) return false;
   std::call_once(once, [] {
-    // MinHook refuses it so far: the function starts with VEX instructions, which its decoder doesn't know
-    // (run r15: MH_ERROR_UNSUPPORTED_FUNCTION).
-    void* original = nullptr;
-    ready = install(rva::kViewport, reinterpret_cast<void*>(viewport_hook), &original);
-    if (ready) o_viewport = reinterpret_cast<decltype(o_viewport)>(original);
+    ready = install(rva::kSetRect, reinterpret_cast<void*>(rect_hook), reinterpret_cast<void**>(&o_rect));
   });
   return ready;
 }

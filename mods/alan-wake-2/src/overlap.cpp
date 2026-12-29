@@ -28,6 +28,7 @@
 #include "engine.h"
 #include "pair.h"
 #include "picture_engine.h"
+#include "tape.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
 
@@ -477,6 +478,7 @@ void game_report() { overlap::log_build(); }
 void features_register() {
   trace_register();
   trace_extra(overlap::extra);
+  overlap::tape_register();
   options_register(mode_bit(Mode::off) | mode_bit(Mode::left) | mode_bit(Mode::right));
   // After the two above, so their new values are in place.
   cfg_listen("trace.", [](const std::string&, const std::string&) { overlap::hook_if_wanted(); });

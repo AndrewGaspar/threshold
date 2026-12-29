@@ -11,6 +11,7 @@
 #   slot opt K=V...             [stereo] settings, live: opt pair=1 stage=a
 #   slot stage 0|a|b|c|d|e      one step of the walk: set it, 60 s, screenshot, call order, verdict
 #   slot pair NAME              a left and right picture side by side, edges cut off (HUD, subtitles): $OUT/pair-NAME.png
+#   slot tape NAME [N]          N (30) consecutive frames of the running game in $OUT/NAME.raw; lab/flicker compares them
 #   slot freeze                 the game is stuck: Wine's own debugger lists every thread's stack. LAST step
 #                               before stop: attaching may kill the game. Tried on a test program only
 #   slot watch on|off           before run0: preload lab/fdwatch.c, which names who closed a descriptor
@@ -190,6 +191,14 @@ pair)
   # Text sits at the edges: keep the middle 70 % by 60 %.
   join_pair "$OUT/raw-0.png" "$OUT/raw-1.png" "$OUT/pair-$n.png" "${CROP:-$((w * 7 / 10))x$((h * 6 / 10))+$((w * 15 / 100))+$((h * 18 / 100))}"
   live; say "left | right: $OUT/pair-$n.png (check it for story content; not in git)" ;;
+tape)
+  # tape NAME [FRAMES]: consecutive frames of the running game, for lab/flicker.
+  live; n=$2; d=$(log); r=Games/quiver-lab/instances/$I/lab/runs/${d##*/}/$n.raw
+  Q call $I frames "${3:-30}" "$n" | grep -q recording || { say "no tape"; exit 1; }
+  for ((i = 0; i < 20; i++)); do sleep 1; a=$(Q call $I frames | tr -d '"'); [[ $a != busy* ]] && break; done
+  [[ $a == ok* ]] || { say "no tape: $a"; exit 1; }
+  scp -q "$HOST:$r" "$OUT/$n.raw"; echo "$a" >"$OUT/$n.txt"; R "$r" <<<'rm -- "$1"'
+  live; say "tape $n: $a" ;;
 stop)
   if [[ -e $OUT/guard.pid ]]; then kill -- -"$(cat "$OUT/guard.pid")" 2>/dev/null || true; rm "$OUT/guard.pid"; fi
   if [[ -e $OUT/freeze.pid ]]; then kill "$(cat "$OUT/freeze.pid")" 2>/dev/null || true; rm "$OUT/freeze.pid"; fi

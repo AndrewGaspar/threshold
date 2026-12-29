@@ -426,3 +426,14 @@ Three starts, no black screen like r12's: swapchain after 28, 44 and 38 s, pause
 **The crash in r16.** `fault: 0xc0000005 on thread 812 at overlap+0x2da37, reading 0x70`, the renderer's thread, 11 ms after "both eyes in one picture: ready", in `picture_refusal`: our code, before any drawing. `context()` read the thread's block one
 pointer too deep: `gs:58` is the list of blocks and its first entry the exe's block, which the game uses directly (0x2025567). We took that block's first word, zero, as the block, and read its ready flag at +0x70. No test ran that file.
 Fixed in the build after r16, **not run in the game yet**; `test/engine_test.cpp` runs the real `picture_engine.cpp` under Wine and crashes with the old line put back.
+
+## Next launch: e, flicker, fog (not run yet)
+
+One launch, about 10 minutes, after Aberrant's. `MOD=$PWD/build/alan-wake-2/mod`, output hsbs.
+
+1. Office save, camera still. One eye: `slot opt mode=left pair=0`, `slot tape one-l`; `stage=c pair=1`, `tape c-l`; `stage=d`, `tape d-l`; `mode=right`, `tape d-r`; `pair=0`, `tape one-r`. Wait 5 s after each switch.
+2. `slot stage e`; `pair=0` / `pair=1` and `mode=off` / `mode=left` several times; pause menu; walk for 3 minutes; `slot pair NAME packed` somewhere empty.
+3. Fog: a spot with visible fog and no turning lamp. `tape` with `pair=0` in each eye, then at e: the fog in each half against the same eye alone.
+4. `lab/flicker TAPES`, `--halves` for e. "back" counts changes undone in the next frame. Pass for d: like `pair=0` in the same spot.
+
+`slot tape` uses the mod's lab verb `frames` (`src/tape.cpp`): it copies each back buffer just before the present and writes the file at the end. Tested on a real device under Wine (`test/tape_test.cpp`), not in the game.

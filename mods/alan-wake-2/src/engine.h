@@ -33,6 +33,8 @@ constexpr uintptr_t kRollCamera = 0x21befc0;     // (rend::View*): previous came
 // For both eyes in one picture (STEP3.md, "Both eyes in one picture"). The first two are hooked.
 constexpr uintptr_t kUiCompose = 0x24be580;    // ui::UIRenderer slot 3 (self, d3d texture*, unused, hdr): UI over the picture
 constexpr uintptr_t kViewport = 0x20404b0;     // (context*, x, y, w, h, near, far)
+constexpr uintptr_t kSetRect = 0x2040900;      // (context*, D3D12 viewport*): where every viewport ends up, kViewport by a jump
+constexpr uintptr_t kEndViewportReturn = 0x2239c0e;  // after the end's call of kViewport (code, in kEnd)
 constexpr uintptr_t kScissor = 0x2040530;      // (context*, left, top, right, bottom)
 constexpr uintptr_t kBindTargets = 0x2025540;  // (targets*, 0)
 constexpr uintptr_t kCopy = 0x2367e50;         // (copy program*, d3d texture*, -, -, w, h): over the whole viewport

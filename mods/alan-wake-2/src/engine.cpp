@@ -48,6 +48,8 @@ constexpr Sig kSigs[] = {
      "48 8b c4 48 89 58 08 44 88 48 20 48 89 50 10 55 56 57 41 54 41 55 41 56"},
     {rva::kViewport, "set viewport",
      "c5 f8 57 c0 c5 fa 2a c2 c5 f0 57 c9 c4 c1 72 2a c8 c5 fa 11 81 84 0a 00 00"},
+    {rva::kSetRect, "set viewport rectangle",
+     "4c 8b dc 48 81 ec f8 00 00 00 4c 8b c9 c5 f8 10 02 c5 f8 11 44 24 30 c5 fb 10 4a 10"},
     {rva::kScissor, "set scissor",
      "40 53 48 81 ec c0 00 00 00 48 8b d9 89 54 24 20 44 89 44 24 24 44 89 4c 24 28"},
     {rva::kBindTargets, "bind targets",

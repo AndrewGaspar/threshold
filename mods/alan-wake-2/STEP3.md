@@ -155,14 +155,16 @@ Static, and **unverified in the game**: r16 crashed before its first drawing (LA
 - **HUD in both eyes.** The HUD call paints the UI's views once (`ui::UIRenderer` slot 2, 0x24bee40, which empties a queue) and then lays them over the picture (slot 3, 0x24be580, "composeSceneAndUI", which uses nothing up). Only slot 3
   runs a second time, on the other eye's picture. The UI has no depth of its own: it sits at the plane of the screen.
 - Before the end call (0x2239730) both pictures are drawn into the halves of a third pool texture with the engine's own copy (0x2367e50, copy.rfx). That one becomes `RI+0x448`, and the engine's end treats it as usual, HDR and gamma included.
-- **hsbs**: the third texture has the normal width. **sbs**: twice that; the back buffer is made twice as wide at the start, and the end's viewport (0x20404b0) is widened with it. The game keeps seeing its own width.
+- **hsbs**: the third texture has the normal width. **sbs**: twice that; the back buffer is made twice as wide at the start, and the end's one viewport is widened with it. The game keeps seeing its own width.
 - An update with one render, a menu or a video goes into both halves. With sbs that holds for the whole run, also with 3D off.
 
 **Compared with Aberrant** (`wip/aberrant`, `mods/resonant/src/pair.cpp`, which has composed a picture in its game). It has no third texture: it lets the engine's end run per eye, straight into half of the back buffer, and sets viewport and scissor
 again after every bind. Ours draws two copies into a texture first and lets the end run once, because here the HUD call and the end stay single. It gets the device context from a function of its game; Alan Wake II inlines that, so we read the thread's
 block ourselves, and got it wrong (r16). Taken over: the scissor is set with the viewport. Checked against the game's code after r16 [static]: the context's address, the bind structure (a pool texture's first pointer at +0xc8), and that the copy binds nothing.
 
-**sbs is not possible yet**: it needs a hook on "set viewport" (0x20404b0), whose first instructions are VEX-coded, and MinHook refuses those (r15). hsbs only calls it.
+**The wide hook for sbs** [static, `test/engine_test.cpp` with the real MinHook; not run in the game]. MinHook refused "set viewport" (0x20404b0, r15) because its decoder doesn't know VEX, and the function starts with `vxorps`. That function ends by
+jumping to 0x2040900 (context, D3D12 viewport), where all viewports of the engine end up, which starts with `mov r11, rsp; sub rsp, 0xf8`. The hook is there. Because of the jump the return address is still that of the end's one call (0x2239c0e),
+so exactly that viewport is doubled, with its scissor, and only while a wide picture is shown.
 
 Open until it has run: whether copy.rfx samples by position in the viewport (else the squeeze is wrong), whether Streamline accepts the wider back buffer, and the pause menu's frozen background (`RI+0x430`), which is made from the shown
 eye and drawn on it only. The composition uses Northlight's own calls, so little of it can be shared; the halves come from `src/stereo_common/output.h`.
