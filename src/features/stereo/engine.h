@@ -111,6 +111,13 @@ constexpr size_t kDlssHandle = 0x28;
 constexpr size_t kDlssParams = 0x30;
 constexpr char kExpDLSSEnabled[] = "?DLSSEnabled@RenderOptions@rend@@2_NA";  // renderer
 
+// The culling query (static). The two game-thread renderWorlds (renderer+0x102930, +0x102c40) build a rend::View
+// for it alone, from the centre camera, and destroy it after the call; the query keeps its own copy.
+constexpr char kExpLaunchQuery[] = "?launchAsyncQuery@VisibilitySystem@rend@@QEAAXAEBVView@2@PEAVSunLightWrapper@2@_N@Z";
+constexpr char kSigLaunchQuery[] = "48 8b c4 55 57 41 56 48 8d a8 18 fd ff ff 48 81 ec d0 03 00 00";
+constexpr char kExpRendSetViewToClip[] = "?setViewToClip@View@rend@@QEAAXAEBV?$Matrix4Template@N@m@@@Z";
+constexpr char kExpRendSetViewToWorld[] = "?setViewToWorld@View@rend@@QEAAXAEBV?$Matrix4x3Template@N@m@@@Z";
+
 // Visibility results (renderer+0x1b0300, from the "Scene update" pass): each game-thread renderWorld
 // launches one culling query; its job fills a buffer and pushes it to the ready queues; the render
 // pops one ready buffer per queue (blocking), uses it and pushes it back to the free queues. Pools
@@ -257,6 +264,15 @@ constexpr uintptr_t kRvaDejitterId = 0x12944d8;   // int: the provider's id for 
 constexpr uintptr_t kRvaDejitterVal = 0x12944e0;  // float[2]: the engine's copy of the value
 constexpr char kExpSetProviderData[] = "?setProviderData@ConstantValueProviderRegistry@d3d@@SAXHPEBXPEBD@Z";
 constexpr size_t kViewClip20 = kViewM + 0xd0 + 8 * 8;  // rend::View: viewToClip[2][0], double
+// The game's own TAA (DLSS off): SSAA's compute resolve (this, m::View* jittered, out, in, depth), called by
+// 0x146a20 while "SSAA:Use new CS" is set (its default). It uses the view for nothing but the jitter, read from
+// [2][0] / [2][1] again (g_vSSAAJitterOffset, g_vSSAATopLeftOffsetInSourcePixels), and keeps a copy of the
+// view in the history ring, where the next frames read that frame's jitter (static).
+constexpr uintptr_t kRvaTaaResolve = 0x1477c0;
+constexpr char kSigTaaResolve[] =
+    "48 8b c4 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 c8 fc ff ff 48 81 ec f8 03 00 00 48 c7 45 28 fe ff ff ff";
+constexpr uintptr_t kRvaTaaUseCs = 0x916bd0;  // u8, the tweakable's value
+constexpr size_t kMViewClip20 = kMViewToClip + 8 * 8;
 
 // The engine's own camera-cut flag for the frame being rendered (static: rend::VectorBlur::makeCameraCut
 // writes it, slot 15 drops the previous camera on it, renderFrame publishes it as g_uCameraCut, `end`
