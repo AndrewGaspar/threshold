@@ -1,4 +1,4 @@
-# Aberrant: the first live run
+# Aberrant: live runs
 
 **Status: run once, A, B and C passed** (rayblaster, instance `aberrant`, one launch of about four minutes, 1920x1080@60,
 GE-Proton11-12-hypxr-aw2, build 27132321, no network but Quiver's). No Xid, no `NVRM` line, no stall report, no legal
@@ -189,3 +189,39 @@ $L logs aberrant; $L kill aberrant; $L down aberrant
 Report the order strings per screen, the thread names, `view`, what the screenshots show and any Xid. Correct
 this file and `feasibility.md`. **Go for step 3 if** the order is as expected on one thread, `view.check` is ok, C's
 geometry is right and there was no Xid.
+
+# Step 3: both eyes in one update
+
+**Status: not run.** Built and checked only against the stand-in program (`test/run`). Same rules as above; wait for the GO.
+About 20 minutes. Nothing here measures speed. Ray tracing, path tracing, RR and frame generation must be off (the mod
+refuses the pair otherwise and says so in the log).
+
+```sh
+scripts/build resonant && mods/resonant/test/run | grep -E 'FAIL|PASSED'     # no FAIL
+P=mods/resonant/lab/step3
+$P pre; $P make; $P saves; $P watch &        # watch takes the instance down on an Xid, a stall, or the person's game
+$P launch; $P stall                          # at the first warning screen: is a stuck Present reported?
+$P shot m1; $P key Return; ...               # look at each picture before each key (list under Results)
+$P walk                                      # in the world, standing still, HUD showing: stages a to e
+$P down
+```
+
+`walk` stops at the first stage whose numbers are wrong, sets `mode = off` and leaves the game up for a look. After a stop,
+don't try later stages.
+
+| Stage | Checked by the script | Look at | If it's bad |
+|---|---|---|---|
+| a: draw twice, show one | order `F[w-](E()) F[w-](E()) P(D)`, pairs count up, output not touched, picture close to the start | flicker, missing objects | a second `renderFrame` doesn't survive or something is used up by the first: find out what before anything else |
+| b: a picture in each half | two draws and one skipped clear per pair, halves equal within 0.02, each half the whole picture | sharpness of the squeezed picture; one half black or cropped | cropped or shifted: the drawing shader uses pixel positions (`drawn` in the output says which of the three paths). Halves differ: something changes between the calls (noise, exposure, particles) |
+| c: each eye's camera | halves differ, each still the scene | near things further right in the left half; objects or shadows missing in one half only (second half: culling results of the first eye) | |
+| d: each eye's history | two transform stores skipped per pair, no restarts after the first | the pictures taken while turning: ghosting, smearing, shimmer in one half only; DLSS sharpness back to that of `off` | one half ghosts: a history not in feasibility.md section 4 |
+| e: HUD in both | UI painted once and skipped once per pair | the HUD complete and equal in both halves; the pause menu in both halves; the UI still animates | HUD in one half: the compositing also uses something up |
+
+The UI isn't painted at all in stages a to d. If the HUD is stale or the game hesitates on entering e, its queue had filled
+up: note it, it can't happen in normal use.
+
+Then, with the person's agreement on time: ten minutes of play in e, a cutscene, a video, a loading screen, a change of
+resolution, and a launch with `output = sbs` (full side-by-side; `hsbs` comes first because it needs nothing from Proton).
+
+**Before any merge to main:** commits ed0778e (one class of DXGI object hooked) and 6261de4 (stall report) also change
+Control's DLL. They need a launch of Control, including its frame generation, first.

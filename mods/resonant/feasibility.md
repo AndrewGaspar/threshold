@@ -249,43 +249,38 @@ Its traps, checked against this exe:
 **Measure first:** AS builds, initial candidates, reuse, path-trace dispatch, denoise/RR, each per eye.
 AS build time and initial candidates bound what sharing can save.
 
-## 11. Step 3: both eyes in one update (design, not built)
+## 11. Step 3: both eyes in one update (built, not run)
 
-Steps 1 and 2 are built (`src/engine.cpp`, `LAB.md`), not yet run in the game. This is the plan for 1c;
-every line of it depends on what those two show.
+`src/pair.cpp`; the lab procedure is in [LAB.md](LAB.md). Everything here is [S] or checked against the stand-in program;
+only the game can show that a second call survives.
 
-**Where.** Inside the existing `renderFrame` hook, on the renderer thread, only when the options ask for the
-world and the view passes the check. Menus, video and loading (no world) stay one call, shown in both halves.
-
-**One update, `mode = sbs`:**
+Inside the `renderFrame` hook, on the renderer thread, when the options ask for the world, the view passes the check, a
+world frame has been seen, and ray tracing, path tracing, RR and frame generation are off. Any other update is one call
+whose picture goes into both halves.
 
 | | left call | right call |
 |---|---|---|
-| options | copy, left view, HUD flag **off** | copy, right view, HUD flag as the game set it |
-| cut flag `0x6172561` | save its value; set 1 | set 1 again (the left call's end cleared it) |
-| `updatePreviousLocalToWorld` `0x3000100` | skipped | runs |
-| end `0x3012070` | runs, so that targets are released, but its image goes to the left half | runs, right half |
-| main `rend::View` previous state `+0x3b0..+0x490` | saved before, put back after | runs normally |
+| options | copy, left camera | copy, right camera |
+| cut flag `0x6172561` | the game's; 1 when the pair is new or (stages a to c) always | the same value again (the left call's end cleared it) |
+| previous camera `rend::View+0x3b0..0x490`, last jitter `+0x498` | put back from the left eye's last frame, saved after | the right eye's |
+| graph's kept textures `0x6119610` | the left eye's list | the right eye's list |
+| Streamline viewport `0x5cd49d0` | the game's (1) | 2 |
+| previous transforms `0x3000100`, `0x321f900` | skipped | run |
+| views already culled `renderer+0xc8` | cleared by begin | cleared again (`0x309e7d0`) |
+| UI | painted and composited | composited |
+| end `0x3012070` | clears, draws into the left half | clear skipped, draws into the right half |
 
-With the cut flag set for both, histories are reset rather than split: noisy, but it separates "does a second
-call survive" from "are the histories right". The per-eye state of section 4 follows, one item at a time.
+**Halves.** While end runs, its one drawing call gets the half's viewport and scissor, set again when the call binds its
+target. No copy, no Direct3D objects of our own, SDR and HDR alike. Whether the drawing shaders cope with a viewport that
+isn't the whole target is the first thing stage b shows. The rectangles, the full or half choice and the option are in
+`src/stereo_common/output.h` for Alan Wake II.
 
-**Getting each eye out.** Preferred: let the engine's own end-of-render blit draw into one half of the back
-buffer. That is half side-by-side without a copy, in SDR and HDR alike, and needs no engine texture type. The
-candidate is the blit helper `0x3085b20`, called from end at `0x3012613` [S]; another path (`copyWithColorSpaceConversion`)
-is taken under conditions not established. Its viewport argument was **not** established, nor whether end
-clears the back buffer between the two. Fallback: copy `this+0x438` to a texture per eye and compose with
-plain Direct3D 12, as a shared helper in `src/stereo_common` (Alan Wake II needs one too).
+**Guards.** A second call longer than 2 s, or a present longer than 5 s after a pair, ends 3D until `stereo.mode` is set
+again. With an upscaler other than DLSS or TAA the histories are reset every frame (their context isn't split).
 
-**HUD.** First on the right call only (so it shows in one eye): that tests the paint. Then duplicated.
-
-**Guards.** `sbs` only runs after a mono world frame was seen; if the second call takes more than 2 s, or Present
-stops for 5 s (the core's stall report), log it and stay mono for the rest of the run. RT, PT, RR and FG must
-be off: refuse the mode otherwise until each has been tested.
-
-**Settled by the first live run:** render and end are strictly nested on one thread (the order string); the view is
-accepted; moving the camera alone upsets nothing (culling at the screen edges, shadows, exposure, TAA/DLSS).
-**Only step 3 itself can show** whether once-per-update work survives a second call.
+**Known gaps.** Auto exposure, particles, clouds and other simulation inside the graph step twice per update. After 3D is
+switched off, the left eye's kept textures stay allocated until it is on again. Streamline's second viewport is never freed.
+No window tag for the display yet (Threshold's `stereo-hsbs`).
 
 ## 12. First live run and what it settled
 
