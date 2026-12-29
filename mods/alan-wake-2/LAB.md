@@ -1,6 +1,6 @@
 # Overlap: first lab runs
 
-Written 2026-12-28, before any run. Nothing here has been tried in the game: "expect" lines come from the code of this branch and from static
+Written 2026-12-28, before any run; **run 1 (2026-12-29) froze in the world, see the results at the end**. "Expect" lines come from the code of this branch and from static
 analysis ([feasibility note](../../games/alan-wake-2/feasibility.md)). The log's start-up lines were seen in a small test program under Wine.
 **Don't launch until the coordinator clears it. The person's play comes first.**
 
@@ -172,3 +172,40 @@ Then 10 minutes of walking in `left` at 32.5 with one area change, a cutscene if
 ## 5. End
 
 `$Q kill overlap; $Q down overlap`. Report: the log, the screenshots, the Xid check of each run, and which rows above came out otherwise than expected.
+
+## Results: run 1, 2026-12-29 00:12-00:17 [live]
+
+rayblaster, GE-Proton11-12-hypxr-aw2 (DLL hash checked), 1080p, RT, PT, FG and RR off, DLSS on. Trace on from 34.6 s, stereo off throughout. **The game froze about 80 frames after the first world
+frame. No Xid or NVRM line, GPU idle.** Taken down after more than 40 s. Cause not known.
+
+**Worked**
+
+- The proxy loads; exe 0.564.904.9, known build; with everything off, no engine hook. Live reload of the ini; 5 of 5 hooks installed while the game ran.
+- Presents reach our dxgi, one for one and inside the engine's present (`P(D)`), on the render thread. The game holds Streamline's swapchain (`sl.interposer.dll`), ours is another object below it.
+- Order: `F[-h](H() E()) P(D)` without a world, `F[wh](W() H() E()) P(D)` with one. One thread for all. No other order in 7,559 updates, 80 of them with a world.
+- `view.check=ok` in the world: left-handed, projection centred and without jitter, m23 = 1, near 0.2.
+- The frame counter moves by 1 per frame. Flags as set: pt, rt, fg, rr 0; dlss 1; sl viewport 1; aa 0 in menus, 2 in the world.
+- With RT off the structure counters stay 0, in 80 world frames.
+
+**Other than expected**
+
+- The swapchain comes through `CreateSwapChain`, not `CreateSwapChainForHwnd`.
+- The camera-cut flag is set in every frame before the first world render: treat it as a cut only when the world renders.
+- The `rt.builds` line shows with RT off too (all 0).
+- The main menu is a video: no world render there.
+- Start-up shows an HDD notice, then an Epic sign-in error, because the lab's filter answers 403 to the account lookup. "Continue Offline" in that box goes on. Then a save notice and a photosensitivity
+  notice (nothing to accept). After loading, Space starts the world.
+- The first world frame stops the render thread for 5 to 10 s while DLSS sets itself up.
+
+**The freeze: what is known**
+
+- Presents stopped between 206.8 s and 210.8 s of the log. The nearest lab command before it was a screenshot about 3 s earlier; the next came about 7 s after.
+- Not our locks: the reporter thread took the trace's lock, ours, the log's and the lab channel's every second until the end.
+- Not the hooks' signatures, by static check: none of the five functions reads an XMM or stack argument, and no caller uses a returned value.
+- vkd3d's 14 "pending command lists" errors are not special: five of six runs of `aw2-ge1119` have 19 to 55 of them (another Proton, no Overlap).
+- The core's stall watchdog should have reported this stall 5 s in, and never did. After its 5 s wait it can only block in suspending the render thread, reading it, or looking up module names, which takes the loader lock.
+  So the loader lock may have been held by a stuck thread [inference].
+- Not known: whether the render thread was inside one of our hooks, and whether the game freezes here without the mod.
+
+**Next run (about 4 minutes)**: one launch, trace and stereo off, same save, 60 s in the world. Frozen: not the engine hooks; launch once more with `--no-mod` to separate the proxy from the game and
+lab. Fine: turn the trace on in the world and wait 60 s. Frozen then: the hooks or the trace. Fine again: the freeze depends on the trace being on when the world starts, or is rare; repeat run 1's order once.

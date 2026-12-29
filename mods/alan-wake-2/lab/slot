@@ -89,7 +89,7 @@ S
 key)   live; Q key $I "$2"; shot "key-$(date +%H%M%S)" 2 ;;
 trace)
   live; Q set $I 'install:overlap.ini:[trace]enabled=1' --wait | tail -1; sleep 15
-  Q call $I calls; Q call $I view; shot trace 1; tail -45 "$(log)/overlap.log"; live ;;
+  Q call $I calls; Q call $I view || true; shot trace 1; tail -45 "$(log)/overlap.log"; live ;;
 eye)
   live; Q set $I "install:overlap.ini:[stereo]mode=$2" "install:overlap.ini:[stereo]separation=${3:-32.5}" --wait | tail -1
   shot "eye-$2-${3:-32.5}" 3; grep 'stereo:' "$(log)/overlap.log" | tail -2; live ;;
