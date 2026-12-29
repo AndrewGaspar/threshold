@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Runs on rayblaster itself, so that a lost connection doesn't matter: takes the instance down and stays gone.
+  guard INSTANCE MINUTES     (session watch starts it; its files are in ~/.cache/aberrant-guard)
+Ends the run at the first: an Xid or NVRM line, a game of the person's, a present that hangs (the mod's stall report),
+the game gone, no answer to whether the person plays (three times running), or MINUTES since the start.
+Writes why into ABORT; every later step of `session` then refuses."""
+import glob, json, os, re, subprocess, sys, time
+
+inst, minutes = sys.argv[1], float(sys.argv[2])
+home = os.path.expanduser("~")
+os.environ["PATH"] = f"{home}/.local/bin:{home}/.cargo/bin:" + os.environ["PATH"]
+os.environ["QUIVER_SOURCE"], os.environ["QUIVER_LAB_OWNER"] = "agent:aberrant", "claude:aberrant"
+runs = os.path.expanduser(f"~/Games/quiver-lab/instances/{inst}/lab/runs")
+start = time.time()
+since = f"@{int(start)}"
+
+
+def out(*a, t=20):
+    try:
+        r = subprocess.run(a, capture_output=True, text=True, timeout=t)
+        return r.stdout if r.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def say(s):
+    print(time.strftime("%T"), s, flush=True)
+
+
+def down(why):
+    with open("ABORT", "w") as f:
+        f.write(f"{time.strftime('%F %T')}: {why}\n")
+    say("ABORT: " + why)
+    for verb in ("kill", "down"):
+        say(f"{verb}: {'done' if out('quiver', 'lab', verb, inst, t=90) is not None else 'FAILED'}")
+    sys.exit(1)
+
+
+def plays():
+    """What the person plays; None: can't tell."""
+    a, b = out("quiver", "playing", "--json"), out("quiver", "lab", "host", "--json")
+    try:
+        p, h = json.loads(a), json.loads(b)
+        if not p["connected"]:
+            return None
+        return [str(g.get("name") or g.get("ref")) for g in p["playing"]] + [
+            g["program"] for g in h["host"].get("gpu_users") or [] if g["owner"] == "host" and g["program"].lower().endswith(".exe")]
+    except Exception:
+        return None
+
+
+def newest():
+    d = sorted(glob.glob(runs + "/r[0-9]*"), key=lambda d: int(d.rsplit("r", 1)[1]))
+    return d[-1] if d else ""
+
+
+old, blind, seen = newest(), 0, False
+say(f"watching {inst} for {minutes:g} minutes")
+n = 0
+while True:
+    k = out("journalctl", "-k", "--since", since, "--no-pager", "-o", "short-iso")
+    if k is None:
+        blind += 1
+    else:
+        bad = [l for l in k.splitlines() if re.search(r"NVRM|\bXid\b", l)]
+        if bad:
+            down("kernel: " + bad[0])
+    if n % 2 == 0:
+        p = plays()
+        if p:
+            down("the person started: " + ", ".join(p))
+        blind = blind + 1 if p is None or k is None else 0
+        if blind >= 3:
+            down("can't tell whether the person plays, or can't read the kernel log")
+        s = out("quiver", "lab", "status", inst, "--json")
+        try:
+            run = json.loads(s)["state"].get("run") or {}
+        except Exception:
+            run = {}
+        d = newest()
+        if d and d != old:
+            try:
+                log = open(d + "/aberrant.log", errors="replace").read()
+            except OSError:
+                log = ""
+            stall = [l for l in log.splitlines() if "stall: no present" in l]
+            if stall:
+                down("the game stopped presenting: " + stall[0])
+            if d.endswith(f"/r{run.get('id')}"):
+                if run.get("phase") == "exited":
+                    how = run.get("exit") or {}
+                    down(f"the game is gone: {how.get('how')} {how.get('detail') or ''}")
+    if time.time() - start > minutes * 60:
+        down(f"{minutes:g} minutes are over")
+    n += 1
+    time.sleep(2)

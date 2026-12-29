@@ -228,8 +228,9 @@ view itself, not a fault (feasibility.md section 14).
 
 Not covered: a real fight, a scene in the middle of the game, effect speed.
 
-**Before.** `scripts/build resonant && mods/resonant/test/run`, then `P=mods/resonant/lab/session; $P pre; $P make; $P saves; $P watch &`.
-`watch` takes the instance down on an Xid or `NVRM` line, a stall, or the person's own game.
+**Before.** `scripts/build resonant && mods/resonant/test/run`, then `P=mods/resonant/lab/session; $P pre; $P make; $P watch 25; $P saves`.
+`watch` starts `lab/guard` on rayblaster itself, so a lost connection doesn't matter. It takes the instance down on an Xid or `NVRM` line, a stall, the game
+gone, the person's own game, or after the minutes given. Without it no later step runs; `down` ends it.
 
 **Saves.** Use the copy of the person's saves (`$P saves`) first: they allowed copies in the lab, the originals are only read, and what is in
 them stays out of notes and chat. Pick the save that is closest to a fight or a scene.
@@ -394,7 +395,7 @@ refuses the pair otherwise and says so in the log).
 ```sh
 scripts/build resonant && mods/resonant/test/run | grep -E 'FAIL|PASSED'     # no FAIL
 P=mods/resonant/lab/step3
-$P pre; $P make; $P saves; $P watch &        # watch takes the instance down on an Xid, a stall, or the person's game
+$P pre; $P make; $P watch; $P saves          # watch: lab/guard, on rayblaster, takes the instance down on a fault
 $P launch; $P stall                          # at the first warning screen: is a stuck Present reported?
 $P shot m1; $P key Return; ...               # look at each picture before each key (list under Results)
 $P walk                                      # in the world, standing still, HUD showing: stages 0, a to e

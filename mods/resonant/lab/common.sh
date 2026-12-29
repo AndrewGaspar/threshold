@@ -4,7 +4,7 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd) W=$(cd "$here/../../.." && 
 export QUIVER_SOURCE=agent:aberrant QUIVER_LAB_OWNER=claude:aberrant
 OUT=${OUT:-$W/build/lab/step3}; mkdir -p "$OUT"
 MOD=${MOD:-$W/build/resonant/mod}  # the package to run: a frozen copy, or the last build
-R="Games/quiver-lab/instances/$I" INI='install:aberrant.ini:[stereo]'
+G=.cache/aberrant-guard R="Games/quiver-lab/instances/$I" INI='install:aberrant.ini:[stereo]'
 run() { echo "+ $*" >&2; [[ -n ${DRY:-} ]] || "$@"; }
 L() { run quiver --machine $H lab "$@"; }
 S() { run ssh -o BatchMode=yes -o ConnectTimeout=5 $H "$@"; }
@@ -15,7 +15,18 @@ print(" ".join(u)); sys.exit(0 if u else 1)'; }
 log() { S "cat \$(ls -td $R/lab/runs/r*/ | head -1)aberrant.log"; }
 kernel() { ssh -o BatchMode=yes -o ConnectTimeout=5 $H "journalctl -k --since @$1 --no-pager | grep -E 'NVRM|Xid' | head -5"; }
 abort() { echo "ABORT $(date +%T): $*" | tee -a "$OUT/ABORT"; log >"$OUT/abort.log" 2>/dev/null; L down $I; exit 1; }
-ready() { [[ ! -f $OUT/ABORT ]] || { cat "$OUT/ABORT"; exit 1; }; }
+MINE='grep -qa guard /proc/$(cat pid 2>/dev/null || echo none)/cmdline 2>/dev/null'  # there, in $G: the guard runs
+# The guard on rayblaster may have ended the run; without a guard nothing goes on.
+ready() {
+  [[ ! -f $OUT/ABORT ]] || { cat "$OUT/ABORT"; exit 1; }
+  [[ -z ${DRY:-} ]] || return 0
+  local i x
+  for i in 1 2 3 4 5; do  # the Wi-Fi drops now and then
+    x=$(ssh -o BatchMode=yes -o ConnectTimeout=5 $H "cd $G 2>/dev/null; cat ABORT 2>/dev/null || { $MINE && echo watched || echo 'no guard: watch first'; }") && break
+    sleep 5
+  done
+  [[ $x == watched ]] || { echo "${x:-no connection}"; exit 1; }
+}
 stalls() { log 2>/dev/null | grep -c 'stall: no present'; }
 expected_stalls() { cat "$OUT/stalls" 2>/dev/null || echo 0; }
 

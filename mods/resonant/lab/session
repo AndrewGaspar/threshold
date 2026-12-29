@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Aberrant's ten-minute session on rayblaster (LAB.md has the plan). DRY=1 prints the lab commands instead.
-#   pre make saves watch launch shot key off down   as in step3, with files in build/lab/session
+#   pre make watch saves launch shot key off down   as in step3, with files in build/lab/session
 #   ready                3D on as a player would have it (default stage), traces off; checks that it runs
 #   mark NAME            before a part (cutscene, combat, load, pause, resolution): note what the mod counted
 #   check NAME           after it: pairs, single updates, stops, refusals, stalls, and a picture
@@ -34,7 +34,7 @@ defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5'
 fresh() { DIR=$OUT/$1; rm -rf "${OUT:?}/$1"; mkdir -p "$DIR"; }
 relaunch() {  # instance settings…: down, set, up, launch
   ready; person_plays && exit 1
-  L down $I; L edit $I net=quiver-only "$@" && L up $I || exit 1
+  "$0" unwatch; L down $I; L edit $I net=quiver-only "$@" && L up $I && "$0" watch || exit 1
 }
 modcopy() {  # OUT key=value…: a copy of the built mod with [stereo] values for this launch
   rm -rf "${1:?}"; cp -r "$MOD" "$1" && chmod -R u+w "$1"
@@ -42,7 +42,7 @@ modcopy() {  # OUT key=value…: a copy of the built mod with [stereo] values fo
 }
 
 case ${1:-} in
-pre | make | saves | watch | launch | shot | key | stall | off | down) exec "$here/step3" "$@" ;;
+pre | make | saves | watch | unwatch | launch | shot | key | stall | off | down) exec "$here/step3" "$@" ;;
 ready)
   ready; defaults || exit 1; sleep 3; "$0" mark ready && sleep 3 && "$0" check ready ;;
 mark)
