@@ -3,7 +3,9 @@
   guard INSTANCE MINUTES     (session watch starts it; its files are in ~/.cache/aberrant-guard)
 Ends the run at the first: an Xid or NVRM line, a game of the person's, a present that hangs (the mod's stall report),
 the game gone, no answer to whether the person plays (three times running), or MINUTES since the start.
-Writes why into ABORT; every later step of `session` then refuses."""
+Writes why into ABORT; every later step of `session` then refuses. For a game of the person's it first writes WHO: what
+`quiver playing` and `quiver lab host` said, and every process of that name with its command line, folder, cgroup and
+parents (a test of another agent's looks the same to the GPU). WHO stays on rayblaster; sign-in arguments are masked."""
 import glob, json, os, re, subprocess, sys, time
 
 inst, minutes = sys.argv[1], float(sys.argv[2])
@@ -36,9 +38,61 @@ def down(why):
     sys.exit(1)
 
 
+def masked(args):
+    """The command line without the values of sign-in arguments (stores pass tokens on it)."""
+    res, hide = [], False
+    for a in args:
+        name, eq, _ = a.partition("=")
+        secret = re.search(r"pass|token|auth|secret|ticket|key|login|user|account|email", name, re.I) and name[:1] in "-/+"
+        res.append("***" if hide and a[:1] != "-" else name + "=***" if secret and eq else a)
+        hide = bool(secret and not eq)
+    return " ".join(res)
+
+
+def process(pid):
+    """(parent, description) of a process, or None once it is gone."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = f.read().decode(errors="replace").rstrip("\0").split("\0")
+        with open(f"/proc/{pid}/status") as f:
+            st = dict(l.split(":", 1) for l in f.read().splitlines() if ":" in l)
+        with open(f"/proc/{pid}/cgroup") as f:
+            cg = f.read().strip()
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = "?"
+        return int(st["PPid"]), f"{pid} {st['Name'].strip()}: {masked(args)}\n    in {cwd}, cgroup {cg}"
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def who(names):
+    """WHO: evidence to tell the person's game from somebody's test. Taken before the take-down: it may be gone in seconds."""
+    res = [time.strftime("%F %T"), "programs: " + ", ".join(names), "quiver playing: " + str(said[0]), "quiver lab host: " + str(said[1])]
+    for pid in sorted(int(d) for d in os.listdir("/proc") if d.isdigit()):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                line = f.read().decode(errors="replace").lower()
+        except OSError:
+            continue
+        if pid == os.getpid() or not any(n.lower() in line for n in names):
+            continue
+        res.append("process:")
+        while pid > 0 and (got := process(pid)):
+            res.append("  " + got[1])
+            pid = got[0]
+    with os.fdopen(os.open("WHO", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write("\n".join(res) + "\n")
+
+
+said = [None, None]
+
+
 def plays():
     """What the person plays; None: can't tell."""
     a, b = out("quiver", "playing", "--json"), out("quiver", "lab", "host", "--json")
+    said[:] = a, b
     try:
         p, h = json.loads(a), json.loads(b)
         if not p["connected"]:
@@ -68,6 +122,10 @@ while True:
     if n % 2 == 0:
         p = plays()
         if p:
+            try:
+                who(p)
+            except Exception as e:  # never in the way of the take-down
+                say(f"WHO: {e!r}")
             down("the person started: " + ", ".join(p))
         blind = blind + 1 if p is None or k is None else 0
         if blind >= 3:
