@@ -257,6 +257,27 @@ GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, ga
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
+## Rays for both eyes: the first launch (waits for a word of its own)
+
+**This step hung the card in Control.** Only when the person isn't at the machine and has agreed to the risk; a hang can need a reboot. Prepared:
+one scene build per update and histories per eye (`rays.cpp`, raytracing.md sections 2 and 3), never run in the game.
+
+- The guard, on rayblaster itself, follows the kernel's log and kills everything in the instance's container at the first `Xid` or `NVRM` line,
+  within about 10 ms of the line, without asking Quiver; then it takes the instance down as before (kill path tried with stand-ins on the laptop). It can't undo a hang
+  that is already there.
+- 1920x1080, SDR, no frame generation, a quiet place, shortest steps first. After each step: `$P state` (`rays`: `skipped` equals `done` for update and
+  build, `second_alone` 0), pictures looked at, kernel log. Stop at anything odd.
+
+| Step | `[debug]` | How long |
+|---|---|---|
+| 1 | `rays3d = rt`, `renderer` = reflections only, 3D on after the world is loaded | 1 minute standing, 2 walking |
+| 2 | the same, two level loads with 3D on (compactions and frees come in bursts there: Control's crash came at level changes) | 5 minutes |
+| 3 | all ray tracing, in-house denoiser | 3 minutes, one load |
+| 4 | `rays3d = pt,rr`, the person's path tracing, DLSS Performance | 3 minutes, one load |
+| 5 | 3840x2160, `$P perf` with it | the frame rate of a pair against the estimate |
+
+To end it at once: `rays3d =` (empty; a line that is taken out isn't noticed) or `mode = off`.
+
 ## What rays cost one eye: the plan (one launch, about 25 minutes, waits for the GO)
 
 Step 1 of raytracing.md. **3D is off throughout**: ray tracing for two eyes hung the card in Control and needs a word of its own. Rehearsed with
