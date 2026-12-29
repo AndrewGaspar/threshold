@@ -41,7 +41,7 @@ headers). PDB paths `w:\quantum\steam\code\remedy\bin\v140\x64\Final Steam\*.pdb
   SteamStub layout. Analysis stopped there; no exe address appears below. The engine DLLs are plain (`.text`
   entropy 6.2-6.5) and hold everything the stereo work needs.
 - API: Direct3D 11. `d3d_x64_f.dll` calls `D3D11CreateDeviceAndSwapChain` (import, static). A `dx11/` folder
-  is the only one: this is not the Windows Store D3D12 build, though its RVA-free structure may match.
+  is the only one: this is not the Windows Store D3D12 build.
 - RTTI and debug strings (tweakable names, PIX event names, resource names) are present in the renderer.
 - `games/quantum-break/scripts/dump-exports` reproduces the export lists.
 
@@ -196,7 +196,7 @@ What it had to fix is a list of effects that rebuild positions from the depth an
 
 | Fixed there | Expected when the world is rendered twice (inference) |
 |---|---|
-| Global illumination, spotlights, shadows, volumetric light, light clipping | correct: the engine's own matrices are per eye |
+| Global illumination, spotlights, shadows, volumetric light | correct: the engine's own matrices are per eye |
 | Screen-space reflections | correct if previous colour, depth and history are per eye |
 | Fog, generator electricity (were flat) | correct if drawn with the view's matrices |
 | Time ripple effects | probably correct; the ripple may keep state across renders |
@@ -211,7 +211,7 @@ the CPU limited it. It recommends in-game upscaling off for sharpness.
 listed as finished in its wiki; active in late 2026): HDR, tone mapping, DLSS/FSR, ultrawide beyond 21:9 and
 black-bar removal. Its hooks check TimeDateStamp `0x5808affa`, and seven of its byte signatures match my copy
 (checked), so it targets this build. Its source independently agrees with the view offsets, the frame counter and the TAA
-functions above, and its authors validated them in the running game. The licence is non-commercial with
+functions above. The licence is non-commercial with
 attribution: use it as a reference for facts, do not copy code.
 
 **Camera tools** by Hattiwatti ([FRAMED guide](http://framedsc.com/GameGuides/Quantum_Break.htm)): free camera,
@@ -235,7 +235,8 @@ A WSGF 21:9 fix also exists. I found no VR mod.
 
 **Known complaints** (web). Launch, Windows Store version, 2016: could not hold 60 fps, uneven pacing, forced
 upscaling that looked soft, no quit button
-([GameSpot](https://www.gamespot.com/articles/quantum-break-on-pc-cant-run-at-60-fps-doesnt-have/1100-6438677/));
+([GameSpot](https://www.gamespot.com/articles/quantum-break-on-pc-cant-run-at-60-fps-doesnt-have/1100-6438677/),
+seen as a search summary, the page refused the fetch);
 a patch made upscaling and grain optional and fixed frame timing, with native resolution costly
 ([Kotaku](https://kotaku.com/massive-update-fixes-a-lot-of-quantum-breaks-pc-problem-1774009227)). Ghosting
 behind moving objects comes from the four-frame 720p reconstruction
@@ -251,7 +252,7 @@ Line counts from `wc -l`; the split is my estimate.
 
 | Part | Lines | Reuse |
 |---|---|---|
-| `src/core` (config, hooks, log, lab, Quiver, Hyprland, module lookup) | ~1,800 | nearly all; Control's DLL names and game id become per-game data. `present.cpp` is DXGI-level and mostly applies; its command-queue part is D3D12 only |
+| `src/core` (config, hooks, log, lab, Quiver, Hyprland, module lookup) | ~1,700 | nearly all; Control's DLL names and game id become per-game data. `present.cpp` is DXGI-level and mostly applies; its command-queue part is D3D12 only |
 | `stereo/stereo.cpp` (modes, eye bias, convergence, visibility hold, output) | 1,730 | the logic, once engine calls go through a per-game table; the RT, FG and DLSS parts do not apply |
 | `stereo/engine.h` | 232 | the format; every value is new |
 | `stereo/eyestate.cpp` | 665 | the swap mechanism; a new, shorter table, no denoisers |
