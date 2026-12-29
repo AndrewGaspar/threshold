@@ -211,6 +211,26 @@ override can replace it, and Quiver's own NGX-log row shows the one used) and th
 size, at each SR feature creation or return to an earlier size. `threshold.output.resolution` (the
 catalog's name and role; `res.internal` claims `render.resolution`) is what DLSS upscales to (when
 supersampling, the render size: DLSS runs as DLAA there and the game scales down afterwards). In stereo 3D
-both are **one eye's**: `sbs`/`full` shows it 1:1, `hsbs` squeezes it to half the screen's width. Once the game has released every SR feature (a `ReleaseFeature`
-hook), the upscaler reads `off` and the resolution `native`, and the output is the swapchain's size as the game asked for it. Live on rayblaster 2026-11-23: `DLSS DLAA F`
-with the legacy model and `DLSS DLAA K` without, `1920×1080`. The `off` path is static only.
+both are **one eye's**: `sbs`/`full` shows it 1:1, `hsbs` squeezes it to half the screen's width.
+
+**DLSS off** is read from the settings the renderer is given (the apply-settings hook, renderer+0x1374b0): with
+`m_eDLSSQuality` 0 the upscaler reads `off`, `res.internal` the applied render size and `output.resolution` the applied output size.
+Without DLSS the game still renders at `m_iRenderResolution` and scales the result to the output (static: 0x11b187 takes the
+render size whatever the DLSS flag; with the flag clear 0x137efd sizes post-processing by it too), so `native` would be wrong
+below 100 %. Released features are not a usable sign. The game does release its own (static: frame begin calls `clearFeatures`, 0x11b6c7;
+live, mono r61 and r62: the last release came about 10 ms after the change), but in stereo r66 the menu's switch gave no `off`:
+Threshold's right-eye feature was only released at the next stereo frame, after the menu closed 17 s after DLSS was on again. If
+the apply hook can't be made, the last release still reports `off`, with `native` and the swapchain's size as the game asked for it.
+
+Live on rayblaster 2026-11-23: `DLSS DLAA F`
+with the legacy model and `DLSS DLAA K` without, `1920×1080`.
+
+**Lab check still to run** (the new `off` path is static only, built but not run). Output 1920x1080, render 1280x720, once in
+mono and once in stereo `hsbs`, each time in the world:
+
+1. Pause, Graphics menu, DLSS off and applied. Still paused, `quiver lab metrics control` must show `threshold.upscaler` = `off`,
+   `threshold.res.internal` = `1280×720`, `threshold.output.resolution` = `1920×1080`, and threshold.log
+   `HUD: upscaler "off" (m_eDLSSQuality 0), render 1280x720 -> 1920x1080`.
+2. Back in the world, the same values. Then change the render resolution in the menu with DLSS still off: `res.internal` follows.
+3. DLSS on again: `DLSS Quality K` and the sizes return, while paused and in the world.
+4. Restart with DLSS off: `off` and both sizes from the main menu on.

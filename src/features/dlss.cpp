@@ -76,7 +76,9 @@ std::string preset_hints(void* params, int feature) {
 }
 
 // HUD metrics (Quiver's Sight): the upscaler and the render size, from the game's latest Super
-// Resolution feature creation; "off" once it has released every SR feature (DLSS off in its menu).
+// Resolution feature creation; "off" and the applied sizes once the renderer is given m_eDLSSQuality 0.
+// Released features can't tell: the game releases its own, but stereo's right-eye one lives until the next
+// stereo frame, which a paused game doesn't render.
 ::quiver_metric g_m_upscaler = QUIVER_NO_METRIC, g_m_res = QUIVER_NO_METRIC, g_m_out = QUIVER_NO_METRIC;
 std::mutex g_sr_mu;
 std::set<void*> g_sr;  // live SR feature handles (stereo's per-eye DLSS makes two)
@@ -92,6 +94,28 @@ void push_size(::quiver_metric m, unsigned w, unsigned h) {
 }
 
 std::atomic<unsigned> g_swap_w{0}, g_swap_h{0};  // the swapchain's size as the game asked for it
+
+// The settings the renderer was last given (hk_ApplySettings), under g_sr_mu; quality -1 = none seen.
+struct Applied {
+  int quality = -1;
+  unsigned w = 0, h = 0, ow = 0, oh = 0;
+  bool operator==(const Applied&) const = default;
+};
+Applied g_applied;
+
+// With g_sr_mu held, so that a creation on the render thread and a change on the game's can't interleave.
+void report_off(const char* why) {
+  const Applied& a = g_applied;
+  ::quiver_text(quiver_sdk(), g_m_upscaler, "off");
+  if (a.quality >= 0) {  // without DLSS the game renders at the render size and scales that to the output
+    push_size(g_m_res, a.w, a.h);
+    push_size(g_m_out, a.ow, a.oh);
+  } else {
+    ::quiver_text(quiver_sdk(), g_m_res, "native");
+    push_size(g_m_out, g_swap_w.load(), g_swap_h.load());
+  }
+  TH_LOG("dlss: HUD: upscaler \"off\" (%s), render %ux%u -> %ux%u", why, a.w, a.h, a.ow, a.oh);
+}
 
 unsigned get_ui(void* params, const char* name) {
   unsigned v = 0;
@@ -118,10 +142,9 @@ void report_sr(void* params) {
   }
   const unsigned w = get_ui(params, "Width"), h = get_ui(params, "Height");
   const unsigned ow = get_ui(params, "OutWidth"), oh = get_ui(params, "OutHeight");
-  {
-    std::lock_guard lk(g_sr_mu);
-    g_sr_text[{w, h, ow, oh}] = text;
-  }
+  std::lock_guard lk(g_sr_mu);
+  g_sr_text[{w, h, ow, oh}] = text;
+  if (g_applied.quality == 0) return;  // switched off while the render thread was still creating it
   ::quiver_text(quiver_sdk(), g_m_upscaler, text.c_str());
   push_size(g_m_res, w, h);
   push_size(g_m_out, ow, oh);
@@ -145,11 +168,31 @@ const char* feature_name(int f) {
 // post-processing. 1 is the same Super Resolution without any of that (re/dlss.md 1.6). Only the renderer
 // sees the 1: the game's own settings, its menu and renderer.ini keep the 2.
 constexpr uintptr_t kApplySettingsRva = 0x1374b0;
-constexpr size_t kSettingsBytes = 0xb0, kSettingsDlssQuality = 0x58;  // rend::UserRendererSettings
+// rend::UserRendererSettings; the sizes are width, height.
+constexpr size_t kSettingsBytes = 0xb0, kSettingsDlssQuality = 0x58, kSettingsOutput = 0x70, kSettingsRender = 0x78;
 using ApplySettings_t = void*(__fastcall*)(void* renderer, const void* settings);
 ApplySettings_t o_ApplySettings;
 
+// Before the renderer gets them, so that the features it then creates are reported last.
+void note_applied(const void* settings) {
+  const uint8_t* s = static_cast<const uint8_t*>(settings);
+  Applied a;
+  memcpy(&a.quality, s + kSettingsDlssQuality, 4);
+  memcpy(&a.w, s + kSettingsRender, 4), memcpy(&a.h, s + kSettingsRender + 4, 4);
+  memcpy(&a.ow, s + kSettingsOutput, 4), memcpy(&a.oh, s + kSettingsOutput + 4, 4);
+  bool on = false;
+  {
+    std::lock_guard lk(g_sr_mu);
+    if (a == g_applied) return;
+    on = g_applied.quality == 0 && a.quality != 0;
+    g_applied = a;
+    if (a.quality == 0) report_off("m_eDLSSQuality 0");
+  }
+  if (on) dlss_reused(a.w, a.h, a.ow, a.oh);  // off and on within a frame: the features are still there
+}
+
 void* __fastcall hk_ApplySettings(void* renderer, const void* settings) {
+  note_applied(settings);
   int quality = 0;
   memcpy(&quality, static_cast<const uint8_t*>(settings) + kSettingsDlssQuality, 4);
   if (quality != 2 || g_rr.load()) return o_ApplySettings(renderer, settings);
@@ -196,16 +239,10 @@ uint32_t __cdecl hk_CreateFeature(void* cmdList, int feature, void* params, void
 }
 
 uint32_t __cdecl hk_ReleaseFeature(void* handle) {
-  bool last = false;
   {
     std::lock_guard lk(g_sr_mu);
-    last = g_sr.erase(handle) && g_sr.empty();
-  }
-  if (last) {
-    ::quiver_text(quiver_sdk(), g_m_upscaler, "off");
-    ::quiver_text(quiver_sdk(), g_m_res, "native");
-    push_size(g_m_out, g_swap_w.load(), g_swap_h.load());
-    TH_LOG("dlss: HUD: the last Super Resolution feature was released: upscaler \"off\"");
+    if (g_sr.erase(handle) && g_sr.empty() && g_applied.quality != 0)  // 0 is reported already
+      report_off("the last Super Resolution feature was released");
   }
   return o_ReleaseFeature(handle);
 }
@@ -214,13 +251,11 @@ uint32_t __cdecl hk_ReleaseFeature(void* handle) {
 
 void dlss_reused(unsigned w, unsigned h, unsigned ow, unsigned oh) {
   ow = std::max(w, ow), oh = std::max(h, oh);  // supersampled: DLAA at the render size, scaled down afterwards
-  std::string text;
-  {
-    std::lock_guard lk(g_sr_mu);
-    auto it = g_sr_text.find({w, h, ow, oh});
-    if (it == g_sr_text.end() || g_sr.empty()) return;  // the coming CreateFeature reports it
-    text = it->second;
-  }
+  std::lock_guard lk(g_sr_mu);
+  auto it = g_sr_text.find({w, h, ow, oh});
+  if (it == g_sr_text.end() || g_sr.empty()) return;  // the coming CreateFeature reports it
+  if (g_applied.quality == 0) return;                 // DLSS off: hk_ApplySettings reports the sizes
+  const std::string& text = it->second;
   ::quiver_text(quiver_sdk(), g_m_upscaler, text.c_str());
   push_size(g_m_res, w, h);
   push_size(g_m_out, ow, oh);
@@ -233,9 +268,8 @@ void dlss_register() {
   });
   resize_on([](IDXGISwapChain*, unsigned w, unsigned h) {
     g_swap_w = w, g_swap_h = h;
-    std::unique_lock lk(g_sr_mu);
-    if (!g_sr.empty()) return;  // DLSS on: its feature says it
-    lk.unlock();
+    std::lock_guard lk(g_sr_mu);
+    if (!g_sr.empty() || g_applied.quality == 0) return;  // DLSS's feature or the applied settings say it
     push_size(g_m_out, w, h);
   });
 }
@@ -258,25 +292,25 @@ void dlss_start() {
     hook_fn(apply, (void*)hk_ApplySettings, (void**)&o_ApplySettings, "RendererX86 apply settings");
   else
     TH_LOG("dlss: renderer apply-settings missing or signature mismatch at %p: Ray Reconstruction is refused at its "
-           "creation only", apply);
+           "creation only, and the HUD sees DLSS turned off only once every feature is released", apply);
   // The upscaler for Sight's HUD (docs/dlss.md "HUD metrics"), set at feature creation and release.
   g_m_upscaler = metric_declare("upscaler", QUIVER_TEXT,
       "\"label\":\"Upscaler\",\"short\":\"SR\",\"help\":\"The game's DLSS Super Resolution: its quality mode and the "
       "preset the game asks for (a driver override can replace it), or off.\",\"group\":\"Upscaling\",\"order\":10,"
       "\"level\":\"basic\"");
   g_m_res = metric_declare("res.internal", QUIVER_TEXT,
-      "\"label\":\"Internal resolution\",\"help\":\"The size the game renders at before DLSS upscales it (one eye's in "
-      "stereo 3D).\",\"group\":\"Upscaling\",\"order\":11,\"level\":\"basic\",\"roles\":[\"render.resolution\"]");
+      "\"label\":\"Internal resolution\",\"help\":\"The size the game renders at before it is scaled to the output, by "
+      "DLSS or without it (one eye's in stereo 3D).\",\"group\":\"Upscaling\",\"order\":11,\"level\":\"basic\",\"roles\":[\"render.resolution\"]");
   // The catalog's own name and role (quiver perf catalog).
   g_m_out = metric_declare("output.resolution", QUIVER_TEXT,
-      "\"label\":\"Output resolution\",\"help\":\"The size DLSS upscales to: the game's output (one eye's in stereo "
-      "3D, before half side-by-side squeezes it).\",\"group\":\"Upscaling\",\"order\":12,\"level\":\"basic\","
+      "\"label\":\"Output resolution\",\"help\":\"The size the picture is scaled to: the game's output (one eye's in "
+      "stereo 3D, before half side-by-side squeezes it).\",\"group\":\"Upscaling\",\"order\":12,\"level\":\"basic\","
       "\"roles\":[\"output.resolution\"]");
   void* rel = module_export(kD3D, "NVSDK_NGX_D3D12_ReleaseFeature", "dlss");
   if (rel && sig_match(rel, "48 89 5c 24 08 57 48 83 ec 20 48 8b 1d"))
     hook_fn(rel, (void*)hk_ReleaseFeature, (void**)&o_ReleaseFeature, "NVSDK_NGX_D3D12_ReleaseFeature");
   else
-    TH_LOG("dlss: NVSDK_NGX_D3D12_ReleaseFeature missing or signature mismatch at %p: the HUD won't see DLSS turned off", rel);
+    TH_LOG("dlss: NVSDK_NGX_D3D12_ReleaseFeature missing or signature mismatch at %p: the HUD sees DLSS turned off only by the applied settings", rel);
 }
 
 }  // namespace th
