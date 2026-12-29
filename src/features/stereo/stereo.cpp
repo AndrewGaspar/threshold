@@ -171,10 +171,9 @@ bool packed_now() {
 // render-target pool (so `end`'s blit can sample it), kept until the size or format changes.
 void* g_sbs = nullptr;
 int g_sbs_w = 0, g_sbs_h = 0, g_sbs_fmt = -1;
-void* sbs_texture(void* r, void* cc) {
-  if (!cc || !g_tex2d_init || !g_rt_alloc) return nullptr;
+void* sbs_texture_fmt(void* r, int fmt) {
+  if (!g_tex2d_init || !g_rt_alloc) return nullptr;
   int w = rglob<int>(kRvaOutputSize), h = rglob<int>(kRvaOutputSize + 4);
-  int fmt = at<int8_t>(cc, kNtPixelFormat);
   if (g_sbs && g_sbs_w == 2 * w && g_sbs_h == h && g_sbs_fmt == fmt) return g_sbs;
   void* mgr = at<void*>(r, kRRtManager);
   if (!mgr) return nullptr;
@@ -190,6 +189,8 @@ void* sbs_texture(void* r, void* cc) {
          gpu_describe(gpu_native(g_sbs)).c_str());
   return g_sbs;
 }
+
+void* sbs_texture(void* r, void* cc) { return cc ? sbs_texture_fmt(r, at<int8_t>(cc, kNtPixelFormat)) : nullptr; }
 
 // Frames without a pair (menus, videos, loads) are duplicated into a second 2W texture of the same
 // kind, so the side-by-side texture keeps the last pair (the pause background takes both eyes from
@@ -352,6 +353,86 @@ void __fastcall hk_videoUpdate(void* self, float t, int where) {
     return;
   }
   o_videoUpdate(self, t, where);
+}
+
+// Lens flares (engine.h kRvaFlareEngine). The engine steps each flare's visibility history once per world
+// render and empties it when the frame counter is not one above the last time. Both eyes render under
+// the same counter, so the right eye always found it off by one, emptied the history and drew no flare. Each flare's
+// state from before the left eye is put back for the right eye: both take the same step from the same state,
+// and the history advances once per update as in mono.
+using FlareEngine_t = void(__fastcall*)(void* eng, void* a2, void* list);
+FlareEngine_t o_flareEngine;
+std::atomic<bool> g_flare_replay{true};  // stereo.flare_replay (dev, live): 0 = left eye only, as before
+struct FlareState {
+  void* flare;
+  uint64_t ring, fade;
+  uint32_t seen;
+  float left = 0;  // its brightness in the left eye (flare_level)
+};
+// What the engine draws a flare with, apart from its shape: the mean of its visibility samples times
+// the smoothed fade (static, 0x21cac0). For `stereo flares N` (dev): N pairs, per flare and eye, to the log.
+float flare_level(uint8_t* f) {
+  int n = at<int>(f, kFlareRing + 4);
+  const float* v = at<const float*>(f, kFlareSamples);
+  if (n <= 0 || n > 4096 || !v) return 0;
+  float sum = 0, a = std::min(1.f, std::max(0.f, at<float>(f, kFlareFade + 4)));
+  for (int i = 0; i < n; i++) sum += v[i];
+  return (3 * a * a - 2 * a * a * a) * sum / float(n);
+}
+std::atomic<int> g_flare_log{0};
+std::vector<FlareState> g_flare_saved;  // renderer thread
+uint64_t g_flare_pair = 0;              // the pair they belong to
+std::atomic<uint64_t> g_n_flares[3], g_n_flare_replays{0};
+void __fastcall hk_flareEngine(void* eng, void* a2, void* list) {
+  int ph = g_vis_phase.load(std::memory_order_relaxed);
+  if (ph < 0 || ph > 2) ph = 0;
+  struct {
+    uint8_t** data;
+    uint32_t count;
+  } l{};
+  if (list) memcpy(&l, list, 12);
+  if (!l.data) l.count = 0;
+  g_n_flares[ph] += l.count;
+  if (ph == 1) {
+    g_flare_saved.clear();
+    g_flare_pair = g_pair_seq;
+    for (uint32_t i = 0; i < l.count; i++) {
+      uint8_t* f = l.data[i];
+      g_flare_saved.push_back({f, at<uint64_t>(f, kFlareRing), at<uint64_t>(f, kFlareFade), at<uint32_t>(f, kFlareSeen)});
+    }
+  } else if (ph == 2 && g_flare_pair == g_pair_seq && g_flare_replay.load(std::memory_order_relaxed)) {
+    // Only flares in this render's own list are touched (a saved pointer is compared, not followed).
+    for (uint32_t i = 0; i < l.count; i++) {
+      uint8_t* f = l.data[i];
+      for (const auto& s : g_flare_saved) {
+        if (s.flare != f) continue;
+        at<uint64_t>(f, kFlareRing) = s.ring;
+        at<uint64_t>(f, kFlareFade) = s.fade;
+        at<uint32_t>(f, kFlareSeen) = s.seen;
+        g_n_flare_replays++;
+        break;
+      }
+    }
+  }
+  o_flareEngine(eng, a2, list);
+  if (ph == 0 || g_flare_log.load(std::memory_order_relaxed) <= 0) return;
+  std::string line;
+  for (uint32_t i = 0; i < l.count; i++) {
+    float v = flare_level(l.data[i]);
+    for (auto& s : g_flare_saved) {
+      if (s.flare != l.data[i]) continue;
+      if (ph == 1) s.left = v;
+      else if (v > 0 || s.left > 0) {
+        char b[64];
+        snprintf(b, sizeof b, " %p %.4f %.4f", s.flare, s.left, v);
+        line += b;
+      }
+      break;
+    }
+  }
+  if (ph != 2) return;
+  TH_LOG("flares pair %llu:%s", (unsigned long long)g_pair_seq, line.c_str());
+  g_flare_log--;
 }
 
 // GfxGraph effects (engine.h kRvaGfxGraphRecord): the game's node-graph VFX (Polaris, the Hiss'
@@ -1287,6 +1368,9 @@ void __fastcall hk_renderHUD(void* r) {
     // except the engine's own background quad, and `end` blits it like a pair.
     int w = rglob<int>(kRvaOutputSize), h = rglob<int>(kRvaOutputSize + 4);
     void* sbs = g_sbs;  // the pairs' side-by-side texture (the colour target's format)
+    // The resolution was changed in the pause menu: the texture anew at the new size (its content is not needed).
+    if (!cct && sbs && (g_sbs_w != 2 * w || g_sbs_h != h) && w > 0 && h > 0 && ui_pause_resizable())
+      sbs = sbs_texture_fmt(r, g_sbs_fmt);
     if (cct || !sbs || g_sbs_w != 2 * w || g_sbs_h != h || !ui_pause_prepare(r, gpu_native(sbs), w, h)) {
       if (!cct) ui_pause_cancel("no side-by-side texture or a colour target set");
       o_renderHUD(r);
@@ -1536,15 +1620,19 @@ std::string status_json() {
            (unsigned long long)present_frame(), hypr_display_stereo(), gpu_status().c_str(),
            eyestate_status().c_str(), window_status().c_str(), (unsigned long long)g_n_pause_sbs.load(),
            ui_status().c_str());
-  char cb[512];
+  char cb[1024];
   snprintf(cb, sizeof cb,
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
            "\"cinematic\":%s,\"cinematic_why\":%d,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
+           "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu},"
            "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
            g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_cine_why.load(), g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
            (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_snap.load(), (unsigned long long)g_n_depth_read.load(),
            (unsigned long long)g_n_depth_miss.load(), (unsigned long long)g_depth_lag,
+           o_flareEngine && g_flare_replay.load() ? "true" : "false", (unsigned long long)g_n_flares[0].load(),
+           (unsigned long long)g_n_flares[1].load(), (unsigned long long)g_n_flares[2].load(),
+           (unsigned long long)g_n_flare_replays.load(),
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
            (unsigned long long)g_n_dejitter_odd.load(), (unsigned long long)g_n_upscale.load(),
            g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1);
@@ -1711,6 +1799,8 @@ void stereo_register() {
       g_gfx_eye_view = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.gfxgraph_replay") {
       g_gfx_replay = !(v == "0" || v == "false" || v == "off");
+    } else if (id == "stereo.flare_replay") {
+      g_flare_replay = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.load_mono") {
       g_load_mono = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.rt_async_build") {
@@ -1789,12 +1879,16 @@ void stereo_register() {
       g_shot_files.clear();
       return json_str("grabbing " + g_grab_kind + " " + a[2] + " at the next Present");
     }
+    if (sub == "flares") {
+      g_flare_log = a.size() > 1 ? atoi(a[1].c_str()) : 100;
+      return json_str("logging the flares of the next pairs to threshold.log");
+    }
     if (sub == "probe") {
       eyestate_probe(a.size() > 1 ? atoi(a[1].c_str()) : 4);
       return json_str("probing the next eye renders into threshold.log");
     }
     ok = false;
-    return json_str("usage: stereo [status|hyprland|census N|shots N TAG [SKIP]|files|probe N]");
+    return json_str("usage: stereo [status|hyprland|census N|shots N TAG [SKIP]|files|probe N|flares N]");
   });
 }
 
@@ -1870,6 +1964,10 @@ void stereo_start() {
              !hook_fn(gg, (void*)hk_gfxRecord, (void**)&o_gfxRecord, "GfxGraphEngine pass (stereo: GfxGraph effects in both eyes)")) {
     TH_LOG("stereo: GfxGraph hooks failed: GfxGraph effects in the left eye only");
   }
+  if (void* fe = reinterpret_cast<void*>(g_rimg.at(kRvaFlareEngine));
+      !sig_match(fe, kSigFlareEngine) ||
+      !hook_fn(fe, (void*)hk_flareEngine, (void**)&o_flareEngine, "FlareEngine (stereo: lens flares in both eyes)"))
+    TH_LOG("stereo: flare engine not matched or hooked: lens flares in the left eye only");
   if (HMODULE crt = GetModuleHandleW(L"ucrtbase.dll")) {
     void* r = (void*)GetProcAddress(crt, "rand");
     if (!r || !hook_fn(r, (void*)hk_rand, (void**)&o_rand, "ucrtbase!rand"))

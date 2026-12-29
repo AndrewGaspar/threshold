@@ -63,6 +63,7 @@ struct DupDraw {
   int dx = 0;                                    // the duplicate's offset (0: observing only)
   float shift[2] = {0, 0};
   bool skip = false;  // phase 0: the draw is not issued at all (neither half)
+  bool wide = false;  // phase 0, duplicating: issued once, its viewport stretched over both halves (2 * dx wide)
 };
 using DupCb = void (*)(ID3D12GraphicsCommandList* cl, int phase, DupDraw& d);
 void gpu_dup_callback(DupCb cb);
