@@ -487,7 +487,7 @@ Since the laptop freeze (below) the design is (branch `wip/stereo-ui-pause-fix`)
   background is then the last pair before the stop. Before this, in `hsbs`, that menu showed the
   squeezed pair in each eye (main too).
 - `output = hsbs` needs nothing special now: both eyes come from the side-by-side texture, 1:1.
-- **A resolution change from the pause menu (`hsbs`; fix unverified).** Seen in the lab: the background showed both eyes in each
+- **A resolution change from the pause menu (`hsbs`, fixed).** Seen in the lab: the background showed both eyes in each
   half (four pictures) until the game was resumed. Cause: the side-by-side texture no longer had the output's size, so the paused
   path ended ("pause background ends (no side-by-side texture ...)", 5 ms after `ResizeBuffers` 1680x1050, control r59) and the
   engine drew its own capture into both halves; in `hsbs` that capture is the packed back buffer, both squeezed eyes. Fix: the
@@ -495,8 +495,11 @@ Since the laptop freeze (below) the design is (branch `wip/stereo-ui-pause-fix`)
   drawn once with its viewport over both halves, so each eye's part of the capture lands in its own half (half the horizontal
   detail until the game is resumed; back at the old resolution our copy is used again). `stereo status` `ui.bg_wide`
   counts these frames. In `full` / `sbs` nothing changes: the capture is the left eye only, so that background goes flat.
-  Check that would prove it: `hsbs`, pause, change the resolution, confirm, one shot (one picture per half, the background's disparity
-  about as before, the menu in both halves), `bg_wide` rising, resume, one shot.
+  Verified (laptop `control` r65, 1920x1080 to 1680x1050 windowed, 2x FG, screenshots): one picture per half, the menu in both, `bg_wide`
+  rising; after resuming the world is right, and the next pause uses our copy again. Changing back to the old size in the same pause was not tried.
+- **Open: a darker strip at 16:10.** At 1680x1050 the left 48 pixels of the right eye's paused picture are dimmed twice (0.6 x 0.6, live
+  r65), with the resized background and in a fresh pause alike, so it is not from the above. Probably the menu's dim layer is as wide as a 16:9
+  picture of that height and the left half's draw runs into the right half (inferred from the numbers).
 - Brightness: the copy is the pre-gamma frame and the engine's background was the back buffer. The
   pause dims the wall to 0.600 (`full`, r21) / 0.599 (`hsbs`, r19) of the world's brightness, as the
   engine's own pause did (0.600, r12), so `end`'s blit is an identity here (SDR, default brightness;
@@ -995,11 +998,11 @@ per 25 s step). Not measured: the cost or benefit in frame time of skipping the 
 update and AS work (expected to save CPU and GPU time, as nothing RT-related runs twice now).
 
 
-## Left eye only: lens flares (`flare_replay`; **fix unverified**)
+## Left eye only: lens flares (fixed, `flare_replay`)
 
 Seen in the lab (laptop, main 566059f): the flare of the quarry's lamp is in the left eye only.
 
-**Cause (static, renderer; not confirmed live).** `FlareEngine` (renderer+0x21cac0, called by the pass renderer+0x13e3a0 once per
+**Cause (static, renderer; the fix that follows from it works live).** `FlareEngine` (renderer+0x21cac0, called by the pass renderer+0x13e3a0 once per
 world render) keeps a ring of visibility samples per flare (+0xb0, index +0xa0, filled +0xa4) and draws with its mean. It
 empties the ring when the flare was not seen at `frame counter - 1` (+0xf4 against renderer+0x8029d0). The counter
 advances once per update, so the right eye always found the left eye's stamp (`counter`, not `counter - 1`),
@@ -1017,8 +1020,14 @@ the right eye and keep the left eye's result. The GfxGraph effects below had ano
 call, so both take the same step. `flare_replay = 0` (dev, live) is the old behaviour. `stereo status` `flares`:
 `seen` (flares per phase: mono, left, right) and `replays`.
 
-**Check that would prove it:** at the quarry lamp, `hsbs`, one shot; `stereo.flare_replay=0`, one shot. Expected: the flare
-in both halves, then in the left only; `replays` equal to `seen[2]`.
+**Verified (laptop `control` r65, quarry lamp, `hsbs`, 2x FG, screenshots):** the flare is in both halves; with `flare_replay = 0` in
+the left only; with 3D off, at rest and after a camera turn, it looks as in 3D. Camera turned three times so the lamp passes at Jesse's head
+(`stereo flares 900`, dev: each flare's brightness per eye, to the log): both eyes follow the same curve, nothing sticks.
+
+**Open.** While a flare is partly hidden or fading, single pairs differ between the eyes by one sample of the ring (0.25 to 0.33 of full
+brightness), never two pairs in a row. Likely because a query's result arrives between the two renders, or the two eyes' queries
+alternate (static reading: either eye's render polls and issues them, +0x1ab9f0); not looked at in motion on a 3D display. Letting only the left eye
+poll and issue the queries should remove it (not done).
 
 ## Left eye only: GfxGraph effects (fixed, `gfxgraph_replay`, `gfxgraph_declare`)
 
