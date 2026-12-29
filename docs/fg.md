@@ -439,10 +439,11 @@ Quiver's HUD gets its frame-generation numbers in two ways (Quiver `design/SIGHT
 | `frame` | frame | advanced | one record per Present (`QUIVER_FRAME_GENERATED` / `REAL` / `REAL\|NOFG`, game Present, our call and return in QPC). **Refused by this Quiver** (no mod rings yet); submitted only while `quiver_perf_wanted()`, which is 0 until then, so it costs nothing now |
 | `upscaler` | text | basic | `DLSS <mode> <preset>` from the game's SR `CreateFeature` (`PerfQualityValue` and the preset hint for that mode, e.g. `DLSS DLAA K`); `off` once every SR feature is released (`ReleaseFeature` hook, signature `48 89 5c 24 08 57 48 83 ec 20 48 8b 1d`) |
 | `res.internal` | text | basic | the SR feature's `Width`×`Height` (one eye's with stereo) |
+| `output.resolution` | text | basic | the SR feature's `OutWidth`×`OutHeight` (one eye's with stereo); without DLSS the swapchain's size |
 
 Values go out at 2 Hz from the renderer thread (end of the game's Present, after `auto_step`), and
 the SDK coalesces them. With `[fg] enabled = 0` none of the FG metrics is declared, and nothing is
-counted or sent per frame. Only the upscaler's two texts exist then, set at feature creation.
+counted or sent per frame. Only the upscaler's three texts exist then, set at feature creation.
 Descriptors are sent in full at runtime: quiverd doesn't merge a version's `[metric.*]` tables into
 a runtime declaration (it validates each declaration alone, and a state needs its `values`). The
 TOML repeats them for the catalog and `options lint`. `fg status` has a `hud` object with what was

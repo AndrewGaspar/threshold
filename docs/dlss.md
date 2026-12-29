@@ -57,16 +57,14 @@ not known.
   and frame generation got no input. The game rendered 66 MP and was killed for lack of memory 37 s in
   (kernel: anon-rss 21.8 GB plus 3.4 GB swap; VRAM peak 11.6 GB per Quiver).
 
-Control's own menu offers at most 1.5x the output ("DLAA+Supersampling", live r25), and this guard
-undoes those choices too. At launch (DllMain, the
-same pass that sets the intro and DLSS-model keys), `rsettings.cpp` sets a larger render resolution back
-to the output size. It logs `renderer.ini: render resolution WxH is larger than the output WxH; set to
-WxH`. `[game] clamp_render_resolution = 0` turns this off.
+Control's own menu offers at most 1.5x the output ("DLAA+Supersampling", live r25). At launch (DllMain,
+the same pass that sets the intro and DLSS-model keys), `rsettings.cpp` sets anything larger than that
+back to the output size, and leaves the menu's sizes alone. It logs `renderer.ini: render resolution WxH
+is over 1.5x the output WxH; set to WxH`. `[game] clamp_render_resolution = 0` turns this off.
 
 Verified live in lab run r17 (laptop `control`). The instance's file was set to 5760x3240 at 1920x1080.
 Threshold logged the clamp, the file read 1920x1080 afterwards, and DLSS created its feature at
-1920x1080. A render resolution at or below the output is left alone (static: the guard only acts when
-either axis exceeds the output).
+1920x1080 (the guard then acted on anything above the output; the 1.5x limit is newer).
 
 ## DLSS mode (render resolution): `[dlss] render_scale`
 
@@ -93,8 +91,8 @@ numbers: an exact match is what makes `resetDLSSFeature` pick the mode directly.
   Quality when Windowed is chosen in its menu with DLSS on (static, coregame 0x1c8ef0; seen in r29): that
   counts as a menu choice.
 - **Back on `game`**, the player's own last choice returns: exact at the output size it was made for, else
-  the same mode or ratio, and never above the output (the menu's "DLAA+Supersampling" sizes come back as
-  DLAA). It is kept in `threshold-render-scale.ini` next to renderer.ini while a mode is in force; if that
+  the same mode or ratio. A "DLAA+Supersampling" size comes back at the same output size; at another one it
+  is capped at the output (DLAA). It is kept in `threshold-render-scale.ini` next to renderer.ini while a mode is in force; if that
   file can't be written, the size can't be restored after a restart (logged).
 - **`game`** from the start: no hook, no edit.
 - **DLSS off** (`m_eDLSSQuality` 0): it waits until DLSS is on.
@@ -165,6 +163,8 @@ tweak), and choose M or L with Quiver's DLSS Super Resolution model tweak.
 `dlss.cpp` reports the upscaler to Quiver's Sight (`threshold.upscaler`, `threshold.res.internal`,
 docs/fg.md section 11): `DLSS <mode> <preset>` (the preset the game hints for that mode; a DRS
 override can replace it, and Quiver's own NGX-log row shows the one used) and the SR feature's render
-size, at each SR feature creation. Once the game has released every SR feature (a `ReleaseFeature`
-hook), the upscaler reads `off` and the resolution `native`. Live on rayblaster 2026-11-23: `DLSS DLAA F`
+size, at each SR feature creation or return to an earlier size. `threshold.output.resolution` (the
+catalog's name and role; `res.internal` claims `render.resolution`) is what DLSS upscales to. In stereo 3D
+both are **one eye's**: `sbs`/`full` shows it 1:1, `hsbs` squeezes it to half the screen's width. Once the game has released every SR feature (a `ReleaseFeature`
+hook), the upscaler reads `off` and the resolution `native`, and the output is the swapchain's size as the game asked for it. Live on rayblaster 2026-11-23: `DLSS DLAA F`
 with the legacy model and `DLSS DLAA K` without, `1920×1080`. The `off` path is static only.

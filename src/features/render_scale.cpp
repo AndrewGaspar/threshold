@@ -88,9 +88,10 @@ bool record_save(const Record& r) {
 }
 
 // The player's own size for `out`: exact for the output it was chosen at, else the same mode or ratio. Never
-// above the output (the game has written such sizes by itself: docs/dlss.md).
+// above the output, but for a size the menu's supersampling offers at the same output (docs/dlss.md).
 Size restored(const Record& r, Size out) {
   Size s = r.user.ren;
+  if (r.user.out == out && !render_oversized(s.w, s.h, out.w, out.h)) return s;
   if (!(r.user.out == out))
     for (int m = kGame + 1; m < int(std::size(kModes)); m++)
       if (target(m, r.user.out) == s) return target(m, out);

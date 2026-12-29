@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include "core/hook.h"
 #include "core/log.h"
 #include "core/module.h"
+#include "core/present.h"
 #include "core/quiver.h"
 
 namespace th {
@@ -73,13 +75,21 @@ std::string preset_hints(void* params, int feature) {
 
 // HUD metrics (Quiver's Sight): the upscaler and the render size, from the game's latest Super
 // Resolution feature creation; "off" once it has released every SR feature (DLSS off in its menu).
-::quiver_metric g_m_upscaler = QUIVER_NO_METRIC, g_m_res = QUIVER_NO_METRIC;
+::quiver_metric g_m_upscaler = QUIVER_NO_METRIC, g_m_res = QUIVER_NO_METRIC, g_m_out = QUIVER_NO_METRIC;
 std::mutex g_sr_mu;
 std::set<void*> g_sr;  // live SR feature handles (stereo's per-eye DLSS makes two)
 
 // The label of each SR feature created, by its sizes: the game keeps features and reuses them without a
 // new CreateFeature when a render size comes back.
 std::map<std::array<unsigned, 4>, std::string> g_sr_text;
+
+void push_size(::quiver_metric m, unsigned w, unsigned h) {
+  char b[48];
+  snprintf(b, sizeof b, "%u\u00d7%u", w, h);
+  if (w && h) ::quiver_text(quiver_sdk(), m, b);
+}
+
+std::atomic<unsigned> g_swap_w{0}, g_swap_h{0};  // the swapchain's size as the game asked for it
 
 unsigned get_ui(void* params, const char* name) {
   unsigned v = 0;
@@ -110,10 +120,9 @@ void report_sr(void* params) {
     std::lock_guard lk(g_sr_mu);
     g_sr_text[{w, h, ow, oh}] = text;
   }
-  char res[48];
-  snprintf(res, sizeof res, "%u\u00d7%u", w, h);
   ::quiver_text(quiver_sdk(), g_m_upscaler, text.c_str());
-  if (w && h) ::quiver_text(quiver_sdk(), g_m_res, res);
+  push_size(g_m_res, w, h);
+  push_size(g_m_out, ow, oh);
   TH_LOG("dlss: HUD: upscaler \"%s\", render %ux%u -> %ux%u", text.c_str(), w, h, ow, oh);
 }
 
@@ -164,6 +173,7 @@ uint32_t __cdecl hk_ReleaseFeature(void* handle) {
   if (last) {
     ::quiver_text(quiver_sdk(), g_m_upscaler, "off");
     ::quiver_text(quiver_sdk(), g_m_res, "native");
+    push_size(g_m_out, g_swap_w.load(), g_swap_h.load());
     TH_LOG("dlss: HUD: the last Super Resolution feature was released: upscaler \"off\"");
   }
   return o_ReleaseFeature(handle);
@@ -172,6 +182,7 @@ uint32_t __cdecl hk_ReleaseFeature(void* handle) {
 }  // namespace
 
 void dlss_reused(unsigned w, unsigned h, unsigned ow, unsigned oh) {
+  ow = std::max(w, ow), oh = std::max(h, oh);  // supersampled: DLAA at the render size, scaled down afterwards
   std::string text;
   {
     std::lock_guard lk(g_sr_mu);
@@ -179,16 +190,22 @@ void dlss_reused(unsigned w, unsigned h, unsigned ow, unsigned oh) {
     if (it == g_sr_text.end() || g_sr.empty()) return;  // the coming CreateFeature reports it
     text = it->second;
   }
-  char res[48];
-  snprintf(res, sizeof res, "%u\u00d7%u", w, h);
   ::quiver_text(quiver_sdk(), g_m_upscaler, text.c_str());
-  ::quiver_text(quiver_sdk(), g_m_res, res);
+  push_size(g_m_res, w, h);
+  push_size(g_m_out, ow, oh);
   TH_LOG("dlss: HUD: upscaler \"%s\" (seen before), render %ux%u -> %ux%u", text.c_str(), w, h, ow, oh);
 }
 
 void dlss_register() {
   cfg_listen("dlss.ray_reconstruction", [](const std::string&, const std::string& v) {
     g_rr = v == "1" || v == "true" || v == "on";
+  });
+  resize_on([](IDXGISwapChain*, unsigned w, unsigned h) {
+    g_swap_w = w, g_swap_h = h;
+    std::unique_lock lk(g_sr_mu);
+    if (!g_sr.empty()) return;  // DLSS on: its feature says it
+    lk.unlock();
+    push_size(g_m_out, w, h);
   });
 }
 
@@ -210,7 +227,12 @@ void dlss_start() {
       "\"level\":\"basic\"");
   g_m_res = metric_declare("res.internal", QUIVER_TEXT,
       "\"label\":\"Internal resolution\",\"help\":\"The size the game renders at before DLSS upscales it (one eye's in "
-      "stereo 3D).\",\"group\":\"Upscaling\",\"order\":11,\"level\":\"basic\"");
+      "stereo 3D).\",\"group\":\"Upscaling\",\"order\":11,\"level\":\"basic\",\"roles\":[\"render.resolution\"]");
+  // The catalog's own name and role (quiver perf catalog).
+  g_m_out = metric_declare("output.resolution", QUIVER_TEXT,
+      "\"label\":\"Output resolution\",\"help\":\"The size DLSS upscales to: the game's output (one eye's in stereo "
+      "3D, before half side-by-side squeezes it).\",\"group\":\"Upscaling\",\"order\":12,\"level\":\"basic\","
+      "\"roles\":[\"output.resolution\"]");
   void* rel = module_export(kD3D, "NVSDK_NGX_D3D12_ReleaseFeature", "dlss");
   if (rel && sig_match(rel, "48 89 5c 24 08 57 48 83 ec 20 48 8b 1d"))
     hook_fn(rel, (void*)hk_ReleaseFeature, (void**)&o_ReleaseFeature, "NVSDK_NGX_D3D12_ReleaseFeature");

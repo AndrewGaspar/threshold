@@ -16,6 +16,9 @@ void rsettings_early();
 // Logs what rsettings_early() did (call once the log is open).
 void rsettings_report();
 
+// Larger than the game's own menu ever offers (1.5x the output): a size the game wrote by mistake.
+bool render_oversized(int w, int h, int out_w, int out_h);
+
 // Helpers for the launch-time edits (safe in DllMain). write_file replaces the file in one step.
 bool read_file(const std::wstring& path, std::string& out);
 bool write_file(const std::wstring& path, const std::string& data);
