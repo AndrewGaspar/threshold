@@ -257,7 +257,23 @@ GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, ga
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
-## The last start before the person gets it (6 minutes, waits for the GO)
+## The package's exact files, on a new instance (2026-12-29, 15:45:06 to 15:49:38): passed, but no picture of a fade
+
+`mod-dbebe92` (dxgi.dll 92e3e67f738e, aberrant.ini 06f28444f8d6, compared in the game's folder), 3D turned on by a config change. No Xid, no
+`NVRM` line, no fault, no stall report; no legal prompt.
+
+| Part | Result | |
+|---|---|---|
+| start on an empty prefix and shader cache | first frame after 14.3 s; Continue twice, in the world within about 25 s, then 5 s | measured |
+| in the world, 3840x2160 half side-by-side | 461 pairs in 7 s, none single; each half is the whole picture (0.95 alike), brightness 21 and 21 against 22 in 2D; 98 % of 93 tiles shifted | measured |
+| HDR | swapchain A2B10G10R10 in HDR10 PQ, seen as HDR by gamescope; all 922 draws the HDR way; peak 847 nits | measured |
+| Exit to Menu, twice | the halves equally bright in all 15 pictures, about one a second; **none falls into the black part**, so the fade itself is only shown by the run before, with the probe | measured |
+| whole launch | 13438 pairs, `undrawn` 0, 3D didn't stop; longest calls 69 and 18 ms | log |
+
+`shapes_again` equals the pairs: there is always some shape queued, so that count says that the fix works in every pair, not that there was a
+fade. Screenshots from several loops at once all get the same picture; `burst` now uses one loop.
+
+## The plan of that start (run)
 
 The package's exact files (`mod-dbebe92`), nothing added, in an instance made for it: `aberrant-fresh`, empty prefix and shader cache, the
 person's picture settings at 3840x2160 with HDR, a copy of their saves; the game has never run there. The guard ends it after 7 minutes.
@@ -265,7 +281,7 @@ person's picture settings at 3840x2160 with HDR, a copy of their saves; the game
 1. `$P pre; $P exact-launch`: compares the files in the game's folder with those of the package, then turns 3D on as the options page would.
 2. Into the save, with `$P burst load 8` just before the last key; `$P hdr-check hdr` in the world; `$P burst-fetch load`.
 3. `$P burst exit 5`, Exit to Menu, `$P burst-fetch exit`; a picture of the menu; `$P down`.
-A fade is black for 40 to 90 ms, so pictures may miss it. `shapes_again` in the state counts regardless.
+A fade is black for 40 to 90 ms, so pictures may miss it.
 
 ## Results of the black-eye slot and `perf` (2026-12-29, 15:02 to 15:24, three launches)
 

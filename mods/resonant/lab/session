@@ -22,7 +22,7 @@
 #   cut NAME SECONDS [part=value…]   from now on that long: when a half was black or darker, and what differed; parts as in lab/debug.ini
 #   perf-launch, perf    a launch of its own at 3840x2160 with HDR; in the world, camera still: 2D against 3D under the GPU lock
 #   exact-launch         MOD= as it is, nothing added, in an instance made for it (INSTANCE=): 3840x2160 with HDR; says which file runs
-#   burst NAME SECONDS   screenshots from several loops at once, in the background there; then burst-fetch NAME: the halves' brightness
+#   burst NAME SECONDS   screenshots one after the other, in the background there; then burst-fetch NAME: the halves' brightness
 #   restore              the instance's display and environment as `make` set them (after full, hdr, perf)
 set -uo pipefail
 OUT=${OUT:-$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)/build/lab/session}
