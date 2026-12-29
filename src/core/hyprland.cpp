@@ -160,12 +160,15 @@ std::string identify(HWND hwnd) {
   return found;
 }
 
-// Monitors in `j/monitors`: HypXRland reports `"stereo": "sbs"` only on a side-by-side stereo
-// output (an XReal in 3D mode under `monitor = …, stereo:sbs`), which is what the Quiver app's
-// "3D on stereo displays: Auto" keys on too (quiver-app stereo_ui.rs).
+// Monitors in `j/monitors`: HypXRland reports `"stereo": "sbs"` on a side-by-side stereo output (an
+// XReal in 3D mode under `monitor = …, stereo:sbs`), which is what the Quiver app's "3D on stereo
+// displays: Auto" keys on too (quiver-app stereo_ui.rs), and `"stereo": "sr"` on the Samsung Odyssey
+// 3D (G90XF) in its stereo mode, for which Quiver asks mods for half side-by-side in one frame at the
+// monitor's mode (the Quiver session, 2026-12-28).
 struct Monitor {
   int id = -1;
-  bool focused = false, stereo = false;
+  bool focused = false;
+  int stereo = 0;  // 0 mono, 1 "sbs", 2 "sr" (half side-by-side only)
 };
 std::vector<Monitor> monitors(const std::string& j) {
   // Each monitor object has a "description" (its nested workspace objects, which also carry an
@@ -185,13 +188,14 @@ std::vector<Monitor> monitors(const std::string& j) {
     size_t f = field(j, "focused", pos, end);
     m.focused = f != std::string::npos && j.compare(f, 4, "true") == 0;
     size_t st = field(j, "stereo", pos, end);
-    m.stereo = st != std::string::npos && j.compare(st, 5, "\"sbs\"") == 0;
+    m.stereo = st == std::string::npos ? 0 : j.compare(st, 5, "\"sbs\"") == 0 ? 1 : j.compare(st, 4, "\"sr\"") == 0 ? 2 : 0;
     out.push_back(m);
   }
   return out;
 }
 
-// -1 unknown (not Hyprland / no answer), 0 the game's monitor is mono, 1 it is a stereo output.
+// -1 unknown (not Hyprland / no answer), 0 the game's monitor is mono, 1 a side-by-side stereo output,
+// 2 the Odyssey 3D's "sr" stereo mode (half side-by-side only).
 std::atomic<int> g_display_stereo{-1};
 
 // Our window's monitor (when we know our window), else the focused one.
@@ -202,7 +206,7 @@ int display_stereo(const std::vector<Client>& all, const std::string& address) {
   for (const auto& c : all)
     if (!address.empty() && c.address == address) mon = c.monitor;
   for (const auto& m : ms)
-    if ((mon >= 0 && m.id == mon) || (mon < 0 && m.focused)) return m.stereo ? 1 : 0;
+    if ((mon >= 0 && m.id == mon) || (mon < 0 && m.focused)) return m.stereo;
   return -1;
 }
 
