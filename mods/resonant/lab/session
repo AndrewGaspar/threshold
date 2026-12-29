@@ -200,7 +200,7 @@ PY
   [[ $rc == 0 ]] && echo "$how at 3840x2160: ok by the numbers, look at the pictures" || echo "$how at 3840x2160: FAILED, see above"; exit $rc ;;
 perf)
   # Everything the game shows must be the same for each variant: stand still, no trace, no cap below the result.
-  ready; conf '[trace]enabled=0'
+  ready; conf '[trace]enabled=0' '[stereo]mode=sbs'  # so that the first variant, off, is a change
   [[ -n ${DRY:-} ]] || L show $I | grep -qi 'sight' || { echo "needs sight=on (relaunch: $0 perf-launch)"; exit 1; }
   v='install:aberrant.ini:[stereo]'
   load() { S "date +%T; cat /proc/loadavg; nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu,clocks.gr --format=csv,noheader
@@ -220,7 +220,7 @@ cut-launch)
   [[ -n ${DRY:-} ]] || log | grep -a 'probe: constants 1, shaders 1, UI 1' || { log | grep -aE 'probe|engine:'; echo "BAD: the probe isn't whole"; exit 1; }
   echo "to a cut (a look before each key), and just before it: $0 cut NAME SECONDS" ;;
 cut)
-  n=${2:?name}; ready; now_ok; parts=(ui_paint=0 world_videos=0 hud_videos=0 stores=0 fx_batch=0 own_kept=1 own_ssao=1 own_view=1 own_viewport=1 hud=both)
+  n=${2:?name}; ready; now_ok; parts=(ui_paint=0 world_videos=0 hud_videos=0 stores=0 fx_batch=0 shapes=1 own_kept=1 own_ssao=1 own_view=1 own_viewport=1 hud=both)
   conf "${parts[@]/#/[debug]}" || exit 1
   if (($# > 3)); then mine=("${@:4}"); conf "${mine[@]/#/[debug]}" || exit 1; fi
   [[ -n ${DRY:-} ]] || from=$(log | wc -l)

@@ -63,6 +63,10 @@ struct FrameFence {  // when the fence is done, everything allocated under the f
 
 // RendererInterface
 constexpr size_t kSelfEffects = 0xe8;    // GfxGraphEngine*
+constexpr size_t kSelfShapes = 0xa8;     // the shape engine: a queue per thread that queues shapes
+constexpr int kShapeQueues = 14;
+constexpr size_t kShapeQueueSize = 0xe8;                      // u8 at +0: in use
+constexpr size_t kShapeCounts[] = {0x88, 0x68, 0x98, 0xa8};  // u32: commands, instances, vertices, indices
 constexpr size_t kSelfSsao = 0x108;      // rend::SSAO*
 constexpr size_t kSelfJitter = 0x498;    // f32 x2: the last jitter, the next frame's previous one
 constexpr size_t kSelfView = 0x580;      // rend::View*

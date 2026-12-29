@@ -336,6 +336,7 @@ on engine objects aren't followed**, so a consumption behind one can be missing 
 | `0x611975e` settings changed, used up in `0x3019380`, raises `0x611975d` (reset of DLSS, TAA and exposure histories), cleared by the tail | keep a stale right history after a settings change | raise `0x611975d` again | a |
 | SSAO: textures by frame number, last frame's released at the end of its filter (`0x2fa3c30`) | no history for the right eye, the right eye's for the left | each eye its own four pointers | d |
 | `GfxGraphEngine` (`renderer+0xe8`): command lists at `+0x28`, `+0x38`, `+0x48`, filled by the update's messages, emptied in `0x31b0eb0` and `0x31b1380` | leave these effects out of the right eye | put the counts back, and each particle command's handle count (`+0x648`), which recording adds to | e |
+| the shape engine's queues (`renderer+0xa8`; 14 of 0xe8 bytes): shapes queued by the update, among them the full-screen one that fades to and from black; drawn by `0x2fcd880` in the HUD pass, emptied by end (`0x3012070`) through `0x2fce650` | draw the right eye without the fade: a black left eye beside a visible right one [L] | the first call's end takes back only what its own render queued; the list of what to free (`+0x70`) waits for the second end [L: both eyes alike] | a |
 
 Stage e runs those commands twice. They draw, dispatch, clear, resize or swap textures (vtables `0x52063f0` to `0x5206960`),
 so an effect that swaps its textures takes two whole steps per update: right in form, twice as fast. That is why e is the

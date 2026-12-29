@@ -436,6 +436,7 @@ void probe_register() {
     else if (k == "world_videos") g_parts.world_videos = on;
     else if (k == "hud_videos") g_parts.hud_videos = on;
     else if (k == "stores") g_parts.stores = on;
+    else if (k == "shapes") g_parts.shapes = on;
     else if (k == "fx_batch") g_parts.fx_batch = on;
     else if (k == "own_kept") g_parts.own_kept = on;
     else if (k == "own_ssao") g_parts.own_ssao = on;

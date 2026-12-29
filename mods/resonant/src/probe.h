@@ -11,7 +11,7 @@ namespace aberrant {
 // What the pair does for the second eye, each part on its own. The defaults are what a player gets.
 struct Parts {
   bool ui_paint = false, world_videos = false, hud_videos = false, stores = false, fx_batch = false;  // true: in both renders
-  bool own_kept = true, own_ssao = true, own_view = true, own_viewport = true;      // false: shared by both eyes
+  bool shapes = true, own_kept = true, own_ssao = true, own_view = true, own_viewport = true;      // false: shared by both eyes
   int hud = 3;  // whose render draws the HUD: bit 0 the first, bit 1 the second
 };
 void probe_register();

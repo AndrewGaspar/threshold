@@ -82,6 +82,7 @@ struct Call {
   bool volume_valid;
   uint32_t effects, passes, particles, particle_draws;
   std::vector<int> steps;   // the effect commands it ran, by number
+  uint32_t shapes = 0;      // it drew, its own included
   int videos;               // steps of a video, in the world and in the HUD
 };
 static std::vector<Call> calls;
@@ -259,6 +260,15 @@ static void probe_draws() {
   }
 }
 
+// The shape engine: a queue the update fills (a fade), to which each render adds a shape of its own; end empties it.
+static uint8_t shape_obj[14 * 0xe8];
+static uint32_t& shapes(size_t at = 0x88, int queue = 3) { return *reinterpret_cast<uint32_t*>(shape_obj + queue * 0xe8 + at); }
+static int shape_frees, shape_frees_run;
+static void t_shapes_clear() {
+  for (size_t at : {0x68, 0x88, 0x98, 0xa8}) shapes(at) = 0;
+  shape_frees_run += int(std::exchange(shapes(0x78), 0));
+}
+
 static DWORD slow_ms;
 static void fake_render(void* self, const uint8_t* o) {
   renders++;
@@ -293,6 +303,8 @@ static void fake_render(void* self, const uint8_t* o) {
     game(0x30aea50, self, self, &lq);
   }
   if (o[9]) game(0x2f2cd90, (void*)video_obj, 0.01f, 0.01f, uint8_t(2));
+  for (size_t at : {0x68, 0x88, 0x98, 0xa8, 0x78}) shapes(at)++;
+  shape_frees++, c.shapes = shapes();
   c.videos = videos - c.videos;
   c.stores = stores - c.stores, c.paints = paints - c.paints;
   if (at<uint8_t>(0x611975e)) at<uint8_t>(0x611975e) = 0, at<uint8_t>(0x611975d) = 1;
@@ -328,6 +340,7 @@ static void fake_render(void* self, const uint8_t* o) {
   if (between && calls.size() % 2) std::exchange(between, nullptr)();
 }
 static void fake_end(void*) {
+  game(0x2fce650, (void*)shape_obj);
   ends++;
   count_fg();
   auto& queued = at<Kept>(0x5ed7390);
@@ -453,6 +466,11 @@ static void build_code() {
   thunk(p, (void*)t_videos);
   base[0x2f2cd90 + 0x2a] = 0xc3;
   video_obj[0x18] = 1;  // there is a video
+  fn(0x2fce650, "48 89 5c 24 08 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 48 8d 71 78 bd 0e 00 00 00", (void*)t_shapes_clear,
+     "48 83 c4 20 41 5f 41 5e 5f 48 8b 6c 24 18 48 8b 74 24 20 c3");
+  shape_obj[3 * 0xe8] = 1;
+  void* shape_engine = shape_obj;
+  memcpy(self_obj + 0xa8, &shape_engine, 8);
   fn(0x1da3c10, "48 89 6c 24 10 48 89 74 24 18 57 48 83 ec 20 48 63 c1 48 8b f2 48 03 c0 48 8d 0d 00 00 00 00", (void*)t_constant,
      "48 83 c4 20 5f 48 8b 6c 24 10 48 8b 74 24 18 c3");
   fn(0x31dfed0, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 48 83 ec 10 48 8b 41 50 8b 49 58", (void*)t_shader, "48 83 c4 10 5f c3");
@@ -1134,6 +1152,15 @@ int main(int argc, char** argv) {
   light[3].clear();
   for (int i = 0; i < 12; i++) frame(world);
   CHECK(light[3][22] == 0 && light[3][23] == 0 && light[0].back() == 1);
+  // Shapes the update queued are drawn by both eyes, one render's own by that render; the clean-up runs once for each.
+  frame(world);
+  calls.clear();
+  shape_frees = shape_frees_run = 0;
+  for (size_t at : {0x68, 0x88, 0x98, 0xa8}) shapes(at) = 2;
+  shapes(0x78) = 2, shape_frees = 2;
+  frame(world), frame(world);
+  CHECK(calls[0].shapes == 3 && calls[1].shapes == 3 && calls[2].shapes == 1 && calls[3].shapes == 1);
+  CHECK(shapes() == 0 && shapes(0x68) == 0 && shape_frees == 6 && shape_frees_run == 6);
   test_closeup();
 
   write_ini("[stereo]\nmode = off\n[trace]\nenabled = 0\n");

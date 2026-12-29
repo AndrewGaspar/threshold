@@ -95,6 +95,11 @@ constexpr Target kVideosWorld{"world videos", 0x2f2cc70,
 constexpr Target kVideosHud{"HUD videos", 0x2f2cd90,
                             "80 3d ?? ?? ?? ?? 00 74 21 4c 8b 41 10 8b 41 18 49 8d 14 c0 4c 3b c2 74 11"};
 
+// End empties the shape engine's queues: the shapes the update queued, such as the game's fades to and from black, and
+// those each render adds.
+constexpr Target kShapesClear{"clear shapes", 0x2fce650,
+                              "48 89 5c 24 08 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 48 8d 71 78 bd 0e 00 00 00"};
+
 // --- state ---------------------------------------------------------------------------------------------
 constexpr char kLastStage = 'f', kDefaultStage = 'e';  // f hasn't run in the game yet
 std::atomic<char> g_stage{kDefaultStage};
@@ -104,7 +109,7 @@ std::atomic<uint64_t> g_pairs{0}, g_mono{0}, g_tripped_at{0};
 std::atomic<uint32_t> g_first_ms{0}, g_second_ms{0};  // longest calls since the mode was chosen
 std::atomic<uint32_t> g_draw_gamma{0}, g_draw_colour{0}, g_draw_hdr{0}, g_clears_skipped{0}, g_stores_skipped{0},
     g_paints{0}, g_paints_skipped{0}, g_restarts{0}, g_fences_dropped{0}, g_resets_repeated{0}, g_undrawn{0},
-    g_videos_skipped{0};
+    g_videos_skipped{0}, g_shapes_again{0};
 std::atomic<bool> g_frame_gen{false};  // DLSS or FSR frame generation is on, as of this update
 std::atomic<uint32_t> g_fg_refused{0};
 std::atomic<bool> g_no_halves{false};  // end doesn't draw the way we know: the game's own picture
@@ -132,6 +137,7 @@ constexpr size_t history_bytes() {
 uint8_t g_other_histories[history_bytes()];
 bool g_history_reset = false;  // the first call reset the histories (settings changed)
 Parts g_parts;          // of this update
+uint32_t g_shapes[kShapeQueues][std::size(kShapeCounts)];  // how much the update had queued, before the first render
 bool g_painted = false;  // the UI, in this pair
 bool g_live = false;    // both g_state are of the update just before
 bool g_was_pair = false, g_world_seen = false;
@@ -320,6 +326,27 @@ void hk_paint_ui(void* self, int a, int b, int c, char d) {
   o_paint_ui(self, a, b, c, d);
 }
 
+// The second render draws the update's shapes too, so the first one's end only takes back what its own render added.
+// What is to be freed after drawing (the list at +0x70) waits for the second end.
+uint8_t* shape_queue(void* engine, int i) { return static_cast<uint8_t*>(engine) + size_t(i) * kShapeQueueSize; }
+void shapes_begin(void* self) {
+  auto* engine = field<uint8_t*>(self, kSelfShapes);
+  if (!engine) return;
+  for (int i = 0; i < kShapeQueues; i++)
+    for (size_t k = 0; k < std::size(kShapeCounts); k++) g_shapes[i][k] = field<uint32_t>(shape_queue(engine, i), kShapeCounts[k]);
+}
+void (*o_shapes_clear)(void*);
+void hk_shapes_clear(void* engine) {
+  if (g_eye != 1 || !g_parts.shapes) return o_shapes_clear(engine);
+  for (int i = 0; i < kShapeQueues; i++) {
+    uint8_t* q = shape_queue(engine, i);
+    if (!q[0]) continue;
+    for (size_t k = 0; k < std::size(kShapeCounts); k++)
+      if (field<uint32_t>(q, kShapeCounts[k]) > g_shapes[i][k]) memcpy(q + kShapeCounts[k], &g_shapes[i][k], 4);
+    if (g_shapes[i][0]) g_shapes_again++;
+  }
+}
+
 // Both eyes show the same picture of a video; two steps per update would also play it at double speed.
 void (*o_videos_world)(void*, float, float, uint8_t);
 void hk_videos_world(void* self, float dt, float real_dt, uint8_t which) {
@@ -427,6 +454,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   g_own_state = own;
   g_parts = probe_parts();
   g_painted = false;
+  shapes_begin(f.self);
   static int was_cinematic = 0;
   const int cinematic = closeup_signal();
   probe_begin(g_pairs, game_cut || std::exchange(was_cinematic, cinematic) != cinematic);
@@ -554,7 +582,7 @@ bool pair_install() {
   for (const Target* t : {&kClear, &kBind, &kDrawGamma, &kDrawColour, &kDrawHdr, &kContext, &kViewport, &kScissor,
                           &kCullReset, &kStoreObjects, &kStoreOthers, &kPaintUi, &kKeepBuffer, &kPushFence, &kFreeFrames,
                           &kEffectsDeclare, &kEffectsRecord, &kTaa, &kVolumeMake, &kVolumeFilter, &kLightBlur, &kSwapchainMode,
-                          &kVideosWorld, &kVideosHud})
+                          &kVideosWorld, &kVideosHud, &kShapesClear})
     ok &= target_ok(*t);
   ok &= flares_ok();
   if (!ok) return false;
@@ -568,6 +596,7 @@ bool pair_install() {
        target_hook(kStoreObjects, (void*)hk_store_objects, (void**)&o_store_objects) &&
        target_hook(kStoreOthers, (void*)hk_store_others, (void**)&o_store_others) &&
        target_hook(kPaintUi, (void*)hk_paint_ui, (void**)&o_paint_ui) &&
+       target_hook(kShapesClear, (void*)hk_shapes_clear, (void**)&o_shapes_clear) &&
        target_hook(kVideosWorld, (void*)hk_videos_world, (void**)&o_videos_world) &&
        target_hook(kVideosHud, (void*)hk_videos_hud, (void**)&o_videos_hud) && flares_install();
 }
@@ -636,12 +665,12 @@ std::string pair_json() {
            "{\"hooked\":%s,\"stage\":\"%c\",\"output\":\"%s\",\"packed\":%s,\"pairs\":%llu,\"single\":%llu,"
            "\"longest_ms\":[%u,%u],\"restarts\":%u,\"drawn\":{\"gamma\":%u,\"colour\":%u,\"hdr\":%u},\"clears_skipped\":%u,"
            "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"fences_held\":%u,\"resets_repeated\":%u,"
-           "\"videos_skipped\":%u,\"undrawn\":%u,\"frame_generation\":%s,\"fg_kept_off\":%u,\"stopped\":%s,\"why\":",
+           "\"videos_skipped\":%u,\"shapes_again\":%u,\"undrawn\":%u,\"frame_generation\":%s,\"fg_kept_off\":%u,\"stopped\":%s,\"why\":",
            g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), now_from_config().packed ? "true" : "false",
            (unsigned long long)g_pairs.load(), (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(),
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
-           g_videos_skipped.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
+           g_videos_skipped.load(), g_shapes_again.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
   return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"closeup\":" + closeup_json() +
          ",\"probe\":" + probe_json() +
          ",\"display\":" + hypr_status() + "}";
