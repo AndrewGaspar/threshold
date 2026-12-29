@@ -363,6 +363,8 @@ struct Pause {
 bool g_pause_wide = false;
 int g_pause_h = 0;  // the paused frame's eye height
 std::atomic<uint64_t> g_n_bg_wide{0};
+std::atomic<bool> g_ui_clip{true};  // stereo.ui_clip (dev, live): each eye's UI draws stay in its half
+std::atomic<uint64_t> g_n_ui_clip{0};
 std::atomic<uint64_t> g_n_capture{0}, g_n_bg_skips{0}, g_n_pause_end{0};
 bool g_hud_pause = false, g_hud_sbs = false, g_bg_seen = false;
 int g_bg_missing = 0;
@@ -439,6 +441,13 @@ void on_draw(ID3D12GraphicsCommandList* cl, int phase, DupDraw& d) {
     return;
   }
   if (phase == 0) {
+    // The UI backend draws into the side-by-side target with the whole target as viewport and scissor, so
+    // nothing stopped the left copy of a draw wider than the eye: Coherent's full-screen layers are rounded up to 64
+    // px (1728 for 1680), and the 48 px beyond the eye landed on the right eye's left edge.
+    if (g_hud_sbs && t_in_exec && nt_w(t_rt) == 2 * g_hud_w && g_ui_clip.load(std::memory_order_relaxed)) {
+      d.clip = true;
+      g_n_ui_clip++;
+    }
     if (!g_probed && (!g_mk.empty() || g_reticle_on.load())) probe_markers(cl);
     bool dump = g_dump_huds.load(std::memory_order_relaxed) > 0;
     const Marker* hit = nullptr;
@@ -540,6 +549,7 @@ void ui_option(const std::string& id, const std::string& v) {
   if (id == "stereo.ui_markers") g_markers_on = on;
   else if (id == "stereo.ui_reticle") g_reticle_on = on;
   else if (id == "stereo.ui_pause") g_pause_on = on;
+  else if (id == "stereo.ui_clip") g_ui_clip = on;
 }
 
 void ui_frame(const UiFrame& f) {
@@ -660,10 +670,10 @@ std::string ui_status() {
     std::lock_guard lk(g_smu);
     mk = g_last_mk.empty() ? "[]" : g_last_mk;
   }
-  char b[1024];
+  char b[1280];
   snprintf(b, sizeof b,
            "{\"markers_on\":%s,\"pause_on\":%s,\"projections\":%llu,\"markers\":%llu,\"moved_draws\":%llu,\"probes\":%llu,\"w2s\":%llu,"
-           "\"occluded\":%llu,\"reticle\":{\"on\":%s,\"z_hit\":%.2f,\"z\":%.2f,\"shift\":[%.2f,%.2f],\"draws\":%llu},\"pause_captures\":%llu,\"pause_active\":%s,\"bg_skips\":%llu,\"bg_wide\":%llu,\"pause_ends\":%llu,\"last\":",
+           "\"occluded\":%llu,\"reticle\":{\"on\":%s,\"z_hit\":%.2f,\"z\":%.2f,\"shift\":[%.2f,%.2f],\"draws\":%llu},\"pause_captures\":%llu,\"pause_active\":%s,\"bg_skips\":%llu,\"bg_wide\":%llu,\"pause_ends\":%llu,\"clip_draws\":%llu,\"last\":",
            g_markers_on.load() ? "true" : "false", g_pause_on.load() ? "true" : "false",
            (unsigned long long)g_n_proj.load(), (unsigned long long)g_n_markers.load(),
            (unsigned long long)g_n_moved.load(), (unsigned long long)g_n_probes.load(), (unsigned long long)g_n_w2s.load(),
@@ -672,7 +682,7 @@ std::string ui_status() {
            (unsigned long long)g_n_capture.load(),
            g_pause.active ? "true" : "false", (unsigned long long)g_n_bg_skips.load(),
            (unsigned long long)g_n_bg_wide.load(),
-           (unsigned long long)g_n_pause_end.load());
+           (unsigned long long)g_n_pause_end.load(), (unsigned long long)g_n_ui_clip.load());
   return b + mk + "}";
 }
 

@@ -1645,7 +1645,9 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
     std::lock_guard lk(g_cmu);
     if (!g_grab_kind.empty() && gpu_ready()) {
       char name[512];
-      void* t = g_grab_kind == "bb" ? bb : eyestate_texture(g_grab_kind, g_grab_i);
+      void* t = g_grab_kind == "bb"    ? bb
+                : g_grab_kind == "sbs" ? (g_sbs ? gpu_native(g_sbs) : nullptr)  // both eyes, full width, before packing
+                                       : eyestate_texture(g_grab_kind, g_grab_i);
       snprintf(name, sizeof name, "%s\\stereo_%08llu_%s_%s%d.raw", g_shot_dir.c_str(), (unsigned long long)frame,
                g_grab_tag.c_str(), g_grab_kind.c_str(), g_grab_i);
       if (t && gpu_capture(t, name)) g_shot_files.push_back(name);
@@ -1935,7 +1937,7 @@ void stereo_register() {
       g_rt_async_keep = truthy(v);
     } else if (id == "stereo.hdr_hud_wide") {
       g_hud_wide_on = truthy(v);
-    } else if (id == "stereo.ui_markers" || id == "stereo.ui_pause" || id == "stereo.ui_reticle") {
+    } else if (id == "stereo.ui_markers" || id == "stereo.ui_pause" || id == "stereo.ui_clip" || id == "stereo.ui_reticle") {
       ui_option(id, v);
     } else if (id == "stereo.hyprland_tag") {
       g_tag_on = !(v == "0" || v == "false" || v == "off");
