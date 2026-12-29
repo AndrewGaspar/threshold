@@ -46,7 +46,7 @@ constexpr uintptr_t kFlares = 0x2364b10;       // (engine*, view count, List*)
 constexpr uintptr_t kDrawQueries = 0x22d08f0;  // (engine*, List*): occlusion queries; empties its command list first
 constexpr uintptr_t kVideos = 0x21c18f0;        // (VideoStreamerFactory*, u8 location, float seconds): next pictures. The world's have location 1
 constexpr uintptr_t kTimelineCameras = 0x1e18ca0;  // coregame::timelinecamera::update_cameras (entity*, world, world, time*, share*)
-constexpr uintptr_t kApplySettings = 0x22368e0;    // (RI*, const settings*, u32 flags): copies them to RI+0x5d0, remakes the swapchain
+constexpr uintptr_t kApplySettings = 0x22368e0;    // (RI*, const settings*, u32 flags): copies them to RI+0x5d0
 // Globals
 constexpr uintptr_t kTemporalFrame = 0x39271d4;  // u32, one value for all of a frame
 constexpr uintptr_t kFrameCount = 0x3b6f3c0;     // u64
@@ -86,7 +86,10 @@ constexpr size_t kRiPictureOwned = 0x460;   // u8: the HUD made it (no world), t
 constexpr size_t kRiCopy = 0x130;           // the copy program's object
 
 constexpr size_t kRiSettings = 0x5d0;       // the applied settings
-constexpr size_t kSettingsSize = 0xbc, kSetFsrFg = 0x74, kSetDlssFg = 0x80;  // i32: frame generation, 0 = off
+// i32 but Ray Reconstruction (u8); 0 = off. Named by the writer of renderer.ini (0x12c38e0): m_ePTQuality, m_eSSAAMethod,
+// m_eHdrQuality, m_DLSSRR, m_eDLSSFGMode, m_eFSRFGMode.
+constexpr size_t kSettingsSize = 0xbc, kSetPathTracing = 0x60, kSetUpscaler = 0x68, kSetHdr = 0x74, kSetRayRecon = 0x7c, kSetDlssFg = 0x80,
+                 kSetFsrFg = 0x84;
 
 // An entry of the kept list; its texture is a pooled one, whose first word is the d3d texture.
 constexpr size_t kKeptSize = 0x70, kKeptKind = 0x54, kKeptTexture = 0x60;  // kind u32, 0 = a texture; +0 the name's hash

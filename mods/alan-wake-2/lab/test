@@ -99,6 +99,15 @@ touch "$T/same"; "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a setting 
 touch "$T/dead"; "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a game that doesn't answer stops the walk" '(($? != 0)) && grep -q "STOP: the game" "$T/stage.log"'; rm "$T/dead"
 echo "[ 1.0 8] fault: 0xc0000005" >>"$T/rayblaster/log/overlap.log"
 "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a fault in the log stops the walk" 'grep -q "STOP: a fault" "$T/stage.log"'; sed -i '/fault:/d' "$T/rayblaster/log/overlap.log"
+lg=$T/rayblaster/log/overlap.log; magick -size 100x100 gradient:gray20-white gradient:gray30-white +append "$T/screen.png"
+status() { echo "[1] trace:   pair=stage e, pairs $1, longest 1 + 1 ms$3"; echo "[1] trace:   picture=hsbs, both eyes $2, one eye twice 3, failed 0"; }
+(for i in 1 2 3 4 5; do status ${i}00 ${i}00 "" >>"$lg"; sleep 2; done) & "$L/slot" on3d >"$T/on.log" 2>&1; r=$?; wait $!
+ok "on3d: goes on when pairs and both eyes rise" '(( r == 0 )) && grep -q "3D IS ON" "$T/on.log" && grep -q "mode=sbs.*stage=e --wait" "$T/calls" && ! grep -q "lab down" "$T/calls"'
+(for i in 1 2 3 4 5; do status 500 500 "; now no 3D: frame generation is on" >>"$lg"; sleep 2; done) & w=$!
+echo "[1] stereo: no 3D: frame generation is on [FSR setting 1]" >>"$lg"; : >"$T/calls"
+ON3D_S=8 "$L/slot" on3d >"$T/on.log" 2>&1; r=$?; wait $w
+ok "on3d: a refusal ends the run, with its reason and value" '(( r != 0 )) && grep -q "NO 3D" "$T/on.log" && grep -q "FSR setting 1" "$T/on.log" && grep -q "lab down" "$T/calls"'
+sed -i '/pair=/d; /picture=/d; /stereo: no 3D/d' "$lg"
 echo "2026 rayblaster kernel: NVRM: Xid 31 late" >"$T/journal"
 "$L/slot" stop >"$T/stop.log" 2>&1; ok "stop: a late GPU fault is still reported" 'grep -q "Xid 31 late" "$T/stop.log" && [[ ! -e $G/looking ]]'
 ok "stop: the guard is gone, its log is here" '! kill -0 $gp 2>/dev/null && grep -q watching "$OUT/guard/guard.log"'

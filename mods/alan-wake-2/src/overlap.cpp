@@ -32,6 +32,7 @@
 #include "framegen.h"
 #include "pair.h"
 #include "picture_engine.h"
+#include "refusal.h"
 #include "tape.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
@@ -135,7 +136,7 @@ std::atomic<bool> g_wide{false};          // the back buffer is twice as wide: e
 std::string g_no_picture;                 // g_mu: why the last update wasn't packed although it should be
 bool g_pack = false, g_packed = false;    // the renderer's thread: this update, and the last one
 std::atomic<uint32_t> g_longest[2];  // ms, first and second call
-std::string g_no_pair;               // g_mu: why the last frame had one render although a pair is wanted
+std::string g_no_pair = "nothing drawn yet";  // g_mu: why the last frame had one render although a pair is wanted
 std::string g_tripped;               // g_mu: why there is none until the setting is changed
 void (*g_join)(void*, void*);
 void (*g_roll)(void*);
@@ -154,11 +155,7 @@ std::string refusal(const void* ri, char stage) {
   }
   if (!g_pair_ready) return "a function it needs wasn't recognised";
   if (stage == '0') return "stage 0";
-  if (global<uint8_t>(rva::kPathTracing)) return "path tracing is on: turn it off in the game's display settings";
-  if (global<uint8_t>(rva::kRtScene)) return "ray tracing is on: turn it off in the game's display settings";
-  if (global<uint8_t>(rva::kRayRecon)) return "Ray Reconstruction is on: turn it off in the game's display settings";
-  if (framegen_on(ri)) return "frame generation is on: turn it off in the game's display settings";
-  if (stage >= 'b' && global<int32_t>(rva::kAaMode) != 2) return "the upscaler isn't DLSS: choose it in the game's display settings";
+  if (std::string why = settings_refusal(ri, stage); !why.empty()) return why;
   if (!field<void*>(ri, kRiMainView)) return "no main view yet";
   return {};
 }
@@ -210,7 +207,7 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
     std::lock_guard lk(g_mu);
     if (why != g_no_pair) {
       static int said = 0;
-      if (!why.empty() && said++ < 30) TH_LOG("stereo: no 3D: %s", why.c_str());
+      if (said++ < 30) TH_LOG("stereo: %s: %s", why.empty() ? "3D is possible now" : "no 3D", why.empty() ? settings_read(ri).c_str() : why.c_str());
       g_no_pair = why;
     }
   }

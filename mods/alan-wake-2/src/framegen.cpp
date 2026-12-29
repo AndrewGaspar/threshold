@@ -11,8 +11,7 @@ namespace {
 
 std::atomic<uint32_t> g_refused{0};
 
-// Every setting reaches the renderer through this function, which copies them, makes the swapchain anew when frame
-// generation changed, and sets kFgWanted. The first swapchain is made without any.
+// Every setting reaches the renderer through this function, which copies them and sets kFgWanted.
 void (*o_apply)(void*, const uint8_t*, uint32_t);
 void apply_hook(void* ri, const uint8_t* settings, uint32_t flags) {
   alignas(16) uint8_t copy[kSettingsSize];

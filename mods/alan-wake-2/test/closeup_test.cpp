@@ -139,6 +139,9 @@ int main() {
   // Frame generation.
   uint8_t set[kSettingsSize] = {};
   auto with = [&](int dlss, int fsr) { put(set, kSetDlssFg, dlss), put(set, kSetFsrFg, fsr), put(set, kSettingsSize - 4, 9), apply(ri, set, 5); };
+  // Literal offsets, from the game's own code: with the constants alone a wrong one goes unseen (7db69d1 took HDR for FSR's).
+  CHECK(kSetDlssFg == 0x80 && kSetFsrFg == 0x84);
+  put(set, 0x74, 1);  // HDR
   with(0, 0); CHECK(!framegen_on(ri));
   with(2, 0); CHECK(framegen_on(ri) && applied_dlss == 2);
   with(0, 1); CHECK(framegen_on(ri) && applied_fsr == 1);
@@ -149,6 +152,7 @@ int main() {
   with(3, 0); CHECK(!framegen_on(ri) && !applied_dlss && applied_other == 9);
   with(0, 1); CHECK(!framegen_on(ri) && !applied_fsr);
   CHECK(framegen_refused() == 2 && field<int32_t>(set, kSetFsrFg) == 1);  // the game's own copy stays as it was
+  CHECK(field<int32_t>(ri, 0x5d0 + 0x74) == 1);                              // and HDR on
 
   printf(fails ? "%d checks FAILED\n" : "PASSED\n", fails);
   return fails != 0;

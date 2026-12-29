@@ -453,7 +453,19 @@ rayblaster itself did the steps. The guard was gone from 07:27 to 07:30 and ofte
 
 Still open: `output=sbs`, depth of field in a cutscene, frame rate without the 60 Hz limit.
 
+## Results: launch A, first try, r18, 2026-12-29 09:02-09:07 [live]: void
+
+Build 7db69d1, GE-Proton11-19-hypxr-r2, hsbs. **3D never came on**: the mod mistook the HDR setting for FSR frame generation (STEP3.md, "Frame generation"). Nothing about stage f, the effects or the close-up limit was tested. Usable:
+
+- The start: first frame after 3.9 s, all hooks installed, no fault, no crash, no Xid. The hooks do no harm with one render per update.
+- The cutscene signal: "yes" in the in-engine scene in a car, "no" with the signal alive in play, walking, next to another person, and in the pause menu. No conversation was tried.
+- Continue leads to an opening video, then that scene (about 158 s after the start): it has close-ups of faces, so it does for steps 8 to 11.
+- The guard on rayblaster worked, and in a drill took the instance down by itself.
+- HDR can't be switched in the game's menu on the lab's display.
+
 ## The next launches, planned 2026-12-29 [not run]
+
+**First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn; else it says why and ends the run within a minute).
 
 Common to all: a frozen build in `build/release/COMMIT`; before each launch `slot check` (nobody plays, build, Proton), then `INSTANCE=... RELEASE=COMMIT lab/slot up`, `run0`, `lab/menus`, one instance at a time, `slot stop` after. An Xid or NVRM line, a hang or a black screen stops the run by
 the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is e. **Order: A, D, B, C**, each on the coordinator's word, with other games' launches in between.
@@ -461,7 +473,7 @@ the guard, and there is no second try without a word from the coordinator. Every
 ### A. hsbs: effects, moving fog, a cutscene with blur and close-ups
 
 Instance `overlap` as in r17 (GE-Proton11-19-hypxr-r2), output hsbs. About 15 minutes. In `create`, depth of field is set off: set `m_bDepthOfField` true in the clone's `renderer.ini` before `up`, and say so in the results.
-**Start with `slot opt max_crossed=0`** and leave it until step 8: the limit is new, on by default from stage c, and would change the separation in the comparisons.
+**Start with `slot on3d`, then `slot opt max_crossed=0`** and leave that until step 8: the limit is new, on by default from stage c, and would change the separation in the comparisons.
 
 | Step | Do | Pass |
 |---|---|---|

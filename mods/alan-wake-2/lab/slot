@@ -9,6 +9,8 @@
 #   slot trace                  trace on (live), 15 s, call order, view, flags
 #   slot eye left|right|off MM  one moved eye, screenshot
 #   slot opt K=V...             [stereo] settings, live: opt mode=sbs stage=a
+#   slot on3d [STAGE]           FIRST check in the world: 3D on (stage e), pairs rise, both eyes drawn. If not within
+#                               ON3D_S seconds (45), it says why, with the values read, and takes the instance down
 #   slot stage 0|a|...|f        one step of the walk: set it, 60 s, screenshot, call order, verdict
 #   slot pair NAME              a left and right picture side by side, edges cut off (HUD, subtitles): $OUT/pair-NAME.png
 #   slot tape NAME [N]          N (30) consecutive frames of the running game in $OUT/NAME.raw; lab/flicker compares them
@@ -37,7 +39,7 @@ I=${INSTANCE:-overlap} GAME=epic:dc9d2e595d0e4650b35d659f90d41059 PROTON=${PROTO
 EXE_SHA=09135f128c07cfa4598b22dd4754a98b2c1f4ff816bfcb1e336ecfb4462b4163
 D3D_SHA=e93902bd04233670a19659f0e3dc0b5733084706aed2851fe883452ba8f875ae
 OUT=${OUT:-$PWD/build/slot}; mkdir -p "$OUT"
-RELEASE=${RELEASE:-1d7734f} BLACK_S=${BLACK_S:-60} HANG_S=${HANG_S:-120} CROP=${CROP:-}
+RELEASE=${RELEASE:-1d7734f} BLACK_S=${BLACK_S:-60} HANG_S=${HANG_S:-120} CROP=${CROP:-} ON3D_S=${ON3D_S:-45}
 MOD=${MOD:-$PWD/build/release/$RELEASE}
 GD=.cache/threshold/guard-$I LIFE=${LIFE:-5400}  # the guard's folder there, below the home folder
 if [[ $HOST == local ]]; then   # the guard, on the lab machine
@@ -217,6 +219,33 @@ eye)
 opt)
   live; shift; a=(); for x in "$@"; do a+=("install:overlap.ini:[stereo]$x"); done
   setw "${a[@]}"; live ;;
+on3d)
+  # r18 ran its whole length without 3D. Two status lines a few seconds apart must show more pairs and more pictures with
+  # both eyes, none failed; then the shot must have something in both halves.
+  live; t0=$SECONDS; st=${2:-e}
+  setw 'install:overlap.ini:[trace]enabled=1' 'install:overlap.ini:[trace]interval_ms=2000' 'install:overlap.ini:[stereo]mode=sbs' "install:overlap.ini:[stereo]stage=$st" || true
+  a= ok=
+  while (( SECONDS - t0 < ON3D_S )); do
+    l=$(log)/overlap.log
+    b=$(awk -v st="$st" '/pair=stage/{p=/no 3D/||index($0,"stage " st ",")==0?"":$0; sub(/.*pairs /,"",p)} /picture=.*both eyes/{q=$0; sub(/.*both eyes /,"",q); f=$0; sub(/.*failed /,"",f)} END{if(p!="")print p+0, q+0, f+0}' "$l")
+    if [[ -n $a && -n $b ]]; then
+      read -r p0 q0 f0 <<<"$a"; read -r p1 q1 f1 <<<"$b"
+      if (( p1 > p0 && q1 > q0 && f1 == f0 )); then
+        shot on3d 0; ok=1
+        for x in 0 1; do magick "$OUT/on3d.png" -crop 2x1@ +repage "$OUT/on3d-%d.png"; ! black "$OUT/on3d-$x.png" || ok=; done
+        [[ -z $ok ]] || break
+      fi
+    fi
+    [[ -z $b ]] || a=$b
+    sleep 3
+  done
+  if [[ -n $ok ]]; then say "3D IS ON: pairs $p1, both eyes drawn $q1, failed $f1, after $((SECONDS - t0)) s; look at $OUT/on3d.png"; live
+  else
+    say "NO 3D after $((SECONDS - t0)) s: stopping"
+    grep -hE 'stereo: (no 3D|3D is possible)|picture isn.t|fault:' "$l" | tail -4 || true
+    grep -hE 'pair=|picture=|flags=' "$l" | tail -3 || true
+    "$SELF" stop; exit 1
+  fi ;;
 stage)
   live; l=$(log)/overlap.log; "$SELF" opt mode=sbs "stage=$2"; sleep "${3:-60}"; live
   shot "stage-$2" 1; Q call $I calls || { log >/dev/null; grep -m3 'fault:' "$l" || true; say "STOP: the game doesn't answer"; exit 1; }

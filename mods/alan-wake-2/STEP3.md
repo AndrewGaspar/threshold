@@ -243,8 +243,22 @@ Its neighbour `applyTimelineCameras` (0x1ae0cf0) sees only start and end marks. 
 
 ## Frame generation
 
-[static; `test/closeup_test.cpp` for the hook; not run in the game] Every setting reaches the renderer through 0x22368e0 (RI, settings, flags). It copies them to `RI+0x5d0`: +0x74 = FSR frame generation (`RI+0x644`), +0x80 = DLSS's (`RI+0x650`, zeroed if DLSS-G isn't available), which goes to 0x3b6ff40 and in the frame (0x2259c80, 0x2060130)
-to Streamline's switch 0x377f2c8. It then compares FSR's with the swapchain's own flag (+0x4e) and has the swapchain made anew (0x204b050). The first swapchain (0x226e300) is always made without.
+[static; `test/closeup_test.cpp` for the hook; not run in the game] Every setting reaches the renderer through 0x22368e0 (RI, settings, flags), which copies them to `RI+0x5d0`. DLSS's frame generation (+0x80) goes to 0x3b6ff40, or 0 if DLSS-G isn't available, and in the frame (0x2259c80, 0x2060130) to Streamline's
+switch 0x377f2c8. FSR's (+0x84) is compared with 1 in the world render (0x226746a).
+
+**What the refusal reads**, each traced from the setting to the variable [static], and compared with r18's settings file and its `flags` lines [live, one state only: everything off, DLSS on]:
+
+| Setting (name from the writer of `renderer.ini`, 0x12c38e0) | In the settings | `RI+` | Read by the mod | Written at |
+|---|---|---|---|---|
+| m_ePTQuality | +0x60 | 0x630 | 0x38a494e | 0x22368e0 (0x3ae3d30), 0x2268550 |
+| m_eRT...: any of them, or path tracing | +0x48.. | 0x618.. | 0x38a494f | 0x2268550 |
+| m_DLSSRR | +0x7c, u8 | 0x64c | 0x377f29f: only with DLSS ready and ray or path tracing on | 0x22368e0 (0x3b6ff44), 0x2268550, 0x223b870 |
+| m_eSSAAMethod, 2 = DLSS, 3 = FSR | +0x68 | 0x638 | 0x38a6fa8, 0 if the upscaler failed | 0x2237393 (0x38a6fa4), 0x22674b5 |
+| m_eDLSSFGMode | +0x80 | 0x650 | itself, 0x3b6ff40, 0x377f2c8 | 0x2237588, 0x2061968 |
+| m_eFSRFGMode | +0x84 | 0x654 | itself | |
+
+**7db69d1 took +0x74 for FSR's frame generation; that is m_eHdrQuality.** With HDR on in the settings, as in r18 and with most HDR displays, it refused 3D in every update, and in sbs it would have switched HDR off. (The swapchain's flag at +0x4e is HDR's too.) The test used the same constant, so it passed.
+Since 0.1.2 the refusal is `src/refusal.cpp`, the log line has every value it read, and `test/on3d_test.cpp` runs the whole mod with r18's settings in a stand-in that uses literal offsets: with the old offset it fails.
 
 - **hsbs**: no 3D while either is on; the game's own full picture, no window tag. Read from the settings, so from the first frame (up to 2429920: DLSS's only, a frame late).
 - **sbs**: the back buffer is twice as wide for the whole run, so frame generation has no picture it could use. `src/framegen.cpp` hooks 0x22368e0 and passes a copy of the settings with both at 0: at launch and when it is switched on later. One log line. The game's menu may go on showing it as on. Without the hook, sbs falls back to hsbs.
