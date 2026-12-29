@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -148,6 +149,43 @@ std::string where(uintptr_t a) {
   return {};
 }
 
+// Up to `n` words of the stack at rsp: a read that would run past the stack's end fails as a whole.
+size_t read_stack(uintptr_t rsp, uintptr_t* out, size_t n) {
+  MEMORY_BASIC_INFORMATION mi{};
+  if (!VirtualQuery(reinterpret_cast<void*>(rsp), &mi, sizeof mi)) return 0;
+  size_t left = reinterpret_cast<uintptr_t>(mi.BaseAddress) + mi.RegionSize - rsp;
+  SIZE_T rd = 0;
+  ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(rsp), out, std::min(left, n * sizeof *out), &rd);
+  return rd / sizeof *out;
+}
+
+void log_stack(const char* tag, const uintptr_t* stack, size_t got, int most) {
+  for (size_t i = 0; i < got && most > 0; i++) {
+    std::string w = where(stack[i]);
+    if (w.empty()) continue;
+    TH_LOG("%s:   [rsp+%#zx] %s", tag, i * sizeof(uintptr_t), w.c_str());
+    most--;
+  }
+}
+
+LONG CALLBACK on_fault(EXCEPTION_POINTERS* e) {
+  const EXCEPTION_RECORD& r = *e->ExceptionRecord;
+  if (r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION && r.ExceptionCode != EXCEPTION_ILLEGAL_INSTRUCTION)
+    return EXCEPTION_CONTINUE_SEARCH;
+  static std::atomic<int> said{0};
+  if (said.fetch_add(1) >= 4) return EXCEPTION_CONTINUE_SEARCH;
+  const CONTEXT& c = *e->ContextRecord;
+  TH_LOG("fault: %#lx on thread %lu at %s (%#llx), %s %#llx", r.ExceptionCode, GetCurrentThreadId(), where(c.Rip).c_str(),
+         (unsigned long long)c.Rip, r.NumberParameters > 1 && r.ExceptionInformation[0] == 1 ? "writing" : "reading",
+         r.NumberParameters > 1 ? (unsigned long long)r.ExceptionInformation[1] : 0ull);
+  TH_LOG("fault: rax %#llx rbx %#llx rcx %#llx rdx %#llx rsi %#llx rdi %#llx r8 %#llx r9 %#llx r10 %#llx r11 %#llx r12 %#llx "
+         "r13 %#llx r14 %#llx r15 %#llx rbp %#llx rsp %#llx",
+         c.Rax, c.Rbx, c.Rcx, c.Rdx, c.Rsi, c.Rdi, c.R8, c.R9, c.R10, c.R11, c.R12, c.R13, c.R14, c.R15, c.Rbp, c.Rsp);
+  static uintptr_t stack[1024];
+  log_stack("fault", stack, read_stack(c.Rsp, stack, std::size(stack)), 40);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
 void report_stall(DWORD tid, DWORD since_ms) {
   // First, before anything that could block.
   TH_LOG("stall: no present for %lu ms (thread %lu)", since_ms, tid);
@@ -164,9 +202,7 @@ void report_stall(DWORD tid, DWORD since_ms) {
   if (SuspendThread(t) != DWORD(-1)) {
     ok = GetThreadContext(t, &c);
     if (ok) {
-      SIZE_T rd = 0;
-      ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp), stack, sizeof stack, &rd);
-      got = rd / sizeof(uintptr_t);
+      got = read_stack(c.Rsp, stack, std::size(stack));
     }
     ResumeThread(t);
   }
@@ -177,13 +213,7 @@ void report_stall(DWORD tid, DWORD since_ms) {
   }
   TH_LOG("stall: presenting thread %lu at rip %s (%#llx), rsp %#llx", tid,
          where(c.Rip).c_str(), (unsigned long long)c.Rip, (unsigned long long)c.Rsp);
-  int shown = 0;
-  for (size_t i = 0; i < got && shown < 24; i++) {
-    std::string w = where(stack[i]);
-    if (w.empty()) continue;
-    TH_LOG("stall:   [rsp+%#zx] %s", i * sizeof(uintptr_t), w.c_str());
-    shown++;
-  }
+  log_stack("stall", stack, got, 24);
 }
 
 void watchdog() {
@@ -452,6 +482,12 @@ void* present_queue(IDXGISwapChain* sc) {
   for (auto& [s, q] : g_queues)
     if (s == sc) return q;
   return g_queues.empty() ? nullptr : g_queues.back().second;
+}
+
+// see present.h
+void present_log_faults() {
+  static std::atomic<bool> on{false};
+  if (!on.exchange(true)) AddVectoredExceptionHandler(0, on_fault);
 }
 
 }  // namespace th

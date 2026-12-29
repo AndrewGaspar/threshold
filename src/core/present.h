@@ -55,4 +55,8 @@ void present_set_buffer_count(unsigned n);
 long present_real_buffer(IDXGISwapChain* sc, unsigned index, const ::_GUID& riid, void** out);
 void present_before_resize(std::function<void(IDXGISwapChain* sc)> fn);
 
+// Development: from now on, log where the first few access violations happen (address, registers, the
+// code addresses on the stack), then let the game handle them as before.
+void present_log_faults();
+
 }  // namespace th
