@@ -1,7 +1,7 @@
 # Overlap step 3: both eyes in one frame (design, not built)
 
 2026-12-28. Continues the [feasibility note](../../games/alan-wake-2/feasibility.md), same build (Epic 1.2.11), RVAs in `AlanWake2.exe`.
-**Everything here is static analysis** (disassembly and decompilation) unless marked [inference]. The game was never run for it.
+**Everything here is static analysis** (disassembly and decompilation) unless marked [inference]. Lab results are in [LAB.md](LAB.md).
 
 ## Answers to the two open items
 
@@ -62,6 +62,34 @@ refits only if the last build was in frame − 1; a second build in the same fra
 Not covered yet: the cluster path (NVAPI cluster structures; capability byte +0xaf of 0x38a6cc8; count `+0x364` is copied inside 0x227ba90, before we could filter; `noclusters` is a command-line
 option of the exe and may avoid it), the async-queue variant (flag 0x3773243, set in 0x2258680), and the id recycling above.
 
+## What one update makes for one render
+
+2026-12-29, after CONTROL Resonant crashed on its second render (section 13 of `mods/resonant/feasibility.md` on `wip/aberrant`). All static; none of the fixes has run.
+
+**Method.** Call graphs of the world render (2,577 functions, lambdas followed through their vtables, 13 added by hand), HUD, end and present. Compared: globals and pointer members written outside the render against those read and
+cleared in it, waits and job joins, uses of the frame number. **Virtual calls on engine objects aren't followed**, so the list can miss something.
+A cross-check: when a frame has no world render, the frame function (0x223b870, from 0x223b9a0) does the per-update work itself, so that branch is the engine's own list.
+
+| Used up or rolled by the first call | What the second call would do | Fix |
+|---|---|---|
+| **Previous transforms.** The graph's last pass (0x223bf80) calls 0x222a9d0: it copies the GPU buffer bound as `g_sbInstanceLocalToWorld` over `g_sbInstancePreviousLocalToWorld` (0x222aa8b), does the same on the CPU, clears the dirty bits, and rolls the LODs (0x2230c60) | See previous = current: **no object motion in the right eye**, so smearing on moving things with DLSS. No crash | Skip 0x222a9d0 (one caller) in the left render. Whether its upload state (`+0x300`, `+0x3a8`) allows a skip is open |
+| History reset 0x3b6f3cb: raised by two messages (0x2237700, 0x226b4f0) and by a mode change (0x3b6f7e7), cleared by the render's tail (0x22681c5) | Keep a stale right history after a settings change. A camera cut is safe: 0x38a4962 stays set until the end call and raises it again | Note both flags before the first call, raise 0x3b6f3cb before the second |
+| Texture LOD job, handle 0x38a6fb8: started by each render (0x2228340), joined only by the end call (0x223a76e) | Overwrite the handle, so the first job is never joined, and write LODs that job may still read | Join it between the calls the way the end does: 0x2454100(job system at 0x392f370, handle) |
+
+**Resonant's six, looked for here**
+
+| There | Here |
+|---|---|
+| Constants pointer set by begin, nulled by the render's tail (the crash) | Not found. 0x223bbe0, called "begin" so far, only takes GPU captures. The view pointer 0x3927240 is nulled by the tail but set by each call. The mapped object buffers nulled in the render (0x2230d10) are mapped by the same pass (0x22313e0) |
+| Frame fences freed by end | Not in the end call: the fence, its counter and the reclaiming are in present (0x203f400), once per frame. Two renders use more upload memory between presents |
+| Reset flag from begin | Yes, 0x3b6f3cb |
+| Settings-changed flag | Yes, 0x3b6f7e7. 0x3b6ff45 (resolution) is safe: it leaves the previous camera invalid until the end call, which counts as a cut |
+| SSAO textures by frame number | Owner `RI+0x108`, below; its swap isn't traced |
+| Effect command lists emptied by the render | Not found as such; effects behind virtual calls (`RI+0xe0`, `RI+0xe8`, slot 4, also in 0x223bf80) aren't read yet |
+
+Also stepping twice, both in 0x223bf80: the free lists of the ray-tracing builder (0x227d790) and nine id pools (0x22f54e0, `RI+0x248` to `+0x280` and `+0xd8`). An id freed by this update could be reused one render early [inference].
+Mesh streaming (`RI+0x1e8`, 0x22dab10) doesn't start again while its jobs run. The last render also decides which picture the HUD is drawn on (`RI+0x448`, set in 0x223bf80): the right eye's.
+
 ## Per-eye state
 
 | State | Where | Known |
@@ -108,4 +136,5 @@ The person playing Control reported two things in cutscenes. Both probably apply
 
 - 0x12bb580 is the setViewToWorld of the larger `rend::View` (it writes up to +0x768). **Never call it on an `m::View`** (0x2e0 bytes): it would write past the end. 0x12bb1d0 stays inside. Overlap calls neither: it uses
   `stereo_common/view.h`.
+- 0x223bbe0 isn't the start of the frame's setup: it only takes GPU captures.
 - The 24-byte signatures there are not unique (0x223b870's matches 138 places). Use those in `src/engine.cpp`: each matches once in `.text`.

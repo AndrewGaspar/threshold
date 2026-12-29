@@ -289,7 +289,7 @@ Tested offline: the decision logic against 12 simulated causes, the verdict on r
 | Fresh container, same Proton and save | Runs | Result |
 |---|---|---|
 | mod, fsync | r1, r2, r4, mod1 | 4 of 4 frozen |
-| mod, `PROTON_NO_FSYNC=1` | fix1, fix2 | 2 of 2 clean, 75 s in the world, no wrong close by an ending thread |
+| mod, `PROTON_NO_FSYNC=1` | fix1, fix2 | 2 of 2 clean, 75 s past the freeze point (correction below), no wrong close by an ending thread |
 | no mod, fsync | nomod1, nomod2 | 2 of 2 clean, but ending threads still closed wrong numbers; none was a Wine reply pipe |
 
 **Why with the mod**: the bug is there without it. Which descriptor is hit depends on how many descriptors and slots exist, and our DLL's files and threads shift those numbers; with it, slot 131 meets a live pipe [inference: the no-mod
@@ -299,3 +299,40 @@ log can't show what had number 131]. Another mod, driver or game version could h
 
 Pharos held rayblaster's GPU lock for a moment at about 01:36. r4 froze at 01:36:57.3, so close to it, but the other three froze without it.
 A second double close, in `crypt32.so` at start-up, showed in most runs, clean ones too. The watcher logs it only when the number isn't open, so whether it ever hit something isn't known.
+
+**Correction (02:30).** The clean runs of that table, r2a below and run 3 did not sit in the live world. Continue leads into a pre-rendered opening: one world frame, then no world renders. They did pass the point where the
+frozen runs stopped, just after Space, so the finding stands. For live gameplay: pause, Load, the manual save.
+
+## Results: the trace and a moved camera, r10, 2026-12-29 02:06-02:11 [live]
+
+GE-Proton11-12-hypxr-aw2, fsync off, 1280x720 to 1920x1080 with DLSS, RT, PT and FG off. No freeze, no Xid.
+
+- **One world render per frame**: `F[wh](W() H() E()) P(D)` for about 6,770 updates in a row, one HUD and one present each, all on one thread, 60 fps.
+- Opening video, menus and loading: no world render, `F[-h](H() E()) P(D)`. The camera-cut flag is set on every frame while loading. No other order was seen.
+- **Moved camera**: moved by exactly what was asked (32.5 and 100 mm, both ways); `off` gives the game's camera back.
+
+Position in the right shot minus the left, by template matching, convergence at 4 m (px at 1920; match 0.87 to 0.99):
+
+| | 32.5 mm | 100 mm | Ratio (expected 3.08) | Depth it implies |
+|---|---|---|---|---|
+| Far window | +8.5 | +26.4 | 3.09 | 6.5 m |
+| Wall clock | +7.7 | +23.5 | 3.07 | 6.1 m |
+| Thermos | +1.2 | +4.0 | 3.30 | 4.2 m |
+| Stool | -6.2 | -19.2 | 3.09 | 3.1 m |
+| Desk, front | -12.7 | -37.8 | 2.97 | 2.6 m |
+
+Signs and ratios are right; the true depths aren't known, the implied ones are plausible. By eye: light patches and shadows stay on their surfaces, nothing is missing at the picture's edges.
+An in-world prompt did not follow the separation: 0 px in the left eye at both, 2 and 3 px in the right with as much vertical drift. So **the HUD is placed with the game's camera, at the plane of the screen**, not at its object's depth.
+Not covered: reflections, depth of field (off), fast motion.
+
+## Results: GE-Proton11-19-hypxr-r2 with fsync on, 2026-12-29 [live]
+
+Our mod, a fresh container each, trace and stereo off until past the freeze point. The log says `fsync: up and running` in all three.
+
+| Run | Result |
+|---|---|
+| r11 (r2a), 02:11 | Clean past the freeze point; opening video only |
+| r12 (r2b), 02:14 | **Void.** First picture after 135 s, then a black screen for at least 90 s from the Epic sign-in, one thread at 128 % CPU. No wrong close, no error, no Xid. Cause unknown; the menu script's output was lost |
+| r13 (r2c), 02:24 | Clean: usual start-up, then the manual save, live world at 60 fps, one world render per frame |
+
+No ending thread closed a Wine pipe in any of them. So the freeze did not come back in two usable runs of two, and **r12's black screen is open**: once in three starts on r2, not seen in our runs on 11-12. The instance stays on r2.

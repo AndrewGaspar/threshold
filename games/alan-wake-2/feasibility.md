@@ -46,7 +46,7 @@ All [static] unless marked; confidence high for the chain.
 main loop 0x1834400 -> 0x1e52510 -> 0x2274a40 copies parameters + m::View into a 0x5f8-byte packet
   -> 0x12f0e80 queues it (runs it inline if already on the render thread)
 RendererThread: 0x22747b0 -> 0x223b870 rt_renderFrame(RI*, params, View, captures)
-    0x223bbe0  begin
+    0x223bbe0  GPU capture only (called "begin" in earlier notes)
     0x2267230  renderFrame(RI*, m::View*, light, capture)   if params+8     <- the call to make twice
         0x225ab60 renderWorldInternal -> 0x22cf3d0 solve graph -> 0x22cce20 run passes in order, inline
     0x223aa00  HUD                                          if params+9
