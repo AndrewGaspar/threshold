@@ -250,17 +250,31 @@ If the save has no scene or fight near, that row is **not covered**, and the rep
 
 `src/stereo_common` and `mods/` aren't in Control's build. `src/core/hyprland` is unchanged.
 
-The check, about ten minutes on Control's own instance, with a build of the merged tree:
+**The check is a script**, `tools/lab/core-check`, for the laptop's `control` instance at 1920x1080 (not run on it yet; its flow and
+its stops were tried against a stand-in for `quiver`). About ten minutes, two launches:
 
-1. Launch. `threshold.log` and `threshold.ini` have their names, the version is the manifest's, Quiver lists the surface `threshold` and a live
-   option change arrives.
-2. The log has the swapchain and `first present`, and **no** `is of another class` line. One there means Control creates
+```sh
+tools/lab/core-check prepare       # no game: builds main and main + this branch into build/core-check/{before,after}
+DRY=1 tools/lab/core-check run     # prints the lab commands
+tools/lab/core-check run --menu    # the check; without --menu the resolution and full screen part is skipped
+```
+
+It refuses to start if the instance is up or the person is playing. It takes the instance down and fails by itself on a lasting stall, the game
+gone, a lost device, an NVIDIA kernel line, a game the person starts, a command that hangs, or 25 minutes in all; also when it is done or
+interrupted. `result.txt` in `build/core-check/out` has one line per point:
+
+1. Log and ini names, the manifest's version, Quiver connected, options arriving live.
+2. The swapchain and `first present`, and **no** `is of another class` line. One there means Control creates
    a second kind of swapchain and ed0778e must not go in as it is.
-3. In the world: `lab call control stall 7000`. The report names a presenting thread and "presenting again" follows. No false report in the
-   minutes around it, a level load included.
-4. Frame generation on, 2x and the highest multiplier: base and shown frame rate as before the merge; off and on once.
-5. 3D on in half side-by-side, with ray tracing, once with frame generation; a jump to another level; a resolution change; full screen and back.
-6. `quiver mods gog:2049187585 options lint build/mod`: no error (unchanged now: 0 errors).
+3. `stall 7000` in the world: the report names the presenting thread, and "presenting again" follows. A level load stops the presents for more
+   than 5 s in most of main's runs too (`control` r8 to r47: up to 35 s), so up to two more reports are fine if each has its end.
+4. Frame generation at 2x, the highest multiplier, off, and 2x again, under the GPU lock, against the build before: 7 % lower fails.
+   One run each, so a small difference proves nothing.
+5. 3D in half side-by-side with frame generation and without, and after a jump to another level. With `--menu` someone changes the resolution and goes
+   full screen and back in the game's menu, looking at a screenshot before each key, then `core-check menu-done`.
+6. The options lint.
+
+By eye, afterwards: the screenshots (two whole pictures), and that the save has ray tracing on, which the script can't tell.
 
 # Step 3: both eyes in one update
 

@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# tools/lab/core-check: does Control still work with this branch's src/core? About ten minutes on the laptop's
+# `control` instance (1920x1080), two launches: the build before the merge, then the merged one.
+#   prepare        build both from commits, no game: main (BASE) and main + this branch (HEAD), in build/core-check
+#   run [--menu]   the check. --menu also waits (MENU_S, 240 s) for someone to change the resolution and go full
+#                  screen and back in the game's menu, looking at a screenshot before each key, then `menu-done`
+#   menu-done      tell a waiting `run` that the menu part is over
+# DRY=1 before `run` prints the lab commands and touches nothing.
+#
+# It takes the instance down and exits 1 by itself on: a stall that lasts (60 s; 120 s while starting: loads of up to 35 s are on record), the game gone, a lost device,
+# an NVIDIA kernel line, a game the person starts, a lab command that hangs, or MAX_S (1500 s) in all. It also
+# leaves it down when done, failed or interrupted, and never touches an instance it finds up.
+# Results: build/core-check/out (result.txt, one line per point; logs; screenshots to look at).
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); root=$(cd "$here/../.." && pwd)
+I=control W=$root/build/core-check OUT=$root/build/core-check/out ME=claude:core-check
+STALL_S=${STALL_S:-60} MAX_S=${MAX_S:-1500} MENU_S=${MENU_S:-240} BASE=${BASE:-main}
+export QUIVER_SOURCE=agent:core-check QUIVER_LAB_OWNER=$ME
+INST=$HOME/Games/quiver-lab/instances/$I
+unset QUIVER_MACHINE
+dry() { [[ -n ${DRY:-} ]]; }
+
+# T SECONDS CMD…: a command that can't hang the check
+T() { local s=$1; shift; if dry; then echo "+ $*" >&2; else timeout -k 5 "$s" "$@"; fi; }
+L() { local s=$1; shift; T "$s" quiver lab "$@"; }
+exec 3>&1  # an abort may come while a command's output goes elsewhere
+say() { echo "$*" | tee -a "$OUT/result.txt" >&3; }
+ok() { say "ok    $*"; }
+bad() { say "FAIL  $*"; touch "$OUT/failed"; }
+look() { say "LOOK  $*"; }
+log() { cat "$(cat "$OUT/run")/threshold.log" 2>/dev/null; }
+has() { log | grep -aqE "$1"; }
+count() { log | grep -acE "$1"; }
+# Whose it is now: ours, other, down, or unknown when the lab doesn't answer.
+whose() { timeout 20 quiver lab status $I --json 2>/dev/null | python3 -I -c '
+import json,sys
+try: s=json.load(sys.stdin)
+except ValueError: print("unknown"); sys.exit()
+o=(s.get("owner") or {}).get("name")
+print("down" if not s["state"].get("container_up") else "unknown" if not o else "ours" if o==sys.argv[1] else "other")' "$ME"; }
+is_up() { timeout 20 quiver lab status $I --json 2>/dev/null | python3 -I -c '
+import json,sys
+sys.exit(not json.load(sys.stdin)["state"].get("container_up"))'; }
+# Exit 0 and names, if something of the person's own uses the graphics card as a game would.
+person_plays() { timeout 20 quiver lab host --json 2>/dev/null | python3 -I -c '
+import json,sys
+u=[g["program"] for g in json.load(sys.stdin)["host"].get("gpu_users",[]) if g["owner"]=="host" and g["program"].lower().endswith(".exe")]
+print(" ".join(u)); sys.exit(0 if u else 1)'; }
+
+down() {
+  for _ in 1 2 3; do
+    case $(whose) in down | other) return 0 ;; esac
+    timeout -k 5 90 quiver lab down $I || timeout -k 5 30 quiver lab kill $I
+  done
+  [[ $(whose) == down ]] && return 0
+  say "FAIL  $I is still up: take it down by hand"; touch "$OUT/failed"
+}
+
+children() { local p; for p in $(pgrep -P "$1"); do [[ $p == "$2" ]] || { echo "$p"; children "$p" "$2"; }; done; }
+
+# Beside the check, every 4 s. On trouble it says why, takes the instance down and ends the check.
+watch() {
+  local main=$1 t0=$2 seen=0 why who last n
+  while sleep 4; do
+    kill -0 "$main" 2>/dev/null || return
+    why=
+    if who=$(person_plays); then why="the person started $who"
+    elif (($(date +%s) - t0 > MAX_S)); then why="longer than $MAX_S s"
+    elif n=$(journalctl -k --since "@$t0" --no-pager 2>/dev/null | grep -E 'NVRM|Xid' | head -3) && [[ -n $n ]]; then why="kernel: $n"
+    elif [[ -s $OUT/run ]]; then
+      last=$(log | grep -aE 'stall: (no present|presenting again)' | tail -1)
+      if [[ $last == *'no present'* ]]; then
+        ((seen)) || seen=$(date +%s)
+        (($(date +%s) - seen > $([[ -f $OUT/playing ]] && echo "$STALL_S" || echo $((2 * STALL_S))))) && why="the game stopped presenting: $last"
+      else seen=0; fi
+      has 'DEVICE_(REMOVED|HUNG|RESET)|0x887a000[567]|device (lost|removed)' && why="the graphics device was lost"
+      [[ -f $OUT/playing ]] && timeout 10 quiver lab wait $I exited --timeout 1 >/dev/null 2>&1 && why="the game exited"
+    fi
+    [[ -n $why ]] || continue
+    say "STOP  $(date +%T) $why"; touch "$OUT/failed"
+    down
+    kill -TERM "$main" 2>/dev/null
+    # It acts on that once the command it waits for is over.
+    children "$main" "$BASHPID" | xargs -r kill -TERM 2>/dev/null
+    return
+  done
+}
+
+launch() {  # NAME: into the world with $W/run-NAME
+  rm -f "$OUT/run" "$OUT/playing"
+  if ! dry; then
+    # The run folder is made at launch: the watcher follows it from there.
+    (for _ in $(seq 120); do
+      r=$(ls -td "$INST"/lab/runs/r*/ 2>/dev/null | head -1)
+      [[ -n $r && $r != "$(cat "$OUT/last-run" 2>/dev/null)" && -s $r/threshold.log ]] && { echo "$r" >"$OUT/run"; exit; }
+      sleep 1
+    done) &
+  fi
+  T 600 "$here/continue" $I --mod "$W/run-$1" | tee -a "$OUT/launch.txt"
+  local rc=${PIPESTATUS[0]}
+  dry && return 0
+  wait $! 2>/dev/null
+  # `continue` may have launched twice.
+  ls -td "$INST"/lab/runs/r*/ | head -1 >"$OUT/run"; cp "$OUT/run" "$OUT/last-run"
+  ((rc == 0)) || { bad "$1: didn't get into the world"; exit 1; }
+  touch "$OUT/playing"
+}
+keep() { rm -f "$OUT/playing"; dry || { log >"$OUT/$1.log"; cp "$(cat "$OUT/run")/game.log" "$OUT/$1.game.log" 2>/dev/null; }; }
+conf() {  # section key value: set it and see it arrive
+  L 40 set $I "install:threshold.ini:[$1]$2=$3" --wait >/dev/null || dry || log | grep -aE "^\[.*  $1\.$2 = " | tail -1 | grep -qF " = $3" ||
+    { bad "the option $1.$2 = $3 didn't arrive"; return 1; }
+}
+J() { L 30 call $I "$@" | tr -d ' \n'; dry || echo; }  # a verb's answer on one line
+num() { grep -oE "\"$1\":[0-9]+" | head -1 | cut -d: -f2; }
+frames() {  # the game's own renders go on
+  local a; a=$(J stereo | num worlds); sleep 2; (($(J stereo | num worlds) > a))
+}
+shot() { L 60 shot $I "$OUT/$1.png" --settle "${2:-2}" >/dev/null; }
+
+# NAME: rendered and shown frames/s at 2x, the highest multiplier, off and on again. Under the GPU lock.
+measure() {
+  local name=$1 max n f
+  : >"$OUT/$name.fps"
+  max=$(J fg | num max_count); max=${max:-6}
+  for n in 2 "$max" off 2; do
+    if [[ $n == off ]]; then conf fg active 0; else conf fg active 1 && conf fg count "$n"; fi
+    dry && { J fg; continue; }
+    sleep 8
+    for _ in 1 2 3 4 5; do sleep 2.2; J fg; done | sed -nE 's/.*"real_fps":([0-9.]+),"presents_per_s":([0-9.]+).*/\1 \2/p' | python3 -I -c '
+import sys, statistics as s
+r = [tuple(map(float, l.split())) for l in sys.stdin]
+print(sys.argv[1], *(f"{s.median(c):.1f}" for c in zip(*r)) if r else ("none", "none"))' "$n" | tee -a "$OUT/$name.fps"
+  done
+}
+
+case ${1:-} in
+prepare)
+  set -e
+  mkdir -p "$W"; cd "$root"
+  [[ -z $(git status --porcelain -- src CMakeLists.txt scripts dist) ]] || { echo "commit src first: this builds commits" >&2; exit 1; }
+  [[ ! -d $W/tree ]] || git worktree remove --force "$W/tree"
+  git worktree add --detach "$W/tree" "$BASE"
+  trap 'git -C "$root" worktree remove --force "$W/tree"' EXIT
+  for d in "$root"/third_party/*/; do d=${d%/}; [[ -e $W/tree/third_party/${d##*/} ]] || ln -s "$d" "$W/tree/third_party/"; done  # SDKs git ignores
+  (cd "$W/tree" && scripts/build >"$W/build.log" 2>&1) || { tail -5 "$W/build.log" >&2; exit 1; }
+  rm -rf "$W/before" "$W/after"; cp -r "$W/tree/build/mod" "$W/before"
+  git -C "$W/tree" merge --no-commit --no-ff "$(git rev-parse HEAD)" >/dev/null
+  (cd "$W/tree" && scripts/build >"$W/build.log" 2>&1) || { tail -5 "$W/build.log" >&2; exit 1; }
+  cp -r "$W/tree/build/mod" "$W/after"
+  { echo "before $(git rev-parse --short "$BASE")"; echo "after  $(git rev-parse --short "$BASE") + $(git rev-parse --short HEAD)"; } | tee "$W/commits"
+  sha256sum "$W"/{before,after}/dxgi.dll
+  ;;
+
+menu-done) mkdir -p "$OUT"; touch "$OUT/menu-done" ;;
+
+measure) measure "$2" ;;  # `run` calls this through `quiver lab gpu`
+
+run)
+  [[ -d $W/before && -d $W/after ]] || dry || { echo "first: $0 prepare" >&2; exit 2; }
+  if ! dry; then
+    is_up && { echo "$I is up, and not ours: $(timeout 20 quiver lab list | grep "^$I ")" >&2; exit 2; }
+    timeout 20 quiver lab status $I --json >/dev/null || { echo "no answer from the lab" >&2; exit 2; }
+    who=$(person_plays) && { echo "the person is playing $who" >&2; exit 2; }
+    grep -A3 '^\[display\]' "$INST/lab.toml" | tr -d ' ' | grep -qx 'width=1920' || { echo "$I isn't 1920x1080" >&2; exit 2; }
+    [[ ! -d $OUT ]] || mv "$OUT" "$OUT.$(date +%s)"
+  fi
+  mkdir -p "$OUT"; rm -f "$OUT"/{failed,menu-done,run,playing}
+  ls -td "$INST"/lab/runs/r*/ 2>/dev/null | head -1 >"$OUT/last-run"
+  if ! dry; then
+    # What the menu part changes, put back at the end.
+    cp "$INST/install/renderer.ini" "$OUT/renderer.ini"
+    trap 'trap - EXIT TERM INT; kill "${watcher:-}" 2>/dev/null; rm -f "$OUT/playing"; down
+          is_up || cmp -s "$OUT/renderer.ini" "$INST/install/renderer.ini" || cp "$OUT/renderer.ini" "$INST/install/renderer.ini"
+          [[ -f $OUT/failed || ! -f $OUT/complete ]] && { say "RESULT failed or incomplete: $OUT"; exit 1; }
+          say "RESULT all automatic points ok; look at the LOOK lines: $OUT"; exit 0' EXIT
+    trap 'exit 1' TERM INT
+    say "$(tr '\n' ' ' <"$W/commits")"
+    L 180 up $I || { bad "the instance didn't start"; exit 1; }
+    watch $$ "$(date +%s)" & watcher=$!
+  fi
+  for b in before after; do  # frame generation and half side-by-side are read at start; 3D itself is live
+    if dry; then echo "+ copy $W/$b to $W/run-$b with fg.enabled=1 stereo.mode=off stereo.output=hsbs" >&2; continue; fi
+    rm -rf "$W/run-$b"; cp -r "$W/$b" "$W/run-$b"
+    sed -i -e '/^\[fg\]/,/^\[/ s/^enabled = .*/enabled = 1/' -e '/^\[stereo\]/,$ { s/^mode = .*/mode = off/; s/^output = .*/output = hsbs/ }' "$W/run-$b/threshold.ini"
+    [[ $(grep -cxE 'enabled = 1|mode = off|output = hsbs' "$W/run-$b/threshold.ini") == 3 ]] || { bad "threshold.ini has other lines than expected"; exit 1; }
+  done
+
+  # Before the merge: frame rates only.
+  launch before
+  L 900 gpu --for $I -- "$here/core-check" measure before >/dev/null || bad "measuring failed (before)"
+  keep before
+
+  # 1, 2: launch, names, version, options, swapchain.
+  launch after
+  v=$(sed -n 's/^version = "\(.*\)"/\1/p' "$W/after/quiver-mod.toml" 2>/dev/null | head -1)
+  if ! dry; then
+    has "threshold ${v//./\\.} \(built" && ok "1 log name and version $v" || bad "1 no 'threshold $v' line"
+    has 'config loaded' && has '  fg\.enabled = 1' && ok "1 threshold.ini read" || bad "1 threshold.ini not read"
+    has 'quiver SDK: connected' && ok "1 Quiver connected" || bad "1 Quiver SDK not connected"
+    has 'first present' && has 'swapchain .*1920x1080|CreateSwapChain.* = 0x0' && ok "2 swapchain and first present" || bad "2 no swapchain or first present line"
+  fi
+  T 60 quiver mods gog:2049187585 options lint "$W/after" >"$OUT/lint.txt" 2>&1 || dry || bad "6 options lint"
+  dry || { grep -q 'surface threshold,' "$OUT/lint.txt" && ! grep -qi '  error' "$OUT/lint.txt" && ok "6 options lint, surface threshold" || bad "6 options lint"; }
+
+  # 4: frame generation, against the build before. This also proves that options arrive live.
+  L 900 gpu --for $I -- "$here/core-check" measure after >/dev/null || bad "measuring failed (after)"
+  dry || python3 -I - "$OUT/before.fps" "$OUT/after.fps" >"$OUT/fps.txt" <<'PY' || touch "$OUT/failed"
+import sys
+b, a = ([l.split() for l in open(f)] for f in sys.argv[1:3])
+bad = len(a) != 4 or len(b) != 4
+for x, y in zip(b, a):
+    line = f"4 frame generation {x[0]}: rendered {x[1]} -> {y[1]}, shown {x[2]} -> {y[2]} (under the GPU lock, one run each)"
+    try:
+        low = [float(n) < .93 * float(o) for o, n in zip(x[1:], y[1:])]
+        ratio = float(y[2]) / float(y[1])
+        want = 1 if y[0] == "off" else float(y[0])
+        wrong = any(low) or abs(ratio - want) > .1 * want
+    except (ValueError, ZeroDivisionError):
+        wrong = True
+    bad |= wrong
+    print(("FAIL  " if wrong else "ok    ") + line)
+sys.exit(bad)
+PY
+  dry || tee -a "$OUT/result.txt" <"$OUT/fps.txt"
+
+  # 3: the stall report, on purpose. The watcher only acts after 60 s.
+  n=$(count 'stall: ')
+  J stall 7000 >/dev/null; dry || sleep 14
+  if ! dry; then
+    s=$(log | grep -a 'stall: ' | tail -n +$((n + 1)))
+    [[ $s == *'no present for'* && $s == *'presenting thread '*' at rip '* && $s == *'presenting again'* ]] &&
+      ok "3 stall reported with the presenting thread, and its end" || bad "3 stall report incomplete"
+  fi
+
+  # 5: 3D with frame generation, without it, a level load, 3D off.
+  stereo_ok() {  # WHAT
+    dry && { J stereo; return; }
+    local a b
+    a=$(J stereo | num pairs); sleep 3
+    b=$(J stereo); echo "$1 $b" >>"$OUT/stereo.txt"
+    [[ $b == *'"disabled":false'* && $b == *'"mode":"sbs"'* ]] && (($(num pairs <<<"$b") > ${a:-0} + 5)) &&
+      ok "5 $1: pairs are drawn" || bad "5 $1: no pairs"
+  }
+  conf stereo mode sbs; dry || sleep 6
+  stereo_ok "3D with frame generation"; shot 3d-fg
+  conf fg active 0; dry || sleep 3
+  stereo_ok "3D"; shot 3d
+  L 320 teleport $I quarry --timeout 300 >"$OUT/teleport.txt" || dry || bad "5 level jump: no answer"
+  L 130 wait $I in-world --timeout 120 >/dev/null || dry || bad "5 level jump: not in the world"
+  dry || sleep 5
+  stereo_ok "after the level jump"; shot after-jump
+  if [[ ${2:-} == --menu ]]; then
+    before=$(count 'ResizeBuffers\(')
+    say "MENU  $(date +%T) change the resolution, go full screen and back, then: $0 menu-done (within $MENU_S s)"
+    dry || for _ in $(seq "$MENU_S"); do [[ -f $OUT/menu-done ]] && break; sleep 1; done
+    if ! dry; then
+      if [[ ! -f $OUT/menu-done ]]; then bad "5 menu part: nobody finished it"
+      elif (($(count 'ResizeBuffers\(') > before)) && ! log | grep -aE 'ResizeBuffers\(' | grep -vq '= 0x0$'; then ok "5 resolution and full screen: the buffers were resized"
+      else bad "5 resolution and full screen: no resize, or one failed"; fi
+      stereo_ok "after the menu part"; shot after-menu
+    fi
+  else
+    say "SKIP  5 resolution change and full screen (run --menu)"
+  fi
+  conf stereo mode off; dry || sleep 4
+  shot 2d
+
+  # Over the whole run.
+  dry && { echo "+ take $I down" >&2; exit 0; }
+  frames && ok "still presenting at the end" || bad "not presenting at the end"
+  has 'is of another class' && bad "2 a second class of factory or swapchain: ed0778e must not go in as it is" || ok "2 one class of factory and swapchain"
+  # Loading a level stops the presents for 5 to 6 s in most runs of main too: those reports are true ones.
+  n=$(count 'stall: no present')
+  ((n == $(count 'stall: presenting again'))) && ok "3 $n stall reports (one on purpose), each with its end" || bad "3 a stall report without its end"
+  ((n <= 3)) || bad "3 $n stall reports: more than the test and two loads explain"
+  has 'fault:' && bad "1 a fault: line (Control doesn't switch that on)" || ok "1 no fault: line"
+  look "3d-fg.png, 3d.png, after-jump.png${2:+, after-menu.png}: two whole pictures; 2d.png: one; ray tracing on in the save?"
+  keep after
+  touch "$OUT/complete" ;;
+
+*) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
+esac
