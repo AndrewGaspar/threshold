@@ -2,8 +2,11 @@
 
 #include <windows.h>
 #include <dxgi1_4.h>
+#include <psapi.h>
 
+#include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -11,6 +14,7 @@
 #include "core/hook.h"
 #include "core/lab.h"
 #include "core/log.h"
+#include "core/product.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -60,6 +64,19 @@ std::vector<PresentFilterFn> g_filters;
 std::atomic<unsigned> g_width_scale{1};
 std::vector<std::pair<IDXGISwapChain*, unsigned>> g_scaled;  // swapchains created with a scale
 
+// The hooks keep one set of original functions, so they serve one class of factory and one of
+// swapchain: the system dxgi's. Another class (Streamline's wrapper around ours, in games that use it)
+// would overwrite the originals and could make the hooks call themselves; it is left alone, and its
+// calls still reach the hooked object underneath.
+std::atomic<void*> g_factory_vt{nullptr}, g_swapchain_vt{nullptr};
+bool first_class(std::atomic<void*>& known, IUnknown* obj, const char* what) {
+  void* vt = *reinterpret_cast<void**>(obj);
+  void* none = nullptr;
+  if (known.compare_exchange_strong(none, vt) || none == vt) return true;
+  TH_LOG("%s %p is of another class (vtable %p, hooked %p): not hooked", what, (void*)obj, vt, none);
+  return false;
+}
+
 unsigned scale_of(IDXGISwapChain* sc) {
   std::lock_guard lk(g_mu);
   for (auto& [s, k] : g_scaled)
@@ -90,30 +107,91 @@ std::atomic<DWORD> g_present_tick{0};
 std::atomic<DWORD> g_present_tid{0};
 std::atomic<DWORD> g_test_stall_ms{0};  // lab verb `stall MS`: sleep in the next Present (tests the watchdog)
 
+// The loaded modules, listed every 10 s by a thread of its own. The report uses only this list: a thread
+// stuck while it holds the loader lock would block GetModuleHandleEx and GetModuleFileName, and with
+// them the report about that very thread.
+struct LoadedModule {
+  uintptr_t base, size;
+  std::string name;
+};
+std::mutex g_modules_mu;
+std::vector<LoadedModule> g_modules;
+
+void list_modules() {
+  std::vector<HMODULE> h(1024);
+  DWORD bytes = 0;
+  HANDLE self = GetCurrentProcess();
+  if (!K32EnumProcessModules(self, h.data(), DWORD(h.size() * sizeof(HMODULE)), &bytes)) return;
+  h.resize(std::min(h.size(), size_t(bytes / sizeof(HMODULE))));
+  std::vector<LoadedModule> v;
+  for (HMODULE m : h) {
+    MODULEINFO mi{};
+    wchar_t w[MAX_PATH] = L"";
+    if (!K32GetModuleInformation(self, m, &mi, sizeof mi)) continue;
+    K32GetModuleBaseNameW(self, m, w, MAX_PATH);
+    char n[128];
+    snprintf(n, sizeof n, "%ls", m == reinterpret_cast<HMODULE>(&__ImageBase) ? TH_ID_W : w);
+    v.push_back({reinterpret_cast<uintptr_t>(mi.lpBaseOfDll), mi.SizeOfImage, n});
+  }
+  std::lock_guard lk(g_modules_mu);
+  g_modules.swap(v);
+}
+
 std::string where(uintptr_t a) {
-  if (a < 0x100000) return {};  // small integers, not code
-  HMODULE m = nullptr;
-  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                          reinterpret_cast<LPCWSTR>(a), &m) ||
-      !m)
-    return {};
-  wchar_t path[MAX_PATH];
-  DWORD n = GetModuleFileNameW(m, path, MAX_PATH);
-  std::wstring w(path, n);
-  size_t slash = w.find_last_of(L"\\/");
-  std::wstring base = slash == std::wstring::npos ? w : w.substr(slash + 1);
-  uintptr_t off = a - reinterpret_cast<uintptr_t>(m);
-  if (off < 0x1000) return {};  // the module base / headers: data, not a return address
-  if (m == reinterpret_cast<HMODULE>(&__ImageBase)) base = L"threshold";
-  char b[160];
-  snprintf(b, sizeof b, "%ls+%#llx", base.c_str(), (unsigned long long)off);
-  return b;
+  std::lock_guard lk(g_modules_mu);
+  for (const auto& m : g_modules)
+    if (a - m.base < m.size) {
+      if (a - m.base < 0x1000) return {};  // the module base / headers: data, not a return address
+      char b[160];
+      snprintf(b, sizeof b, "%s+%#llx", m.name.c_str(), (unsigned long long)(a - m.base));
+      return b;
+    }
+  return {};
+}
+
+// Up to `n` words of the stack at rsp: a read that would run past the stack's end fails as a whole.
+size_t read_stack(uintptr_t rsp, uintptr_t* out, size_t n) {
+  MEMORY_BASIC_INFORMATION mi{};
+  if (!VirtualQuery(reinterpret_cast<void*>(rsp), &mi, sizeof mi)) return 0;
+  size_t left = reinterpret_cast<uintptr_t>(mi.BaseAddress) + mi.RegionSize - rsp;
+  SIZE_T rd = 0;
+  ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(rsp), out, std::min(left, n * sizeof *out), &rd);
+  return rd / sizeof *out;
+}
+
+void log_stack(const char* tag, const uintptr_t* stack, size_t got, int most) {
+  for (size_t i = 0; i < got && most > 0; i++) {
+    std::string w = where(stack[i]);
+    if (w.empty()) continue;
+    TH_LOG("%s:   [rsp+%#zx] %s", tag, i * sizeof(uintptr_t), w.c_str());
+    most--;
+  }
+}
+
+LONG CALLBACK on_fault(EXCEPTION_POINTERS* e) {
+  const EXCEPTION_RECORD& r = *e->ExceptionRecord;
+  if (r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION && r.ExceptionCode != EXCEPTION_ILLEGAL_INSTRUCTION)
+    return EXCEPTION_CONTINUE_SEARCH;
+  static std::atomic<int> said{0};
+  if (said.fetch_add(1) >= 4) return EXCEPTION_CONTINUE_SEARCH;
+  const CONTEXT& c = *e->ContextRecord;
+  TH_LOG("fault: %#lx on thread %lu at %s (%#llx), %s %#llx", r.ExceptionCode, GetCurrentThreadId(), where(c.Rip).c_str(),
+         (unsigned long long)c.Rip, r.NumberParameters > 1 && r.ExceptionInformation[0] == 1 ? "writing" : "reading",
+         r.NumberParameters > 1 ? (unsigned long long)r.ExceptionInformation[1] : 0ull);
+  TH_LOG("fault: rax %#llx rbx %#llx rcx %#llx rdx %#llx rsi %#llx rdi %#llx r8 %#llx r9 %#llx r10 %#llx r11 %#llx r12 %#llx "
+         "r13 %#llx r14 %#llx r15 %#llx rbp %#llx rsp %#llx",
+         c.Rax, c.Rbx, c.Rcx, c.Rdx, c.Rsi, c.Rdi, c.R8, c.R9, c.R10, c.R11, c.R12, c.R13, c.R14, c.R15, c.Rbp, c.Rsp);
+  static uintptr_t stack[1024];
+  log_stack("fault", stack, read_stack(c.Rsp, stack, std::size(stack)), 40);
+  return EXCEPTION_CONTINUE_SEARCH;
 }
 
 void report_stall(DWORD tid, DWORD since_ms) {
+  // First, before anything that could block.
+  TH_LOG("stall: no present for %lu ms (thread %lu)", since_ms, tid);
   HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
   if (!t) {
-    TH_LOG("stall: no present for %lu ms; presenting thread %lu not accessible", since_ms, tid);
+    TH_LOG("stall: thread %lu not accessible", tid);
     return;
   }
   CONTEXT c{};
@@ -124,26 +202,18 @@ void report_stall(DWORD tid, DWORD since_ms) {
   if (SuspendThread(t) != DWORD(-1)) {
     ok = GetThreadContext(t, &c);
     if (ok) {
-      SIZE_T rd = 0;
-      ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp), stack, sizeof stack, &rd);
-      got = rd / sizeof(uintptr_t);
+      got = read_stack(c.Rsp, stack, std::size(stack));
     }
     ResumeThread(t);
   }
   CloseHandle(t);
   if (!ok) {
-    TH_LOG("stall: no present for %lu ms; could not read thread %lu", since_ms, tid);
+    TH_LOG("stall: could not read thread %lu", tid);
     return;
   }
-  TH_LOG("stall: no present for %lu ms; presenting thread %lu at rip %s (%#llx), rsp %#llx", since_ms, tid,
+  TH_LOG("stall: presenting thread %lu at rip %s (%#llx), rsp %#llx", tid,
          where(c.Rip).c_str(), (unsigned long long)c.Rip, (unsigned long long)c.Rsp);
-  int shown = 0;
-  for (size_t i = 0; i < got && shown < 24; i++) {
-    std::string w = where(stack[i]);
-    if (w.empty()) continue;
-    TH_LOG("stall:   [rsp+%#zx] %s", i * sizeof(uintptr_t), w.c_str());
-    shown++;
-  }
+  log_stack("stall", stack, got, 24);
 }
 
 void watchdog() {
@@ -172,6 +242,9 @@ bool on_present(IDXGISwapChain* sc) {
     lab_state("running", {"frame=1"});
     g_present_tid = GetCurrentThreadId();
     CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { watchdog(); return 0; }, nullptr, 0, nullptr));
+    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD {
+      for (;; Sleep(10000)) list_modules();
+    }, nullptr, 0, nullptr));
     lab_verb("stall", [](const std::vector<std::string>& a, bool& ok) -> std::string {
       g_test_stall_ms = a.empty() ? 7000 : DWORD(atoi(a[0].c_str()));
       return json_str("the next Present sleeps " + std::to_string(g_test_stall_ms.load()) + " ms");
@@ -264,6 +337,7 @@ HRESULT STDMETHODCALLTYPE hk_GetDesc1(IDXGISwapChain1* sc, DXGI_SWAP_CHAIN_DESC1
 }
 
 void hook_swapchain(IDXGISwapChain* sc) {
+  if (!first_class(g_swapchain_vt, sc, "swapchain")) return;
   o_Present = reinterpret_cast<Present_t>(hook_vtable(sc, kSwapPresent, (void*)hk_Present));
   o_ResizeBuffers =
       reinterpret_cast<ResizeBuffers_t>(hook_vtable(sc, kSwapResizeBuffers, (void*)hk_ResizeBuffers));
@@ -371,7 +445,7 @@ void present_before_resize(std::function<void(IDXGISwapChain*)> fn) {
 }
 
 void present_hook_factory(IDXGIFactory* factory) {
-  if (!factory) return;
+  if (!factory || !first_class(g_factory_vt, factory, "factory")) return;
   o_CreateSwapChain = reinterpret_cast<CreateSwapChain_t>(
       hook_vtable(factory, kFactoryCreateSwapChain, (void*)hk_CreateSwapChain));
   IDXGIFactory2* f2 = nullptr;
@@ -408,6 +482,12 @@ void* present_queue(IDXGISwapChain* sc) {
   for (auto& [s, q] : g_queues)
     if (s == sc) return q;
   return g_queues.empty() ? nullptr : g_queues.back().second;
+}
+
+// see present.h
+void present_log_faults() {
+  static std::atomic<bool> on{false};
+  if (!on.exchange(true)) AddVectoredExceptionHandler(0, on_fault);
 }
 
 }  // namespace th

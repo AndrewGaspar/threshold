@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Aberrant's step 3 on rayblaster: walk up stereo.stage and stop at the first bad one.
+#   step3 STEP            DRY=1 prints the lab commands instead of running them. Only after the coordinator's GO.
+#   pre     read-only checks: nobody plays, no recent Xid, which DLL
+#   make    create the instance if need be, give it this build, up (says how many save files it has)
+#   saves   copy the person's saves into the instance, only if it has none (they allowed copies in the lab)
+#   watch   run it in the background: an Xid/NVRM line, the person's game or a stall takes OUR instance down
+#   launch  everything off        shot N   a screenshot        key K    one key, after looking at a screenshot
+#   stall   hold one Present for 7 s and check that the log says so
+#   walk    in the world, standing still, HUD visible: stages 0 and a to e, each checked; stops at the first bad one
+#   try S   one stage             off      3D off again, compared with the start
+#   down    stop, fetch the log, down
+# Screenshots and logs go to build/lab/step3 (never into the repo).
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/common.sh"
+halves() {  # FILE: difference of its halves, and of each half and the squeezed start picture (left part: HUD and moving prop are elsewhere)
+  local t; t=$(mktemp -d)
+  magick "$1" -crop 960x1080+0+0 +repage "$t/l.png"; magick "$1" -crop 960x1080+960+0 +repage "$t/r.png"
+  magick "$OUT/start.png" -resize '960x1080!' "$t/s.png"
+  for f in l r s; do magick "$t/$f.png" -crop 360x540+20+270 +repage "$t/c$f.png"; done
+  echo "$(diff_of "$t/l.png" "$t/r.png") $(diff_of "$t/cl.png" "$t/cs.png") $(diff_of "$t/cr.png" "$t/cs.png")"
+  rm -rf "$t"
+}
+bad() {
+  echo "STAGE $1 BAD: $2"
+  log >"$OUT/bad-$1.log"; grep -aE 'fault:|stall:|stereo:' "$OUT/bad-$1.log" | tail -40
+  if S "pgrep -f '[C]ONTROLResonant.exe' >/dev/null"; then
+    L set $I "${INI}mode=off" --wait; echo "3D is off, the game process still runs. Look at $OUT, then: $0 down"
+  else echo "the game is gone (a crash, not a hang). Look at $OUT, then: $0 down"; fi
+  exit 1
+}
+counters() {  # STAGE BEFORE AFTER CALLS_BEFORE CALLS: what the mod counted in between is what this stage should do
+  python3 -I - "$@" <<'PY'
+import json, re, sys
+st, b, a, c0, c = sys.argv[1], *(json.load(open(f)) for f in sys.argv[2:6])
+b, a = b["pair"], a["pair"]
+d = lambda k: a[k] - b[k]
+n, drawn, bad = d("pairs"), sum(a["drawn"].values()) - sum(b["drawn"].values()), []
+need = lambda ok, what: ok or bad.append(what)
+near = lambda x, want: abs(x - want) <= max(4, want * .02)
+need(a["hooked"] and a["stage"] == st, f"not in stage {st}")
+need(not a["stopped"] and not a["why"], f"no 3D: {a['why'] or 'stopped'}")
+if st == "0":  # one call as the game makes it, hooks in place
+    need(n == 0 and d("single") > 20, f"{n} pairs, {d('single')} single updates")
+    print(f"  {d('single')} updates, one call each")
+    if bad: print("  " + "; ".join(bad)); sys.exit(1)
+    sys.exit(0)
+need(n > 20, f"only {n} pairs")
+need(d("single") <= 2, f"{d('single')} updates without a pair")
+need(near(d("fences_held"), n), f"{d('fences_held')} frame fences held for {n} pairs")
+if st >= "e": need(d("effects_lost") == 0, f"effects lists not as expected {d('effects_lost')} times"); print(f"  effects repeated for {d('effects_repeated')} pairs")
+if st == "a": need(drawn == 0 and d("clears_skipped") == 0, "output was touched")
+else: need(near(drawn, 2 * n) and near(d("clears_skipped"), n), f"{drawn} draws, {d('clears_skipped')} clears skipped for {n} pairs")
+need(near(d("stores_skipped"), 2 * n) if st >= "d" else d("stores_skipped") == 0, f"{d('stores_skipped')} transform stores skipped for {n} pairs")
+need(d("restarts") <= (1 if st >= "d" else 0), f"histories restarted {d('restarts')} times")
+need(d("ui_skipped") > .9 * n and near(d("ui_painted"), d("ui_skipped")), f"UI painted {d('ui_painted')}, skipped {d('ui_skipped')} for {n} pairs")
+order = r"a:F\[w.\]\(E\(\)\) F\[w.\]\(E\(\)\) P\(D\)$"
+orders = {k: v - c0["orders"].get(k, 0) for k, v in c["orders"].items()}  # the verb counts since the trace went on
+got = max(orders, key=orders.get) if orders else "none"
+need(re.match(order, got), f"order {got}")
+print(f"  {n} pairs, longest calls {a['longest_ms']} ms, drawn {a['drawn']}, order {got}")
+if bad: print("  " + "; ".join(bad)); sys.exit(1)
+PY
+}
+toggle() {  # STAGE: 3D off for 4 s and on for 4 s, five times: the game must go on presenting
+  local i n0 n1
+  for i in 1 2 3 4 5; do
+    L set $I "${INI}mode=off" --wait >/dev/null; sleep 4; L set $I "${INI}mode=sbs" --wait >/dev/null; sleep 2
+    n0=$(L call $I stereo | python3 -I -c 'import json,sys;print(json.load(sys.stdin)["pair"]["pairs"])'); sleep 2
+    n1=$(L call $I stereo | python3 -I -c 'import json,sys;print(json.load(sys.stdin)["pair"]["pairs"])')
+    [[ $(stalls) -le $(expected_stalls) ]] || abort "stage $1: hung after switching 3D ($i)"
+    [[ -n $n1 && $n1 -gt $n0 ]] || bad "$1" "no pairs after switching 3D off and on ($i)"
+  done 2>/dev/null
+  echo "  3D off and on five times: fine"
+}
+try() {
+  local s=$1 o=$OUT/$1 l r a b
+  ready
+  conf '[stereo]mode=sbs' "[stereo]stage=$s" || bad "$s" "the config wasn't read"
+  sleep 4
+  [[ -z ${DRY:-} ]] || return 0
+  L call $I stereo >"$o.before.json" && L call $I calls >"$o.calls0.json" && sleep 3 && L call $I stereo >"$o.after.json" && L call $I calls >"$o.calls.json" ||
+    { [[ $(stalls) -gt $(expected_stalls) ]] && abort "stage $s: the game stopped presenting"; bad "$s" "the mod doesn't answer"; }
+  [[ $(stalls) -le $(expected_stalls) ]] || abort "stage $s: the game stopped presenting"
+  L shot $I "$o.png" --settle 1 || bad "$s" "no screenshot"
+  counters "$s" "$o.before.json" "$o.after.json" "$o.calls0.json" "$o.calls.json" || bad "$s" "see above"
+  if [[ $s == 0 || $s == a ]]; then
+    a=$(diff_of "$OUT/start.png" "$o.png"); echo "  against the start: $a (histories reset: noise is expected)"
+    awk -v a="$a" 'BEGIN{exit !(a!="" && a<.12)}' || bad "$s" "the picture changed too much"
+  else
+    read -r l a b < <(halves "$o.png"); echo "  left against right $l; each half against the start $a $b"
+    awk -v a="$a" -v b="$b" 'BEGIN{exit !(a!="" && b!="" && a<.09 && b<.09)}' || bad "$s" "a half isn't the squeezed picture"
+    case $s in
+    b) echo "$l" >"$OUT/same"; awk -v l="$l" 'BEGIN{exit !(l<.02)}' || bad b "the halves differ" ;;
+    *) awk -v l="$l" -v s="$(cat "$OUT/same" 2>/dev/null || echo 0)" 'BEGIN{exit !(l>s*1.5)}' || bad "$s" "the halves are the same picture" ;;
+    esac
+  fi
+  if [[ $s == a || $s == e ]]; then toggle "$s"; fi
+  if [[ $s > b ]]; then  # histories in motion: turn right and back, a picture in the middle of each turn
+    L mouse $I 500 0 --steps 100 & sleep .4; L shot $I "$o.turn.png"; wait $!
+    L mouse $I -500 0 --steps 100 & sleep .4; L shot $I "$o.back.png"; wait $!
+  fi
+  echo "STAGE $s ok by the numbers; now look at $o*.png"
+}
+
+case ${1:-} in
+pre)
+  person_plays && { echo "a game of the person's is running: don't start"; exit 1; }
+  quiver --machine $H lab host | head -4; quiver --machine $H lab list | awk '/ up /'
+  S 'pgrep -x steam >/dev/null && echo steam runs'; kernel "$(($(date +%s) - 7200))"
+  (cd "$W" && git status --short && git log --oneline -1 && sha256sum build/resonant/mod/dxgi.dll) ;;
+make)
+  person_plays && exit 1
+  rm -f "$OUT/ABORT" "$OUT/stalls" "$OUT/same"
+  quiver --machine $H lab list | grep -qw "$I" ||
+    L create steam:3669870 --name $I --display 1920x1080@60 --exe CONTROLResonant.exe --proton GE-Proton11-12-hypxr-aw2 || exit 1
+  L edit $I net=quiver-only "mod_dir=$W/build/resonant/mod" log_file=run:aberrant.log \
+    'reload_pattern=config (loaded|reloaded)' 'dll.dxgi=n,b' env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC=1 || exit 1
+  L up $I || exit 1
+  S "ls $R/lab/steam/remote 2>/dev/null | wc -l" | sed 's/^/save files in the instance: /' ;;
+saves)
+  ready
+  S "set -e; to=$R/lab/steam/remote; [ -z \"\$(ls \$to 2>/dev/null)\" ] || { echo already there; exit 0; }
+     set -- .local/share/Steam/userdata/*/3669870/remote; [ \$# -eq 1 ] && [ -d \"\$1\" ] || { echo not one save folder; exit 1; }
+     mkdir -p \$to; cp --reflink=auto --preserve=timestamps \"\$1\"/* \$to/; ls \$to | wc -l" ;;
+watch)
+  T0=$(ssh $H date +%s)
+  while sleep 4; do
+    [[ ! -f $OUT/ABORT ]] || exit 1
+    x=$(kernel "$T0"); [[ -z $x ]] || abort "$x"
+    g=$(person_plays) && abort "the person started: $g"
+    [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"
+  done ;;
+launch)
+  ready; person_plays && exit 1
+  L edit $I net=quiver-only
+  L launch $I ${MOD:+--mod "$MOD"} --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  conf '[stereo]mode=off' '[trace]enabled=1'
+  L shot $I "$OUT/launch.png" --settle 2; log | head -30
+  S "grep -hE 'm_eRT|m_ePT|DLSSRR|FGMode|SSAAMethod|OutputRes' $R/prefix/drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant/renderer.ini" ;;
+shot) ready; L shot $I "$OUT/${2:?name}.png" --settle 1 ;;
+key) ready; L key $I "${2:?key}" ;;
+stall)
+  ready; echo $(($(stalls) + 1)) >"$OUT/stalls"
+  L call $I stall 7000; sleep 11; log | grep 'stall:' | tee "$OUT/stall.log" | head -12
+  grep -q 'presenting thread .* at rip [^ ]*+0x' "$OUT/stall.log" && grep -q 'presenting again' "$OUT/stall.log" ||
+    { echo "the stall report is incomplete"; exit 1; } ;;
+walk)
+  ready; L set $I "${INI}mode=off" "${INI}separation=32.5" "${INI}convergence=4" --wait
+  L shot $I "$OUT/start.png" --settle 2
+  for s in 0 a b c d e; do try $s; done
+  "$0" off ;;
+try) try "${2:?stage}" ;;
+off)
+  ready; conf '[stereo]mode=off'; L shot $I "$OUT/off.png" --settle 2
+  echo "off against the start: $(diff_of "$OUT/start.png" "$OUT/off.png")"; log | grep -E 'stereo: (no 3D|the second|a present)|stall:' ;;
+down)
+  log >"$OUT/final.log"; L kill $I; L down $I
+  kernel "$(($(date +%s) - 3600))" ;;
+*) sed -n 2,14p "$0"; exit 2 ;;
+esac

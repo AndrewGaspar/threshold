@@ -1,0 +1,100 @@
+#pragma once
+// CONTROL Resonant's build 27132321: where things are, and how to check it before touching them.
+// steam:3669870, exe sha256 b8993da5edbc77d379a90e2c557d55b0dcf926d40a5086aaee9a9023af770180.
+// All addresses are RVAs; how each was found is in feasibility.md.
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+#include "core/module.h"
+#include "stereo_common/view.h"
+
+namespace aberrant {
+
+// A function, with the bytes it must start with before it is hooked or called.
+struct Target {
+  const char* name;
+  uintptr_t rva;
+  const char* sig;
+};
+bool target_ok(const Target& t);  // logs a mismatch
+bool target_hook(const Target& t, void* detour, void** original);
+
+template <typename F>
+F target_fn(const Target& t) {
+  return reinterpret_cast<F>(th::game_image().at(t.rva));
+}
+template <typename T>
+T global(uintptr_t rva) {
+  T v;
+  memcpy(&v, reinterpret_cast<const void*>(th::game_image().at(rva)), sizeof v);
+  return v;
+}
+template <typename T>
+void set_global(uintptr_t rva, T v) {
+  memcpy(reinterpret_cast<void*>(th::game_image().at(rva)), &v, sizeof v);
+}
+
+constexpr uintptr_t kViewVtable = 0x49d6460;    // m::View
+constexpr uintptr_t kCutFlag = 0x6172561;       // u8: camera cut, temporal history is reset; end clears it
+constexpr uintptr_t kRenderThread = 0x5cfa230;  // u32: the engine's id of its renderer thread
+constexpr uintptr_t kBackBufferSize = 0x6172538, kOutputSize = 0x6172540, kRenderSize = 0x6172548;  // u32 x2
+constexpr uintptr_t kUpscaler = 0x6117cd4;      // i32: 0 none, 1 TAA, 2 DLSS, 3 and 4 the other vendors'
+constexpr uintptr_t kSlFlags = 0x5cd49f0;       // u8 x8: DLSS, Reflex, PCL, DLSS-G, ?, ?, RR, RR in use
+constexpr uintptr_t kSlViewport = 0x5cd49d0;    // u32: value of the one Streamline viewport handle
+constexpr uintptr_t kFgActive = 0x5cd4a24;      // u32: frame generation on when not 0
+constexpr uintptr_t kFgCount = 0x611a228;       // u32: DLSS frames per rendered one the settings ask for, 0 = off
+constexpr uintptr_t kFgDynamic = 0x611975a;     // u8: that count is "dynamic" (6)
+constexpr uintptr_t kRayTracing = 0x61190f3;    // u8: any ray tracing this frame (set by begin)
+constexpr uintptr_t kPathTracing = 0x6119109;   // u8: path tracing this frame (set by begin)
+constexpr uintptr_t kGraphKept = 0x6119610;     // {pointer, u32 count, u32 capacity}: textures the graph keeps
+
+// Made or raised once per update and used up by the first render (feasibility.md section 13).
+constexpr uintptr_t kFrameBuffer = 0x6172618;   // pointer: begin's per-frame constants; renderFrame's tail clears it
+constexpr uintptr_t kSceneReset = 0x611975b;    // u8: set by begin, cleared by the scene and HUD pass
+constexpr uintptr_t kHistoryReset = 0x611975d;  // u8: settings changed; renderFrame's tail clears it
+constexpr uintptr_t kFrameFences = 0x5ed7390;   // {FrameFence*, u32 count, u32 capacity}: frames the GPU works on
+constexpr uintptr_t kFrameNumber = 0x5ed7400;   // u32: one per update
+struct FrameFence {  // when the fence is done, everything allocated under the frame's number is freed
+  uint64_t frame;
+  uint8_t fence[16];
+};
+
+// RendererInterface
+constexpr size_t kSelfEffects = 0xe8;    // GfxGraphEngine*
+constexpr size_t kSelfSsao = 0x108;      // rend::SSAO*
+constexpr size_t kSelfJitter = 0x498;    // f32 x2: the last jitter, the next frame's previous one
+constexpr size_t kSelfView = 0x580;      // rend::View*
+constexpr size_t kSelfDlssFg = 0x61c;    // u32: DLSS frame generation of the applied settings, 0 = off
+constexpr size_t kSelfFsrFg = 0x620;     // u32: the same for FSR's
+constexpr size_t kSelfCulling = 0xc8;    // per-view culling results
+constexpr size_t kViewPrevious = 0x3b0;  // in rend::View: two matrices and, at +0x490, a valid byte
+constexpr size_t kViewPreviousSize = 0x491 - kViewPrevious;
+constexpr size_t kSsaoHistory = 0x148;  // in rend::SSAO: two pairs of textures, indexed by the frame number's last bit
+// Histories the engine keeps in objects of its own rather than in the graph (feasibility.md section 14):
+// `bytes` at `at` in the object the renderer points to at `object`. A null texture is one it makes anew.
+struct History {
+  size_t object, at, bytes;
+};
+constexpr History kHistories[] = {
+    {0x168, 0x20, 0x2d0},          // rend::SSAA (TAA): three frames by frame number, each a view and,
+    {0x168, 0x20 + 0x2d8, 0x2d0},  // after it, the picture's texture; the views' vtables stay
+    {0x168, 0x20 + 0x5b0, 0x2d0},
+    {0x110, 0x10, 0x08},  // VolumetricLight: the last blurred picture
+    {0x110, 0x38, 0x30},  //   and the camera it was made with
+    {0x1b0, 0x00, 0x20},  // ViewVolumeLighting: the four filtered volumes the next frame blends with
+    {0x1b0, 0x81, 0x01},  //   and whether they hold anything
+};
+// In GfxGraphEngine: {pointer, u32 count, u32 capacity} of command pointers, filled by the update's
+// messages, emptied by the first render: all commands, those that draw in a pass, particle draws.
+constexpr size_t kEffectLists[] = {0x28, 0x38, 0x48};
+constexpr size_t kParticleCount = 0x648;  // u32 in a particle command: recording it appends up to here
+
+// RenderFrameOptions: 0x2e8 bytes, copied by value into the renderer thread's packet.
+constexpr size_t kOptionsSize = 0x2e8;
+constexpr size_t kOptWorld = 8, kOptHud = 9, kOptView = 0x10;
+// m::View inside it.
+constexpr th::stereo_common::MViewLayout kView{0x08, 0x68, 0xc8, 0x148, 0x1c8, 0x248, 0x2d0};
+static_assert(kOptView + kView.size <= kOptionsSize);
+
+}  // namespace aberrant
