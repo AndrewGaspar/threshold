@@ -761,7 +761,7 @@ against 1.57 in play; session log), so at 32.5 mm the close-up is about 36 % (co
   image is lowered until it fits. The screen plane stays where it is.
 - **Near depth**: 18 rows x 60 samples of the left eye's linear depth, read back without waiting (2 frames
   old in the lab).
-- **Cuts** (the engine's flag renderer+0x802923, or a jump of the camera or zoom): the separation is
+- **Cuts** (the engine's flag renderer+0x802923, or a jump of the camera or zoom beyond what a slow frame explains): the separation is
   what a surface at 0.5 m would allow until the new shot is measured, then the measured value at once. Such a
   step is flagged to the engine as a camera cut; without that it was one frame of motion blur, opposite
   in each eye (captured). Otherwise it eases: down 0.1 s, up 0.5 s after 0.4 s with room for it.

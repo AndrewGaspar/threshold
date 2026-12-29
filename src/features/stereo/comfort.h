@@ -36,8 +36,10 @@ struct Settings {
   double tau_up = 0.50;       // s: easing back
   double up_margin = 1.08;    // more separation only when there is room for this factor ...
   double up_hold = 0.40;      // ... for this long (s)
-  double jump_m = 1.5;        // a camera moving this far in one frame is a cut
-  double jump_zoom = 1.25;    // so is a projection scale changing by this factor
+  double jump_m = 1.5;        // a camera moving this far in one frame is a cut ...
+  double jump_speed = 25;     // ... plus this (m/s) for the time the frame took: a hitch is not a cut
+  double jump_zoom = 1.25;    // so is a projection scale changing by this factor ...
+  double jump_zoom_rate = 2;  // ... plus this per second of the frame
   int stale = 45;             // frames without a measurement before the limit lets go
 };
 
@@ -161,7 +163,9 @@ class Limiter {
     double d = 0;
     for (int i = 0; i < 3; i++) d += (f.pos[i] - last_.pos[i]) * (f.pos[i] - last_.pos[i]);
     double q = last_.m00 > 0 && f.m00 > 0 ? f.m00 / last_.m00 : 1;
-    return d > s.jump_m * s.jump_m || q > s.jump_zoom || q < 1 / s.jump_zoom;
+    double dt = std::clamp(f.dt, 0.0, 0.5);
+    double reach = s.jump_m + s.jump_speed * dt, zoom = s.jump_zoom + s.jump_zoom_rate * dt;
+    return d > reach * reach || q > zoom || q < 1 / zoom;
   }
   // Off: the setting as it is; turned on again it starts like a new shot.
   void reset() {
