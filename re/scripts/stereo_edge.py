@@ -6,9 +6,8 @@
   stereo_edge.py tiles A.raw A2.raw B.raw OUT.png
                                        per eye, 32 px tiles, 48 px off the edges: A against its repeat (noise) and
                                        against B, with the worst tiles; OUT: |A - B| x 8, both eyes
-  stereo_edge.py edge REF.raw T1.raw [T2.raw]
-                                       the outer 24 px of each eye against the same content inside the picture
-                                       of a camera turned a little, next to a band 48 px further in
+  stereo_edge.py cull OFF.raw OFF2.raw ON.raw
+                                       each eye's inner 160 px with cull_widen 0, 0 again and 1: what culling dropped
   stereo_edge.py motion DIR A A2 B     `stereo pan` runs A, A2 (repeat), B in DIR (pan_TAG_NN.raw, _held.raw): image
                                        by image difference, image to image change (shimmer), last moving image
                                        against the held one at the same yaw (ghosting, blur)
@@ -22,9 +21,15 @@ import numpy as np
 from stereo_sbs import raw_load
 
 
+MASK = False
+
+
 def eyes(path):
     a = np.clip(raw_load(path)[0][..., :3].astype(np.float64).mean(-1), 0, 1) * 255
     w = a.shape[1] // 2
+    if MASK:  # DLSS's own debug text (its indicator is on in the lab), bottom left: drawn into the eye image
+        for e in (0, 1):
+            a[int(a.shape[0] * .88):, e * w:e * w + int(w * .36)] = 0
     return a[:, :w], a[:, w:2 * w]
 
 
@@ -60,32 +65,15 @@ def tiles(pa, pa2, pb, out):
     Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).save(out)
 
 
-def edge(ref, turned):
-    R, T = eyes(ref), [eyes(t) for t in turned]
-    w, n, rows = R[0].shape[1], 24, 60
-    for e in (0, 1):
-        for side in ("left", "right"):
-            res = []
-            for off in (0, 48):  # the edge band, then one further in
-                x = off if side == "left" else w - n - off
-                a = R[e][:, x:x + n]
-                best = None
-                for t in T:
-                    for s in range(-320, 321):
-                        # the match must lie well inside the turned picture
-                        if x + s < 100 or x + s + n > w - 100:
-                            continue
-                        d = np.abs(a - t[e][:, x + s:x + s + n]).mean(1)
-                        h = len(d) // rows * rows
-                        c = d[:h].reshape(-1, rows).mean(1)
-                        if best is None or d.mean() < best[0]:
-                            best = (d.mean(), c.max(), s)
-                res.append(best)
-            if None in res:
-                print("LR"[e], side, "edge: no turned picture has it inside")
-                continue
-            print("LR"[e], "%-5s edge" % side, "(outer)" if (e == 0) == (side == "left") else "(inner)",
-                  "band %.2f (worst 60 rows %.2f, moved %+d); 48 px in %.2f (%.2f)" % (*res[0], *res[1][:2]))
+def cull(off, off2, on):
+    for n, a, b, c in zip("LR", eyes(off), eyes(off2), eyes(on)):
+        w = a.shape[1]
+        m = slice(w - 160, w) if n == "L" else slice(0, 160)
+        blocks = lambda d: d[:d.shape[0] // 20 * 20, m].reshape(-1, 20, 8, 20).mean((1, 3))
+        x, k = blocks(np.abs(a - c)), blocks(np.abs(a - b))
+        r, q = np.unravel_index(np.argmax(x - k), x.shape)
+        print(n, "inner 160 px: off-on %.2f, off-off %.2f; worst 20 px block at (%d,%d) %.1f, off-off %.1f" %
+              (x.mean(), k.mean(), m.start + q * 20, r * 20, x[r, q], k[r, q]))
 
 
 def motion(d, tags):
@@ -108,13 +96,15 @@ def motion(d, tags):
 
 def main():
     v = sys.argv[1:]
-    need = {"band": 2, "diff": 3, "tiles": 5, "edge": 3, "motion": 5}
+    need = {"band": 2, "diff": 3, "tiles": 5, "cull": 4, "motion": 5}
     if not v or len(v) < need.get(v[0], 99):
         sys.exit(__doc__)
+    global MASK
+    MASK = v[0] != "band"
     if v[0] == "tiles":
         return tiles(*v[1:5])
-    if v[0] == "edge":
-        return edge(v[1], v[2:4])
+    if v[0] == "cull":
+        return cull(*v[1:4])
     if v[0] == "motion":
         return motion(v[1], v[2:5])
     if sys.argv[1] == "band":

@@ -1279,6 +1279,40 @@ void dejitter_start() {
     TH_LOG("stereo: depth upscale not matched: depth of field edges shifted in each eye with frame generation");
 }
 
+// Culling. The engine culls for the centre camera; with convergence in the projection each eye sees
+// `separation * m00 / convergence` (NDC) further at its inner edge, where small things would be missing until
+// they reach the centre's picture. The culling query's own view is made that much wider.
+std::atomic<bool> g_cull_widen{true};  // stereo.cull_widen (dev, live)
+std::atomic<uint64_t> g_n_cull_wide{0};
+SetM43_t g_rendSetViewToClip, g_rendSetViewToWorld;
+using LaunchQuery_t = void(__fastcall*)(void* vis, void* view, void* sun, bool now);
+LaunchQuery_t o_launchQuery;
+void __fastcall hk_launchQuery(void* vis, void* view, void* sun, bool now) {
+  Params p = params();
+  if (view && p.mode != Mode::Off && p.convergence_m > 0 && !p.conv_shift && g_cull_widen.load(std::memory_order_relaxed)) {
+    double c[16], w[12];
+    memcpy(c, static_cast<uint8_t*>(view) + kViewM + kMViewToClip, sizeof c);
+    memcpy(w, static_cast<uint8_t*>(view) + kViewM + kMViewToWorld, sizeof w);
+    // The user's separation: the close-up limit only lowers it.
+    double ndc = c[0] > 0.05 && c[0] < 50 ? p.separation_mm / 1000.0 * c[0] / p.convergence_m : 0;
+    if (ndc > 0 && ndc < 1) {
+      c[0] /= 1 + ndc;
+      g_rendSetViewToClip(view, c);
+      g_rendSetViewToWorld(view, w);  // as the callers do, after the projection
+      g_n_cull_wide++;
+    }
+  }
+  o_launchQuery(vis, view, sun, now);
+}
+void cull_start() {
+  void* f = module_export(kRenderer, kExpLaunchQuery, "stereo");
+  g_rendSetViewToClip = reinterpret_cast<SetM43_t>(module_export(kRenderer, kExpRendSetViewToClip, "stereo"));
+  g_rendSetViewToWorld = reinterpret_cast<SetM43_t>(module_export(kRenderer, kExpRendSetViewToWorld, "stereo"));
+  if (!f || !g_rendSetViewToClip || !g_rendSetViewToWorld || !sig_match(f, kSigLaunchQuery) ||
+      !hook_fn(f, (void*)hk_launchQuery, (void**)&o_launchQuery, "culling query (stereo: both eyes' inner edges)"))
+    TH_LOG("stereo: culling query not matched: small things can be missing at each eye's inner edge");
+}
+
 // The close-up limit (comfort.h): the separation this frame renders with. The near depth comes from
 // rows of the left eye's linear depth, requested at Present (comfort_present) and read when the
 // GPU is done with them, usually one or two frames later.
@@ -1839,7 +1873,7 @@ std::string status_json() {
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
            "\"cinematic\":%s,\"cinematic_why\":%d,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
            "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu,\"share\":%s,\"drawn\":[%llu,%llu],\"one_eye\":%llu,\"early\":%llu},"
-           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d,\"taa\":%llu,\"taa_odd\":%llu}}",
+           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d,\"taa\":%llu,\"taa_odd\":%llu},\"cull_wide\":%llu}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
            g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_cine_why.load(), g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
            (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_snap.load(), (unsigned long long)g_n_depth_read.load(),
@@ -1853,7 +1887,7 @@ std::string status_json() {
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
            (unsigned long long)g_n_dejitter_odd.load(), (unsigned long long)g_n_upscale.load(),
            g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1, (unsigned long long)g_n_taa_dejitter.load(),
-           (unsigned long long)g_n_taa_odd.load());
+           (unsigned long long)g_n_taa_odd.load(), (unsigned long long)g_n_cull_wide.load());
   std::string s = b;
   if (!s.empty() && s.back() == '}') s.pop_back(), s += cb;
   return s;
@@ -1992,6 +2026,8 @@ void stereo_register() {
       g_p.max_crossed = v.empty() ? Params().max_crossed : atof(v.c_str());
     } else if (id == "stereo.near_poll_ms") {
       g_near_poll_ms = v.empty() ? 100 : atof(v.c_str());
+    } else if (id == "stereo.cull_widen") {
+      g_cull_widen = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.depth_dejitter") {
       g_depth_dejitter = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.swap_eyes") {
@@ -2160,6 +2196,7 @@ void stereo_start() {
   }
   eyestate_start(g_rimg);
   dejitter_start();
+  cull_start();
   cinematic_start();
   g_dlss_on = reinterpret_cast<const bool*>(module_export(kRenderer, kExpDLSSEnabled, "stereo"));
   if (g_pack.load() != 0) {

@@ -6,8 +6,9 @@
 #   lobby, frozen in Photo Mode: the band at three settings; the whole picture tile by tile (depth of field, shadows,
 #   reflections) against main's way and against a repeat; a synthetic pan over consecutive images (ghosting,
 #   shimmer); the close-up limit's near depth and separation. depth_dejitter = 0 is the control that must stand out.
-#   lobby and quarry, live: each eye's outer columns against the same content seen further inside after a small
-#   real turn (culling, shadows, reflections at the picture's edges).
+#   lobby and quarry: what culling drops at the inner edges (cull_widen 0 against 1; convergence 0.5 exaggerates it).
+# In parts, looking at the pictures in between: STEP=start launches, saves the copies and leaves the game up; then
+# STEP=run PHASE=... for photo-on frozen-on cull dlss-off photo-off frozen-off quarry end.
 # Refuses to start while the person plays or the instance is up. A person looks at the pictures.
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../.."
@@ -19,9 +20,12 @@ q() { quiver lab "$@"; }
 no() { echo "edge-band: $*" >&2; exit 3; }
 idle() { q limits | grep '^now:' | grep -q 'none of your games is running'; }
 idle || no "the person is playing (or no answer)"
+STEP=${STEP:-all}
+if [[ $STEP != run ]]; then
 q list | grep "^$N " | grep -q ' down ' || no "$N is not down"
 [[ -e $O ]] && no "$O exists: move it away"
 mkdir -p "$O/keep" && cp "$I/install/renderer.ini" "$O/keep/" && cp -r "$V" "$O/keep/Saves" || no "no backup"
+fi
 restore() {
   trap - EXIT
   timeout 90 quiver lab down "$N" | tail -1
@@ -32,10 +36,13 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM
 
+if [[ $STEP != run ]]; then
 tools/lab/moddir "$O/mod" fg.enabled=0 stereo.mode=sbs stereo.output=hsbs stereo.max_crossed=0 || exit 1
 timeout 180 quiver lab up "$N" | tail -1
 timeout 400 tools/lab/continue "$N" --mod "$O/mod" >"$O/continue.txt" 2>&1 || { tail -5 "$O/continue.txt"; exit 1; }
 sleep 8
+fi
+[[ $STEP == start ]] && { trap - EXIT; exit 0; }
 R=$(ls -d "$I"/lab/runs/r* | sort -V | tail -1)
 grep -E 'TAA resolve|depth upscale not matched' "$R/threshold.log" | cut -c1-160
 
@@ -48,11 +55,13 @@ grab() { call grab sbs 0 "$1" >/dev/null; sleep 2; mv "$(ls -t "$R"/stereo_*_"$1
 key() { q key "$N" "$@" >/dev/null; sleep 1.5; }
 shot() { q shot "$N" "$O/$1.png" --settle 1 | tail -1; }
 where_() { q where "$N" 2>/dev/null | grep -q "$1"; }
-world() { for _ in 1 2 3 4 5; do where_ '"control":true' && return 0; key Escape; sleep 3; done; shot lost; echo "not back in the world: see $O/lost.png"; exit 1; }
-photo() {  # freeze the world, UI hidden; pairs still being drawn while the player has no control
-  world; key Escape; key Down Down Return; sleep 3; key t; sleep 8
+world() { for _ in 1 2 3 4 5; do where_ '"menu":false' && return 0; key Escape; sleep 3; done; shot lost; echo "not back in the world: see $O/lost.png"; exit 1; }
+photo() {  # Photo Mode freezes the world and keeps rendering it: focus on Jesse (2 m), f/1.4, its UI hidden
+  world; key Escape; key Down Down Return; sleep 3
+  key Down; key Down; key Left --hold 1200; key Right --hold 400; key Down; key Left --hold 3000; key Right --hold 250
+  sleep 1; shot "photo-$1-set"; key t; sleep 8
   local a b; a=$(field 's["pairs"]'); sleep 1; b=$(field 's["pairs"]')
-  shot "photo-$1"; (( b > a )) && ! where_ '"control":true' || { echo "not in Photo Mode: see $O/photo-$1.png"; exit 1; }
+  shot "photo-$1"; (( b > a )) && where_ '"menu":true' || { echo "not in Photo Mode: see $O/photo-$1.png"; exit 1; }
 }
 # Main's way rounds the shift to whole pixels: a screen distance that makes it exactly N px per eye, so that both
 # ways put everything in the same place.
@@ -60,7 +69,7 @@ exact() { field "'convergence=%.5f' % (s['separation_mm'] / 1000 * s['m00'] * 19
 pan() { call pan 0.2 8 8 "$1" >/dev/null; for _ in $(seq 60); do sleep 1; [[ -f $R/pan_$1_held.raw ]] && break; done; sleep 1.5; mv "$R"/pan_"$1"_*.raw "$O/" || echo "pan $1: no captures"; }
 near() { for _ in 1 2 3 4; do field '"  shift %s: near %s m, separation %s mm, crossed %s %%" % (s["shift"], s["comfort"]["near_m"], s["comfort"]["separation_mm"], s["comfort"]["crossed_pct"])'; sleep .5; done; }
 frozen() {  # on | off: DLSS
-  echo "== DLSS $1, lobby, Photo Mode"; photo "$1"
+  echo "== DLSS $1, lobby, Photo Mode"
   set_ separation=32.5 depth_dejitter=1 convergence_shift=1 "$(exact 16)"
   st; grab "$1-main"; grab "$1-main2"; pan "$1-main"; pan "$1-main2"
   set_ convergence_shift=0; sleep 3; st; grab "$1-new"; pan "$1-new"; shot "$1-new"
@@ -70,32 +79,41 @@ frozen() {  # on | off: DLSS
   echo "motion:"; $P motion "$O" "$1-main" "$1-main2" "$1-new"
   set_ depth_dejitter=0; sleep 3; grab "$1-control"; set_ depth_dejitter=1
   echo "control, uncorrected (must stand out):"; $P tiles "$O/$1-main.raw" "$O/$1-main2.raw" "$O/$1-control.raw" "$O/$1-control-diff.png"
-  echo "close-up limit: 100 % (never reached), then 1 %:"
-  for m in 100 1; do for c in 1 0; do set_ max_crossed=$m convergence_shift=$c; sleep 3; echo " max_crossed $m convergence_shift $c"; near; done; done
+  echo "close-up limit: 100 % (never reached), then 0.2 %:"
+  for m in 100 0.2; do for c in 1 0; do set_ max_crossed=$m convergence_shift=$c; sleep 3; echo " max_crossed $m convergence_shift $c"; near; done; done
   set_ max_crossed=0
   for v in "convergence=2 separation=32.5" "convergence=4 separation=65"; do for c in 1 0; do
     set_ $v convergence_shift=$c; st; grab "$1-w"; $P band "$O/$1-w.raw"; done; done
-  set_ separation=32.5 convergence=4; world
+  set_ separation=32.5 convergence=4
 }
-edges() {  # PLACE YAW DLSS: the real camera, turned 8 degrees each way
-  echo "== DLSS $3, $1: outer columns"
-  for c in 1 0; do
-    set_ convergence_shift=$c
-    for d in 0 8 -8; do q turn "$N" "$(awk "BEGIN{print $2 + $d}")" 0 >/dev/null; sleep 2; grab "$3-$1-$c$d"; done
-    echo " convergence_shift $c"; $P edge "$O/$3-$1-$c""0.raw" "$O/$3-$1-$c""8.raw" "$O/$3-$1-$c""-8.raw"
+cull() {  # PLACE, in Photo Mode: what the centre camera's culling drops at the inner edges, and with it widened
+  echo "== culling, $1"
+  local c w
+  for c in 0.5 4; do
+    set_ convergence_shift=0 convergence=$c
+    for w in 0 0b 1; do set_ cull_widen=${w%b}; sleep 3; grab "$1-cull$c-$w"; done
+    echo " convergence $c:"; $P cull "$O/$1-cull$c-0.raw" "$O/$1-cull$c-0b.raw" "$O/$1-cull$c-1.raw"
   done
 }
-yaw() { q where "$N" | python3 -c 'import json,sys; print(json.load(sys.stdin)["camera"]["yaw"])'; }
 dlss_off() {
   world; key Escape; key Down; key Return; key e; key e; key e; key Left; key Down; key Down; key Down; key Return
   shot menu; world; sleep 5
   [[ $(field 's["eyestate"]["dlss"]["on"]') == False ]] || { echo "DLSS is not off: see $O/menu.png"; exit 1; }
 }
-Y=$(yaw) || { echo "no yaw"; exit 1; }
-frozen on; edges lobby "$Y" on
-dlss_off
-frozen off; edges lobby "$Y" off
-q teleport "$N" quarry --timeout 300 >"$O/teleport.txt" || exit 1
-sleep 8; edges quarry -111.9 off
-echo "stalls and faults:"; grep -E 'stall: no present|fault:|exception 0x|DEVICE_|not a pair' "$R/threshold.log" | cut -c1-140
-cp "$R/threshold.log" "$O/"
+phase() {
+  case $1 in
+  photo-*) photo "${1#*-}" ;;
+  frozen-*) frozen "${1#*-}" ;;
+  cull) cull lobby ;;
+  dlss-off) dlss_off ;;
+  quarry) world; q teleport "$N" quarry --timeout 300 >"$O/teleport.txt" || exit 1; sleep 8; photo quarry; cull quarry ;;
+  end)
+    echo "stalls and faults:"; grep -E 'stall: no present|fault:|exception 0x|DEVICE_|not a pair' "$R/threshold.log" | cut -c1-140
+    cp "$R/threshold.log" "$O/"; exit 0 ;;
+  esac
+}
+if [[ $STEP == run ]]; then
+  [[ $PHASE == end ]] || trap - EXIT INT TERM
+  phase "$PHASE"; exit
+fi
+for f in photo-on frozen-on cull dlss-off photo-off frozen-off quarry end; do phase $f; done

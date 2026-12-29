@@ -773,7 +773,7 @@ other way in each eye.
 - Without DLSS, convergence was the image shift even with `[fg]` on, because the game's TAA takes its jitter
   from the projection too (static). Now corrected there as well: next section.
 
-### The black band at each eye's inner edge (fix written, not yet run)
+### The black band at each eye's inner edge (fixed)
 
 Seen in the lab on main's stereo code (r78, 1920x1080 hsbs, `[fg]` on, DLSS off): the left eye's right edge and
 the right eye's left edge are black, 5 whole columns of the squeezed 960 (`w1.png`, `e1`-`e3.png`).
@@ -799,14 +799,35 @@ the right eye's left edge are black, 5 whole columns of the squeezed 960 (`w1.pn
   (`g_vSSAAJitterOffset`, `g_vSSAATopLeftOffsetInSourcePixels`) and stores it in the history ring (static): it now gets
   the view without the eye's convergence term, as the depth upscale does. If the resolve isn't matched or the
   tweakable is 0, the image shift stays.
-- **To run**: `tools/lab/edge-band` (one launch, about 15 minutes, `[fg]` off, DLSS on and then off, both ways in the same
-  run; main's way is `convergence_shift = 1`, the same code as before). In the lobby, frozen in Photo Mode with the
-  shift set to exactly 16 px so both ways put everything in the same place: the band; the whole picture tile by tile
-  against a repeat (depth-of-field cutout, shadows, reflections); 8 consecutive images of a synthetic pan and the held
-  picture after it (ghosting, shimmer); near depth and limited separation. Live in the lobby and the quarry: each
-  eye's outer 24 columns against the same content after a real turn of 8 degrees (culling: both eyes use the centre
-  camera's, and the projection shows up to the band's width beyond its frustum at the inner edges).
-  `depth_dejitter = 0` is the control that must stand out. `status` `dejitter.taa` counts corrected resolves.
+- **Culling at the inner edges** (static, then live). The engine culls for the centre camera only, and tightly: a
+  picture panned 8 degrees past it has holes. With convergence in the projection each eye sees the band's width further
+  than that at its inner edge, so small things could be missing there. **`[fg]` with DLSS already had this.** Shown at
+  convergence 0.5 (a strip of 98 px): an exit sign in the lobby and part of a railing in the quarry were missing from
+  one eye and are there with the fix (r81). Fix: the throwaway view the engine builds for its culling query
+  (`VisibilitySystem::launchAsyncQuery`) is made wider by the strip, 1.3 % at the defaults; `cull_widen` (dev, live, 1).
+  At convergence 4 nothing was missing at either place, with or without it.
+- **Measured** (`tools/lab/edge-band`, laptop, 1920x1080, `[fg]` off, r80 DLSS on (DLAA), r81 DLSS off; Photo Mode, frozen,
+  f/1.4 focused on Jesse at 2 m, shift exactly 16 px, DLSS's debug text masked). Against main's way
+  (`convergence_shift = 1`), mean |diff| /255, left / right eye:
+
+  | | DLSS on | DLSS off |
+  |---|---|---|
+  | black columns at the inner edge, before -> after | 16 -> 0 | 16 -> 0 |
+  | picture: main's way against its repeat (noise, film grain) | 1.300 / 1.303 | 1.018 / 1.021 |
+  | picture: main's way against the new one | 1.305 / 1.308 | 1.023 / 1.022 |
+  | control, `depth_dejitter = 0` | 1.329 / 1.326, along Jesse's outline (the cutout) | 4.453 / 4.476, everywhere |
+  | pan 0.2 degrees per image, 8 images: noise | 1.301 / 1.303 | 1.030 / 1.032 |
+  | the same against the new one | 1.383 / 1.383 | 1.044 / 1.045 |
+  | change from image to image, before | 3.042 / 3.046 | 2.596 / 2.605 |
+  | after | 3.041 / 3.044 | 2.591 / 2.604 |
+  | last moving image against the held one, before | 1.462 / 1.453 | 1.190 / 1.184 |
+  | after | 1.483 / 1.488 | 1.188 / 1.183 |
+
+  So depth of field, shadows, reflections, ghosting and shimmer are as before; with DLSS on the images of the pan differ
+  6 % more than the noise, with no more shimmer. The offset between the two ways is 0.02 px or less.
+- **Close-up limit**: near depth 2.227 m both ways (DLSS on), 2.186 / 2.193 m (off). With the limit acting the separation
+  settles at the same value (24.09 mm in r80, 15.41 mm in r81).
+- r81 had four stalls of 5 to 6 s, three of them in the teleport's loads, each with its end. Frame rate not measured.
 
 ### The close-up limit (`max_crossed`, `comfort.h`)
 
@@ -881,6 +902,7 @@ screen: at m00 5.9 the far background is 4.8 % behind at full separation (comput
 | `max_crossed` | 3 | the close-up limit: most crossed disparity, % of the image width; 0 = off. Live |
 | `swap_eyes` | 0 | live |
 | dev: `near_poll_ms` | 100 | time between depth readings, 0 = every frame. Live |
+| dev: `cull_widen` | 1 | the culling query as wide as both eyes' pictures (0 = the centre camera's). Live |
 | dev: `depth_dejitter` | 1 | output-size depth without the convergence term (0 = the shifted depth-of-field edges, and the TAA's jitter without DLSS). Live |
 | `hyprland_tag` | 1 | tag the window `stereo-sbs` / `stereo-hsbs` over Hyprland's IPC |
 | `per_eye` | 1 | per-eye temporal state (0 = shared, for comparison) |
