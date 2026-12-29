@@ -245,7 +245,7 @@ The watchdog's second report stopped short because the module lookup blocked, wh
 
 **Also excluded**: engine hooks and trace (r2 had none), missing or wrong dxgi exports, a second swapchain, our `DllMain`.
 
-**Next run (about 4 minutes)**: the current DLL, everything off, with the watcher.
+**Next run** (made as r4; the cause is in the last section): the current DLL, everything off, with the watcher.
 
     lab/slot watch on; lab/slot up; lab/slot run0      # then Continue and Space as before
     lab/slot fds                                       # after the freeze: who closed the descriptor
@@ -273,3 +273,29 @@ without a DLL. If it runs: all on, then halves. One frozen run counts, clean nee
 Two clean runs still miss a freeze that happens half the time in one case of four.
 
 Tested offline: the decision logic against 12 simulated causes, the verdict on run 2's and 3's captures, and `sdk`, `lab`, `config` off under Wine. Not run: `watchdog` and `dxgi` off (the Wine test has no swapchain), and the scripts against the lab.
+
+## The freeze: cause found, 2026-12-29 01:34-02:05 [live, source, laptop test]
+
+**A bug in Proton's Wine, not in Overlap. Under fsync, a thread that made an alertable wait and then ends closes a descriptor that isn't its own.**
+
+- `get_inproc_alert_fd` (ntdll/unix/sync.c) stores the thread's fsync slot number in `alert_fd`. `pthread_exit_wrapper` (thread.c) closes `alert_fd` as if it were a descriptor. Whatever has that number is closed [source].
+- Seen in the game (mod1): thread 690 ended and closed descriptor 131, Wine's reply pipe of thread 241. 37 s later that thread read from 131, by then `/dev/nvidia0`, and Wine ended it. Presents stopped then. In r4 the victim was
+  again thread 241 and descriptor 131, by then one of the game's data files; that read gave an end of file, so no message. This also fits run 1's silent freeze [inference].
+- Valve fixed it on 2026-11-18 (wine `707bb01fbfc`, "Don't store fsync shm idx in thread data alert_fd, so it is not closed as fd"). The binaries on rayblaster, by disassembly: GE-Proton 11-6, 11-12 and both 11-12-hypxr builds have the
+  faulty store; 11-19 and 11-19-hypxr-aw2 don't.
+- Only fsync is affected. The lab's container has no `/dev/ntsync`, so all 2,145 lab runs on rayblaster that name a method say fsync. The host has the device; there Proton should pick ntsync [not checked in a real session].
+- `lab/alertable.cpp` reproduces it without the game: with fsync and alertable waits Wine threads die, with or without the watcher; with plain waits, or with ntsync, none do.
+
+| Fresh container, same Proton and save | Runs | Result |
+|---|---|---|
+| mod, fsync | r1, r2, r4, mod1 | 4 of 4 frozen |
+| mod, `PROTON_NO_FSYNC=1` | fix1, fix2 | 2 of 2 clean, 75 s in the world, no wrong close by an ending thread |
+| no mod, fsync | nomod1, nomod2 | 2 of 2 clean, but ending threads still closed wrong numbers (nothing open there) |
+
+**Why with the mod**: the bug is there without it. Which descriptor is hit depends on how many descriptors and slots exist, and our DLL's files and threads shift those numbers; with it, slot 131 meets a live pipe [inference: the no-mod
+log can't show what had number 131]. Another mod, driver or game version could hit or miss just the same.
+
+**Consequence**: `lab/slot run0` now sets `PROTON_NO_FSYNC=1`. The bisect isn't needed. GE-Proton11-19-hypxr-aw2 should do without the switch; not run with the game here.
+
+Pharos held rayblaster's GPU lock for a moment at about 01:36. r4 froze at 01:36:57.3, so close to it, but the other three froze without it.
+A second double close, once per launch in `crypt32.so`, is unrelated to these freezes: it hit no open number in any run.

@@ -86,7 +86,7 @@ def main(cmd):
         if not t: sys.exit("conclusion: " + why)
         if os.path.exists(CUR): sys.exit("a run is open: " + open(CUR).read())
         print(f"{t}: {why}", flush=True)
-        env = {"DIAG_OFF": ""}
+        env = {"DIAG_OFF": "", "NOFSYNC": ""}
         if t == "nomod": env["MOD"] = "none"
         elif t.startswith("diag:"):
             env["MOD"] = ROOT + "/build/variants/diag"

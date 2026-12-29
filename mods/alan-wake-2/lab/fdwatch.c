@@ -5,7 +5,7 @@
 //   gcc -O2 -shared -fPIC -o fdwatch.so fdwatch.c
 //   LD_PRELOAD=/path/fdwatch.so FDWATCH_LOG=/path/fdwatch.log <game>
 //
-// It changes no result. It logs (1) each close() of a number that isn't open (a double close that hit
+// It changes no result. It logs (0) a close() of another thread's Wine reply pipe, (1) each close() of a number that isn't open (a double close that hit
 // nothing this time), once per caller, and (2) a read or write that fails with EINVAL or EBADF, with
 // what the number is now and the last closes of that number: thread, time, caller; the same for an end
 // of file read by Wine's ntdll (a thread that ends normally gives none). Calls that don't go through libc's symbols (raw syscalls) aren't seen.
@@ -28,6 +28,7 @@ struct ev { uint64_t ns; void* by; int tid; int bad; };
 static struct ev hist[FDS][KEEP];
 static unsigned at[FDS];
 static void* seen[256];
+static int owner[FDS];   // the thread whose Wine reply pipe this number is, from its first read
 
 static uint64_t now(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return t.tv_sec * 1000000000ull + t.tv_nsec; }
 static void out(const char* f, ...) {
@@ -66,12 +67,20 @@ int close(int fd) {
   if (fd >= 0 && fd < FDS) {
     v = &hist[fd][__atomic_fetch_add(&at[fd], 1, __ATOMIC_RELAXED) % KEEP];
     v->ns = now(); v->by = by; v->tid = syscall(SYS_gettid); v->bad = 0;
+    int o = __atomic_exchange_n(&owner[fd], 0, __ATOMIC_RELAXED);
+    if (o && o != v->tid) {
+      static int left = 100;
+      if (__atomic_fetch_sub(&left, 1, __ATOMIC_RELAXED) > 0) {
+        char a[256]; out("%.6f pid %d tid %d: CLOSES fd %d, the Wine pipe of tid %d; caller %s\n", v->ns / 1e9, getpid(), v->tid, fd, o, name(by, a, sizeof a));
+      }
+    }
   }
   int r = syscall(SYS_close, fd), e = errno;
   if (r && e == EBADF && fd >= 0) {
     if (v) v->bad = 1;
     size_t h = ((uintptr_t)by >> 2) % 256;
-    if (__atomic_exchange_n(&seen[h], by, __ATOMIC_RELAXED) != by) {
+    static int repeat = 60;   // each caller once, then the first 60 repeats
+    if (__atomic_exchange_n(&seen[h], by, __ATOMIC_RELAXED) != by || __atomic_fetch_sub(&repeat, 1, __ATOMIC_RELAXED) > 0) {
       char a[256]; out("%.6f pid %d tid %ld: close of fd %d, which is not open; caller %s\n", now() / 1e9, getpid(), syscall(SYS_gettid), fd, name(by, a, sizeof a));
     }
   }
@@ -79,8 +88,13 @@ int close(int fd) {
 }
 ssize_t read(int fd, void* b, size_t n) {
   ssize_t r = syscall(SYS_read, fd, b, n); int e = errno;
+  errno = e;
   if (r < 0 && (e == EINVAL || e == EBADF)) { failed("read", fd, e, __builtin_return_address(0)); errno = e; }
   // Wine takes an end of file on its reply pipe as the server's order to die, and says nothing.
+  if (r > 0 && fd >= 0 && fd < FDS && n == 64 && !__atomic_load_n(&owner[fd], __ATOMIC_RELAXED)) {
+    Dl_info i; void* by = __builtin_return_address(0);
+    if (dladdr(by, &i) && i.dli_fname && strstr(i.dli_fname, "/ntdll.so")) __atomic_store_n(&owner[fd], (int)syscall(SYS_gettid), __ATOMIC_RELAXED);
+  }
   if (!r && (n == 64 || n == 16)) {  // the sizes of its reply and wake-up messages
     Dl_info i; void* by = __builtin_return_address(0);
     if (dladdr(by, &i) && i.dli_fname && strstr(i.dli_fname, "/ntdll.so")) failed("read (end of file)", fd, 0, by);
