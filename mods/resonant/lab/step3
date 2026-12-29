@@ -33,11 +33,11 @@ expected_stalls() { cat "$OUT/stalls" 2>/dev/null || echo 0; }
 
 # Difference of two pictures or crops, 0 to 1.
 diff_of() { magick "$1" "$2" -metric RMSE -compare -format '%[distortion]' info: 2>/dev/null; }
-halves() {  # FILE: difference of its halves, and of each half and the squeezed start picture (away from the HUD)
+halves() {  # FILE: difference of its halves, and of each half and the squeezed start picture (left part: HUD and moving prop are elsewhere)
   local t; t=$(mktemp -d)
   magick "$1" -crop 960x1080+0+0 +repage "$t/l.png"; magick "$1" -crop 960x1080+960+0 +repage "$t/r.png"
   magick "$OUT/start.png" -resize '960x1080!' "$t/s.png"
-  for f in l r s; do magick "$t/$f.png" -crop 480x540+240+270 +repage "$t/c$f.png"; done
+  for f in l r s; do magick "$t/$f.png" -crop 360x540+20+270 +repage "$t/c$f.png"; done
   echo "$(diff_of "$t/l.png" "$t/r.png") $(diff_of "$t/cl.png" "$t/cs.png") $(diff_of "$t/cr.png" "$t/cs.png")"
   rm -rf "$t"
 }

@@ -3,8 +3,8 @@
 **Status: run once, A, B and C passed** (rayblaster, instance `aberrant`, one launch of about four minutes, 1920x1080@60,
 GE-Proton11-12-hypxr-aw2, build 27132321, no network but Quiver's). No Xid, no `NVRM` line, no stall report, no legal
 prompt. The world was reached with a copy of the person's saves in the instance's own prefix (the originals were only read).
-Results come first, the procedure below is the one that was followed. Step 3 is the last section: run once, **stopped at
-its first stage by a crash**, whose cause is found and fixed but not yet run.
+Results come first, the procedure below is the one that was followed. Step 3 is the last section: **all its
+stages passed** on the fourth launch.
 
 ## Results
 
@@ -193,19 +193,38 @@ geometry is right and there was no Xid.
 
 # Step 3: both eyes in one update
 
-**Status: run once, crashed at stage a. The fix is not run.** Everything after stage 0 is checked only against the stand-in
-program (`test/run`). Same rules as above; wait for the GO.
+**Status: all stages passed** (2026-12-29, half side-by-side, 1920x1080, DLSS, no ray tracing or frame generation), about
+3.5 minutes of walking in one building. Not covered: cutscenes, videos, combat, loading another level, a change of
+resolution, `output = sbs`, HDR, speed. Same rules as above; wait for the GO.
+
+## Second run (2026-12-29, 02:20 to 02:39, two launches, `PROTON_NO_FSYNC=1`)
+
+| | Result | How |
+|---|---|---|
+| launch 1, stage a | 1646 pairs, no fault: section 13's constants fix holds | measured |
+| launch 1, 3D off after stage a | **hang** at the first update with a HUD, in the UI's paint, waiting for a fence. Cause: feasibility.md section 13 | measured, cause static |
+| launch 2, 0 and a | order `F F P` in stage a; 3D off and on five times, no stall | measured |
+| b | halves differ by 0.005 (0 to 1), one picture each, HUD included | measured |
+| c | halves differ by 0.034; far things further left in the left half, near ones further right; nothing missing in one half | measured; by eye |
+| d | two transform stores skipped per pair; no ghosting or one-sided shimmer in stills taken while turning, sharper than c | measured; by eye |
+| e | the effects lists were as expected in every pair; off and on five times; nothing doubled seen in stills | measured; by eye |
+| walking and turning in e, about 3.5 min | three rooms, a fall with fade and respawn, the pause menu in both halves. In the last 76 s: 10314 pairs, 0 single updates, 0 restarts | measured; by eye |
+| graphics driver | no Xid, no `NVRM` line, no `wine client error` in either launch | measured |
+
+Three checks of `step3` were wrong. Two are fixed: it took the order of calls from totals since launch, it compared a part
+of the picture with a moving prop in it (d was called bad; 14 stills each with 3D off and in d show the prop shattering in
+both). One is not: it expects a config reload even when nothing changed (set `mode = off` first).
 
 ## First run (2026-12-29, 01:39 to 01:45, two launches)
 
 | | Result | How |
 |---|---|---|
-| stall report | a Present held for 7 s is reported and its end too; without the stack lines (fixed since, not run) | measured |
+| stall report | a Present held for 7 s is reported and its end too; without the stack lines (fixed, seen working in the second run) | measured |
 | launch 1, stage a | access violation about 0.4 s after the hooks went in | measured |
 | launch 2, stage 0 (hooks only) | 1618 updates, one call each, no fault | measured |
 | launch 2, stage a | access violation within 7 ms, at `CONTROLResonant.exe+0x323ded4`, reading address 0 | measured |
 | graphics driver | no Xid, no `NVRM` line, no `wine client error` | measured |
-| stages b to f | not reached | |
+| later stages | not reached | |
 
 Cause and the other things of the same kind: feasibility.md section 13. In launch 2 three menu keys were pressed without a
 look at each screen in between, against the rule above; only the known screens appeared.
@@ -221,7 +240,7 @@ P=mods/resonant/lab/step3
 $P pre; $P make; $P saves; $P watch &        # watch takes the instance down on an Xid, a stall, or the person's game
 $P launch; $P stall                          # at the first warning screen: is a stuck Present reported?
 $P shot m1; $P key Return; ...               # look at each picture before each key (list under Results)
-$P walk                                      # in the world, standing still, HUD showing: stages 0, a to f
+$P walk                                      # in the world, standing still, HUD showing: stages 0, a to e
 $P down
 ```
 
@@ -231,19 +250,17 @@ don't try later stages.
 | Stage | Checked by the script | Look at | If it's bad |
 |---|---|---|---|
 | 0: hooks only | updates count up, no pairs, picture close to the start | anything but the ordinary game | a hook, not the second call |
-| a: draw twice, show one | order `F[w-](E()) F[w-](E()) P(D)`, pairs count up, one frame fence held per pair, output not touched, picture close to the start | flicker, missing objects | a second `renderFrame` doesn't survive or something is used up by the first: find out what before anything else |
+| a: draw twice, show one | order `F[wh](E()) F[wh](E()) P(D)`, pairs count up, one frame fence held per pair, output not touched, picture close to the start | flicker, missing objects | a second `renderFrame` doesn't survive or something is used up by the first: find out what before anything else |
 | b: a picture in each half | two draws and one skipped clear per pair, halves equal within 0.02, each half the whole picture | sharpness of the squeezed picture; one half black or cropped | cropped or shifted: the drawing shader uses pixel positions (`drawn` in the output says which of the three paths). Halves differ: something changes between the calls (noise, exposure, particles) |
 | c: each eye's camera | halves differ, each still the scene | near things further right in the left half; objects or shadows missing in one half only (second half: culling results of the first eye) | |
 | d: each eye's history | two transform stores skipped per pair, no restarts after the first | the pictures taken while turning: ghosting, smearing, shimmer in one half only; DLSS sharpness back to that of `off` | one half ghosts: a history not in feasibility.md section 4 |
-| e: HUD in both | UI painted once and skipped once per pair | the HUD complete and equal in both halves; the pause menu in both halves; the UI still animates | HUD in one half: the compositing also uses something up |
-| f: queued effects in both | the effect lists were as expected | screen and prop effects made with the engine's effect graphs: in both halves, equal; in e they should be in the left half only (or in none, if the scene has none) | wrong or doubled in f, fine in e: ship e and take the lists apart |
+| e: queued effects in both | the effect lists were as expected | screen and prop effects made with the engine's effect graphs: in both halves, equal; in d they should be in the left half only (or in none, if the scene has none) | wrong or doubled in e, fine in d: ship d and take the lists apart |
 
 On a fault the log has `fault:` lines (address, registers, stack) and `step3` says whether the process is gone or hung.
 
-The UI isn't painted at all in stages a to d. If the HUD is stale or the game hesitates on entering e, its queue had filled
-up: note it, it can't happen in normal use.
+The HUD is in both halves at every stage, painted by the first call.
 
-Then, with the person's agreement on time: ten minutes of play in f, a cutscene, a video, a loading screen, a change of
+Then, with the person's agreement on time: ten minutes of play in e, a cutscene, a video, a loading screen, a change of
 resolution, and a launch with `output = sbs` (full side-by-side; `hsbs` comes first because it needs nothing from Proton).
 
 **Before any merge to main:** commits ed0778e (one class of DXGI object hooked) and 6261de4 (stall report) also change

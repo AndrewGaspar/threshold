@@ -250,10 +250,10 @@ Its traps, checked against this exe:
 **Measure first:** AS builds, initial candidates, reuse, path-trace dispatch, denoise/RR, each per eye.
 AS build time and initial candidates bound what sharing can save.
 
-## 11. Step 3: both eyes in one update (crashed at stage a, fixed, not run again)
+## 11. Step 3: both eyes in one update (works in a first short run)
 
-`src/pair.cpp`; the lab procedure is in [LAB.md](LAB.md). Everything here is [S] or checked against the stand-in program;
-only the game can show that a second call survives.
+`src/pair.cpp`; procedure and results are in [LAB.md](LAB.md). The table is [S]; that the whole of it works in the game is [L],
+for a few minutes in one place.
 
 Inside the `renderFrame` hook, on the renderer thread, when the options ask for the world, the view passes the check, a
 world frame has been seen, and ray tracing, path tracing, RR and frame generation are off. Any other update is one call
@@ -311,8 +311,8 @@ Details in [LAB.md](LAB.md). [L] = live, 2026-12-29.
 
 ## 13. What one update makes for one render
 
-The first run of step 3 ([LAB.md](LAB.md)) died in the first pair, reading address 0 at `+0x323ded4` [L]. Everything else
-here is [S], and none of the fixes has run in the game.
+The first run of step 3 ([LAB.md](LAB.md)) died in the first pair, reading address 0 at `+0x323ded4` [L]. The causes here are
+[S]. All fixes were on in the second run, which had no fault [L]; that each one is needed was not tested one by one.
 
 **Cause.** Begin puts its per-frame constant buffer (`renderer+0x490`) in the global `0x6172618` (`0x300f032`, the only
 writer), and the tail of `renderFrame` clears it (`0x30170ae`). The second call's lighting passes (`0x32023b0`: deferred
@@ -330,11 +330,17 @@ on engine objects aren't followed**, so a consumption behind one can be missing 
 | `0x611975b` (from begin; cleared in the scene and HUD pass `0x3032947`) | miss the reset | put back | a |
 | `0x611975e` settings changed, used up in `0x3019380`, raises `0x611975d` (reset of DLSS, TAA and exposure histories), cleared by the tail | keep a stale right history after a settings change | raise `0x611975d` again | a |
 | SSAO: textures by frame number, last frame's released at the end of its filter (`0x2fa3c30`) | no history for the right eye, the right eye's for the left | each eye its own four pointers | d |
-| `GfxGraphEngine` (`renderer+0xe8`): command lists at `+0x28`, `+0x38`, `+0x48`, filled by the update's messages, emptied in `0x31b0eb0` and `0x31b1380` | leave these effects out of the right eye | put the counts back, and each particle command's handle count (`+0x648`), which recording adds to | f |
+| `GfxGraphEngine` (`renderer+0xe8`): command lists at `+0x28`, `+0x38`, `+0x48`, filled by the update's messages, emptied in `0x31b0eb0` and `0x31b1380` | leave these effects out of the right eye | put the counts back, and each particle command's handle count (`+0x648`), which recording adds to | e |
 
-Stage f runs those commands twice. They draw, dispatch, clear, resize or swap textures (vtables `0x52063f0` to `0x5206960`),
-so an effect that swaps its textures takes two whole steps per update: right in form, twice as fast. That is why f is the
-last stage. The list at `+0x58` (particles into textures) is left at once per update.
+Stage e runs those commands twice. They draw, dispatch, clear, resize or swap textures (vtables `0x52063f0` to `0x5206960`),
+so an effect that swaps its textures takes two whole steps per update: right in form, twice as fast. That is why e is the
+last stage. Not seen as wrong in stills [L]; speed wasn't looked at. The list at `+0x58` (particles into textures) is left at once per update.
+
+**The reverse trap: work that must be taken once per update.** The game queues a UI frame per update, and `0x353e040` paints
+all that are queued. Each takes the next slot of a small ring of upload buffers and waits for the fence of its last use
+(`0x1db4700`, `0x1d60150`). Stages a to d used to leave the HUD out of both calls; after 30 s the first paint came round to a
+slot used by the same, unsubmitted, command list and waited for ever [L: the hang and its stack; S: the reason]. Now the first
+call paints in every pair. The mode and stage are read once per update, so a change can't fall between the calls.
 
 **Looked for and not found:** Control's second trap, results that are popped once per update and waited for. Every job wait in
 the tree is on a job made in the same call or checks a generation number; GPU waits are on work already submitted.
@@ -346,9 +352,9 @@ building the graph twice is something the engine does itself (loop at `0x3016f2d
 **Still different in the picture:** exposure, particles, clouds and shadow statistics step twice. In stages a to c both calls
 send Streamline constants for the same viewport and frame.
 
-The stand-in program plays all six, and `test/run` was seen to fail with each fix taken out in turn.
+The stand-in program plays all of these, and `test/run` was seen to fail with each fix taken out in turn (the UI one with the old DLL).
 
 ## Not established
 
-Whether a second call completes with section 13's fixes; any cost figure; the complete per-eye state; the camera-relative
+Whether 3D holds in cutscenes, combat, other levels and long play; any cost figure; the complete per-eye state; the camera-relative
 question; packet ids for begin and present (inferred from order); NoMoreFlat's method.
