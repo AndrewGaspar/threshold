@@ -997,7 +997,9 @@ BuildGraph_t o_buildGraph;
 using SetProvider_t = void(__cdecl*)(int id, const void* data, const char* name);
 SetProvider_t g_setProvider;
 void __fastcall hk_buildGraph(void* r, void* view, void* jview, void* a4, void* a5, void* a6) {
-  if (g_eye_ndc != 0 && g_depth_dejitter.load(std::memory_order_relaxed)) {
+  // jview == view: renderFrame's path without temporal jitter (0x11e502), which does not write the value
+  // first; subtracting there would add up from frame to frame.
+  if (g_eye_ndc != 0 && jview != view && g_depth_dejitter.load(std::memory_order_relaxed)) {
     float* v = &rglob<float>(kRvaDejitterVal);
     v[0] -= float(g_eye_ndc * 0.5);
     g_setProvider(rglob<int>(kRvaDejitterId), v, nullptr);
