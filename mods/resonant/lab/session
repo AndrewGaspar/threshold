@@ -37,7 +37,7 @@ relaunch() {  # instance settings…: down, set, up, launch
   L down $I; L edit $I net=quiver-only "$@" && L up $I || exit 1
 }
 modcopy() {  # OUT key=value…: a copy of the built mod with [stereo] values for this launch
-  rm -rf "${1:?}"; cp -r "$W/build/resonant/mod" "$1"
+  rm -rf "${1:?}"; cp -r "$MOD" "$1" && chmod -R u+w "$1"
   local kv; for kv in "${@:2}"; do sed -i "s/^${kv%%=*} = .*/${kv%%=*} = ${kv#*=}/" "$1/aberrant.ini"; grep -qx "${kv%%=*} = ${kv#*=}" "$1/aberrant.ini" || exit 1; done
 }
 
@@ -137,7 +137,7 @@ perf)
   defaults ;;
 perf-launch)
   relaunch display=1920x1080@240 sight=on
-  L launch $I --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  L launch $I --mod "$MOD" --wait frame --timeout 120 || { log | tail -30; exit 1; }
   echo "vertical sync and frame limit off in the game's menu, go into the world, stand still, then: $0 perf" ;;
 restore)
   L down $I; L edit $I display=1920x1080@60 display.hdr=off sight=off env.PROTON_ENABLE_WAYLAND= env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN= ;;

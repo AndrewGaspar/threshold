@@ -193,7 +193,7 @@ geometry is right and there was no Xid.
 
 # Step 4: the ten-minute session
 
-**Status: main session run (results next); `full`, with the checks of what was written since, `perf` and `hdr` not yet.** Wait for the GO. The rules at the top hold.
+**Status: main session run (results next). Next: `new`, a launch in half side-by-side for what was written since, then `full`, `perf` and `hdr`.** Wait for the GO. The rules at the top hold.
 `lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
 picture tests on made-up pictures.
 
@@ -261,27 +261,27 @@ If the save has no scene or fight near, that row is **not covered**, and the rep
 **Runs of their own**, each a relaunch, only if the session passed:
 
 - `full`: 3840 wide with `output = sbs`, in a nested Hyprland, so it also shows the window tag (`check full` prints it).
-  It also has the checks below.
+  Switch frame generation on once in the game's menu: 3D stops and the log says why. Off again: 3D comes back.
 - `hdr`: an HDR display; the picture in each half must be whole, `drawn` must count under `hdr`.
 - `perf-launch`, then `perf`: off, 3D (e), 3D (f), five rounds of 20 s each, **under the GPU lock**, from one spot, vertical sync and frame
   limits off. About eight minutes. Quote the numbers with the lock, the resolution, the DLSS mode and the card.
 - `restore` puts the instance back.
 
-**In `full`: what was written after the main session** (all of it has only met the stand-in program). `mark` and `check` around each; `check` prints
+**`new`, before all of these: what was written after the main session** (all of it has only met the stand-in program). One launch in half side-by-side,
+10 to 12 minutes, with a frozen package: `MOD=<copy of build/resonant/mod>` for every `session` command; note its commit and hash. `mark` and `check` around each; `check` prints
 the counters named here. If the game faults or a picture is wrong, first `effects_once = 0`, then `max_crossed = 0`, to see which part it is.
 
 | Part | Do | Passes if |
 |---|---|---|
 | lens flares | the bridge of the 27 h 37 min save, looking at the bright opening; `swap_eyes` 0 and 1 | the flare in both halves, equally bright, no flicker; `taken over` counts up, `queries drawn` in both eyes |
 | a light one eye sees | step sideways until an edge hides the light from one eye, then the other | the flare in both halves until neither eye sees the light; `in one eye only` counts up |
-| close-up limit, reading | `closeup 20` standing in the world, then close to a wall | readings, none missed; `near m` fits what is seen (it is assumed to be metres) |
-| close-up limit, cutscene | the opening of a new game: `closeup 120`, shots at close-ups, the worst one also with `max_crossed = 0` | `cutscene` in the scenes and `play` in play; close-ups can be looked at; no jump except at a cut |
+| near depth in metres | camera close to a flat wall that fills the picture, `closeup 5`; `max_crossed = 0` and separations 32.5 and 100, a `shot` each. The shift between the halves gives the distance (formula under C, m00 from `view`) | readings, none missed; `near m` within about 10 % of that distance |
+| close-up limit, cutscene | the opening of a new game: `closeup 120`, shots at close-ups, the worst one also with `max_crossed = 0` | `cutscene` comes with the scene and goes with it; close-ups can be looked at; no jump except at a cut |
 | the same in a conversation | any conversation | `cutscene`; if `play`, the signal misses conversations: note `signal` |
-| the same in play | walk, aim, stand by walls for some minutes | the depth doesn't pulse |
+| the same in play | `closeup 60` while aiming and letting go several times, walking, standing by walls | aiming leaves `separation mm` at the setting; no pulsing |
 | a video | one that plays in the world or while loading, 3D on and off | same speed, same picture in both halves; `video steps skipped` counts up |
-| effect speed | `rate` on a slow, steady effect; then `effects_once = 0` for comparison | e near 1; no effect missing in the right half; `held` counts up. `mixed` above 0: some effects still run twice as fast |
+| effect speed | `rate` on a slow, steady effect; then `effects_once = 0` for comparison | e near 1; no effect missing in the right half; `held` counts up. `mixed` above 0: some effects still run twice as fast. **An effect that stops or is slower than with 3D off: `effects_once` becomes 0 by default** |
 | the wall | the same shot with `max_crossed` 3 and 0, and with `swap_eyes = 1` | the smooth side changes halves with the eyes: it is the view. It stays: an effect of the order |
-| frame generation | switch it on once in the game's menu, then off | 3D stops and the log says why; 3D comes back afterwards |
 
 **Afterwards:** `down` prints any kernel lines. Write down what each `check` said, what wasn't covered, and what was judged by eye.
 

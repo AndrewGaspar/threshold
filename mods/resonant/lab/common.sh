@@ -3,6 +3,7 @@ I=${INSTANCE:-aberrant} H=rayblaster
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd) W=$(cd "$here/../../.." && pwd)
 export QUIVER_SOURCE=agent:aberrant QUIVER_LAB_OWNER=claude:aberrant
 OUT=${OUT:-$W/build/lab/step3}; mkdir -p "$OUT"
+MOD=${MOD:-$W/build/resonant/mod}  # the package to run: a frozen copy, or the last build
 R="Games/quiver-lab/instances/$I" INI='install:aberrant.ini:[stereo]'
 run() { echo "+ $*" >&2; [[ -n ${DRY:-} ]] || "$@"; }
 L() { run quiver --machine $H lab "$@"; }
