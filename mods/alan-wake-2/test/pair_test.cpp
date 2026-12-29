@@ -24,12 +24,19 @@ struct Model {
   void* made[8] = {};  // the texture list each eye builds
   int lists = 0;
   char tokens[8];
+  struct Hist { int eye; uint64_t frame; };
+  void* light[2] = {};  // the lighting histories; each render replaces them, and makes the ones it misses
+  int live_textures = 0;
+  uint8_t blur_camera[kBlurCamera] = {};
 
   struct Seen {
     double camera = 0, previous = 0, motion = 0;
     bool reset = false;
     uint32_t viewport = 0;
     void* kept = nullptr;
+    int light_eye = 9;            // whose history it read; 9 = none
+    uint64_t light_frame = 0;
+    int blur_eye = 0;
   } seen[3];  // by eye + 1
 
   double& current() { return *reinterpret_cast<double*>(view + 0x10); }
@@ -43,13 +50,20 @@ struct Model {
     if (cut) reset = 1, view[kPreviousValid] = 0;
     if (!view[kPreviousValid]) cut = 1, reset = 1;
     if (!kept.list) kept = {&tokens[lists++ % 8], 1, 1};
-    seen[eye + 1] = {x, previous(), object - object_previous, reset != 0, viewport, kept.list};
+    Seen& s = seen[eye + 1];
+    s = {x, previous(), object - object_previous, reset != 0, viewport, kept.list};
+    s.blur_eye = int8_t(blur_camera[kBlurCamera - 1]), blur_camera[kBlurCamera - 1] = uint8_t(eye);
+    for (auto& l : light) {
+      if (auto* h = static_cast<Hist*>(l)) s.light_eye = h->eye, s.light_frame = h->frame, delete h, live_textures--;
+      l = new Hist{eye, frame}, live_textures++;
+    }
     if (!pair.skip_store()) object_previous = object;  // the graph's last pass
     reset = 0;
   }
   void roll() { previous() = current(), view[kPreviousValid] = 1; }
   PairEngine engine() {
-    return {view, &reset, &mode_changed, &viewport, &kept, frame, [this] { jobs_open = 0; }, [this] { roll(); }};
+    return {view, &reset, &mode_changed, &viewport, &kept, {&light[0], &light[1]}, blur_camera, frame,
+            [this] { jobs_open = 0; }, [this] { roll(); }, [this](void* t) { delete static_cast<Hist*>(t), live_textures--; }};
   }
   void update(int shown, char stage) {
     object += 1, eye_x += 10;  // the world and the camera move
@@ -114,6 +128,26 @@ int main() {
     a.update(shown, 'b');
     a.update(shown, 'b');
     CHECK(a.seen[0].camera == a.eye_x && a.seen[2].motion == 1 && a.seen[0].motion == 1 && a.seen[1 - shown].viewport == 2);
+
+    Model d;  // stage d: the lighting histories too
+    d.update(0, 'd');
+    d.update(shown, 'd');
+    CHECK(d.seen[1 - shown].light_eye == 9);  // nothing yet, never the shown eye's
+    for (int i = 0; i < 3; i++) {
+      d.update(shown, 'd');
+      for (int eye : {-1, 1}) CHECK(d.seen[eye + 1].light_eye == eye && d.seen[eye + 1].light_frame == d.frame - 2 &&
+                                      d.seen[eye + 1].blur_eye == eye);
+      CHECK(d.live_textures == 4);
+    }
+    d.reset = 1;
+    d.update(shown, 'd');
+    CHECK(d.seen[1 - shown].light_eye == 9 && d.live_textures == 4);  // sizes may have changed: made anew
+    d.update(shown, 'c');
+    CHECK(d.live_textures == 2 && d.seen[1 + shown].light_eye == -shown);  // shared again, ours given back
+    d.update(shown, 'd');
+    CHECK(d.seen[1 - shown].reset && d.seen[1 + shown].reset);
+    d.update(0, 'd');
+    CHECK(d.live_textures == 2);
   }
   printf(fails ? "%d checks FAILED\n" : "PASSED\n", fails);
   return fails != 0;

@@ -44,6 +44,20 @@ constexpr Sig kSigs[] = {
      "81 02 01 00 ff ff 0f b6 42 04 90 3c 03 74 e7 bd 02 00 00 00 48 89 74 24 50"},
     {rva::kRollCamera, "roll camera",
      "40 53 48 83 ec 20 48 8b d9 e8 ?? ?? ?? ?? c5 f8 10 43 10 c5 f8 11 83 40 04 00 00"},
+    {rva::kUiCompose, "UI over the picture",
+     "48 8b c4 48 89 58 08 44 88 48 20 48 89 50 10 55 56 57 41 54 41 55 41 56"},
+    {rva::kViewport, "set viewport",
+     "c5 f8 57 c0 c5 fa 2a c2 c5 f0 57 c9 c4 c1 72 2a c8 c5 fa 11 81 84 0a 00 00"},
+    {rva::kScissor, "set scissor",
+     "40 53 48 81 ec c0 00 00 00 48 8b d9 89 54 24 20 44 89 44 24 24 44 89 4c 24 28"},
+    {rva::kBindTargets, "bind targets",
+     "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 48 89 7c 24 20 41 54 41 56 41 57 48 81 ec 80 00 00 00 44 8b fa"},
+    {rva::kCopy, "copy picture",
+     "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 4c 89 4c 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 50"},
+    {rva::kPoolGet, "texture pool get",
+     "48 89 5c 24 10 4c 89 4c 24 20 4c 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 d9"},
+    {rva::kPoolRelease, "texture pool release",
+     "48 89 5c 24 10 48 89 6c 24 18 56 57 41 56 48 83 ec 20 48 8b fa 4c 8b f1 48 8d 59 08"},
 };
 
 std::string file_version() {
@@ -101,6 +115,7 @@ T* global_at(uintptr_t r) {
 }
 template uint8_t* global_at<uint8_t>(uintptr_t);
 template uint32_t* global_at<uint32_t>(uintptr_t);
+template uint8_t** global_at<uint8_t*>(uintptr_t);
 
 static const Sig* checked(uintptr_t r) {
   const Sig* s = nullptr;

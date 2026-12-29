@@ -16,6 +16,9 @@ struct KeptList {
 };
 static_assert(sizeof(KeptList) == 16);
 
+// The camera the volumetric blur compares with, next to its history (0x21b5a10).
+constexpr size_t kBlurCamera = 0x30;
+
 // rend::View: the previous camera, up to and including its valid flag (written by 0x21befc0).
 constexpr size_t kPrevious = 0x3c0, kPreviousValid = 0x4a0, kPreviousSize = kPreviousValid + 1 - kPrevious;
 
@@ -25,14 +28,18 @@ struct PairEngine {
   const uint8_t* mode_changed = nullptr;  // used up too, and raises the one above
   uint32_t* viewport = nullptr;      // Streamline's viewport id
   KeptList* kept = nullptr;
+  void** lighting[2] = {};           // the pointers to the shadow filter's and the volumetric light's history
+  uint8_t* blur_camera = nullptr;    // goes with the second
   uint64_t frame = 0;                // the update's number
   std::function<void()> join_jobs;   // the jobs a render starts and the end of the frame waits for
   std::function<void()> roll_camera;  // previous camera = current one, as the end of the frame does
+  std::function<void(void*)> release;  // give a history texture back to the engine
 };
 
 // Stages: 0 no second call; a: two calls, one camera, shared histories; b: each eye its own histories,
-// and object movement survives for the second; c: each eye its own camera.
-constexpr char kLastStage = 'c';
+// and object movement survives for the second; c: each eye its own camera; d: each eye its own shadow and
+// volumetric histories; e: both eyes in one picture (picture.h).
+constexpr char kLastStage = 'e', kDefaultStage = 'c';
 
 class Pair {
  public:
@@ -49,11 +56,16 @@ class Pair {
 
  private:
   void restart(const PairEngine& e);
+  void swap_lighting(const PairEngine& e);
+  void drop_lighting(const PairEngine& e);
   std::atomic<bool> hold_store_{false};
   bool own_ = false;  // the engine's histories are the shown eye's, ours the other's
   int shown_ = 0;
+  char stage_ = 0;
   uint64_t frame_ = 0;
   KeptList other_kept_;
+  uint8_t other_blur_camera_[kBlurCamera] = {};
+  void* other_lighting_[2] = {};  // null: the engine makes or does without it
   uint8_t other_camera_[kPreviousSize] = {};
 };
 

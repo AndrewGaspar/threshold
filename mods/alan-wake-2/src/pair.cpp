@@ -1,5 +1,6 @@
 #include "pair.h"
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
@@ -12,19 +13,32 @@ void Pair::restart(const PairEngine& e) {
   restarts++;
 }
 
+void Pair::swap_lighting(const PairEngine& e) {
+  for (int i = 0; i < 2; i++)
+    if (e.lighting[i]) std::swap(*e.lighting[i], other_lighting_[i]);
+  if (e.blur_camera) std::swap_ranges(e.blur_camera, e.blur_camera + kBlurCamera, other_blur_camera_);
+}
+
+void Pair::drop_lighting(const PairEngine& e) {
+  for (auto& t : other_lighting_)
+    if (void* old = std::exchange(t, nullptr)) e.release(old);
+}
+
 void Pair::run(const PairEngine& e, int shown, char stage, const std::function<void(int, bool)>& render) {
-  const bool own = stage >= 'b', moved = stage >= 'c';
+  const bool own = stage >= 'b', moved = stage >= 'c', lighting = stage >= 'd';
   const bool reset = *e.history_reset || *e.mode_changed;
   const uint32_t viewport = *e.viewport;
   uint8_t camera[kPreviousSize];  // the shown eye's
 
-  // Histories go on only from the update just before, with the same eye shown.
-  const bool live = own_ && own && shown_ == shown && e.frame == frame_ + 1;
+  // Histories go on only from the update just before, with the same eye shown and the same things split.
+  const bool live = own_ && own && shown_ == shown && stage_ == stage && e.frame == frame_ + 1;
   if (!live && (own || own_)) restart(e);
+  if (!live || reset) drop_lighting(e);
   if (own) {
     memcpy(camera, e.view + kPrevious, sizeof camera);
     if (live) memcpy(e.view + kPrevious, other_camera_, sizeof camera);
     std::swap(*e.kept, other_kept_);
+    if (lighting) swap_lighting(e);
     *e.viewport = viewport + 1;
     hold_store_ = true;
   }
@@ -36,6 +50,7 @@ void Pair::run(const PairEngine& e, int shown, char stage, const std::function<v
     memcpy(other_camera_, e.view + kPrevious, sizeof camera);
     memcpy(e.view + kPrevious, camera, sizeof camera);
     std::swap(*e.kept, other_kept_);
+    if (lighting) swap_lighting(e);
     *e.viewport = viewport;
   }
   if (reset) {
@@ -43,12 +58,12 @@ void Pair::run(const PairEngine& e, int shown, char stage, const std::function<v
     resets_repeated++;
   }
   render(shown, moved);
-  own_ = own, shown_ = shown, frame_ = e.frame;
+  own_ = own, shown_ = shown, stage_ = stage, frame_ = e.frame;
   pairs++;
 }
 
 void Pair::single(const PairEngine& e) {
-  if (std::exchange(own_, false)) restart(e);
+  if (std::exchange(own_, false)) restart(e), drop_lighting(e);
 }
 
 bool Pair::skip_store() {

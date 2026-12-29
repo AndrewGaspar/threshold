@@ -15,12 +15,12 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.separation", "stereo.convergence", "stereo.swap_eyes", "stereo.pair", "stereo.stage", "trace.enabled"]
+options = ["stereo.mode", "stereo.separation", "stereo.convergence", "stereo.swap_eyes", "stereo.pair", "stereo.stage", "stereo.output", "trace.enabled"]
 
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Shows the game from one eye's position. Both eyes side by side aren't available yet."
+help = "Shows the game from one eye's position. Both eyes side by side are still being built (last step of Second render)."
 values = [
   { value = "off", label = "Off" },
   { value = "left", label = "Left eye only" },
@@ -76,9 +76,23 @@ values = [
   { value = "a", label = "Same camera, shared histories" },
   { value = "b", label = "Same camera, own histories" },
   { value = "c", label = "Own camera and histories" },
+  { value = "d", label = "Also own shadow and fog-light histories" },
+  { value = "e", label = "Both eyes side by side" },
 ]
 default = "c"
 apply = "live"
+level = "debug"
+
+[option."stereo.output"]
+type = "enum"
+label = "Side-by-side format"
+help = "For Second render: Both eyes side by side. Full width needs 3D mode, Render both eyes and that step set before the game starts."
+values = [
+  { value = "hsbs", label = "Half width per eye" },
+  { value = "sbs", label = "Full width per eye" },
+]
+default = "hsbs"
+apply = "restart"
 level = "debug"
 
 [option."trace.enabled"]

@@ -16,12 +16,14 @@ The UI is therefore painted once per update, which CONTROL Resonant needed. The 
 | 0 | None: hooks only |
 | a | Same camera, shared histories. Jobs joined between the calls, history reset repeated |
 | b | Adds a previous camera, kept textures and a Streamline viewport per eye; the previous-transform store is left to the last call. Whether its upload state allows that is this stage's question |
-| c | Adds each eye's own camera |
+| c | Adds each eye's own camera. **The default**, and the last stage of build 1d7734f |
+| d | Later build. Adds a shadow and a volumetric-light history per eye, the latter with its camera |
+| e | Later build. Both eyes in one picture, HUD in both |
 
 One render is made, with the reason in the log, when RT, PT, RR or frame generation is on, when the upscaler isn't DLSS (from stage b), when a function isn't recognised, or after a second render that took over 2 s (until `pair` is set again). Leaving or
 re-entering the pair, a gap in updates and a change of the shown eye each restart the histories.
 
-**Not included**: the two eyes in one picture, and separate SSAO, TAA, volumetric and post-process histories (owners below). Expect ghosting or flicker from those from stage a on.
+**Not in 1d7734f**: stages d and e. Expect shadows and volumetric light to ghost or flicker up to stage c. The fog volume is shared in every stage.
 
 The world render's other arguments can be passed twice [static]: `light` is a plain pointer, only read; `captures` is always a valid address and never read by the render.
 
@@ -131,9 +133,9 @@ Mesh streaming (`RI+0x1e8`, 0x22dab10) doesn't start again while its jobs run. T
 | Previous camera | `RI+0x598`: +0x3c0, +0x440, valid flag +0x4a0 | Yes. The end call stores one eye's; store the other's ourselves |
 | Persisted graph textures | List: pointer 0x3ae3a70, count 0x3ae3a78, capacity 0x3ae3a7c | Yes. Swap all three together |
 | DLSS and RR history | Streamline viewport id 0x377f250 (1) | Yes. Use 2 for the right eye |
-| SSAO, sun shadow and reflection filter (`SSAO::filterShadows`, 0x21e7a50) | `RI+0x438` (`m_pOldDeferredShadowBuffer`). Each render makes `RI+0x440`, then swaps the two | Yes. Exchange the pointer. 0x2251c40 makes a new texture when it is null or of the wrong size, so ours starts null |
-| Volumetric light (0x21b5a10, `temporal_blur`) | `[RI+0x110]+0x10`; +0x8 is this frame's | Yes. Exchange the pointer. Null makes it use +0x8 (0x21b5ec0), so ours starts null |
-| Fog volume (0x21bac90) | `RI+0x1b8`: +0, +8 swapped with +0x20, +0x28 at its start; flag 0x378d9c0 | Shared for now: the second eye blends with the first's fog of the same update, in coarse cells. Where its textures are made isn't found, so a second set needs more work |
+| SSAO, sun shadow and reflection filter (`SSAO::filterShadows`, 0x21e7a50) | `RI+0x438` (`m_pOldDeferredShadowBuffer`). Each render makes `RI+0x440`, then swaps the two | Stage d. Exchange the pointer. 0x2251c40 makes a new texture when it is null or of the wrong size, so ours starts null |
+| Volumetric light (0x21b5a10, `temporal_blur`) | `[RI+0x110]+0x10`; +0x8 is this frame's. The camera it compares with: +0x40 to +0x6f | Stage d. Exchange both. A null texture makes it use +0x8 (0x21b5ec0), so ours starts null |
+| Fog volume (0x21bac90) | `RI+0x1b8`: +0, +8 swapped with +0x20, +0x28 at its start; flag 0x378d9c0 | **Shared, a known gap.** The second eye blends with the first's fog of the same update, so fog may sit off by the eye distance and trail when moving. Where its textures are made isn't found, so a second set needs more work |
 | Auto-exposure | `RI+0x188`, +0x10/+0x18 by parity of 0x39271d4, written by three frame packets (0x226b6e0, 0x23a96a0, 0x23a9750), never by a render | None needed: both eyes read the same value and write the same next one; the last counts. Equal brightness |
 | Lens distortion | Two textures at `RI+0x188`+0x20, by parity | None needed |
 | TAA / supersampling | `RI+0x168` (`SSAA::m_pPreviousFrame`, 0x2263ed0) | Not used with DLSS; without DLSS the pair is refused from stage b |
@@ -144,10 +146,20 @@ Mesh streaming (`RI+0x1e8`, 0x22dab10) doesn't start again while its jobs run. T
 
 All static. This is Aberrant's way (`mods/resonant/src/pair.cpp`): exchange pointers, never copy, and let the engine make what is missing. Lab check at separation 0: an owner we missed shows up as a difference between the eyes.
 
-## Composition and the HUD
+## Both eyes in one picture (stage e)
 
-- Copy the left picture out before the right render overwrites it, and compose **above Streamline**, before the engine's present (0x22388c0). Lab run 1 says what our dxgi proxy sees.
-- HUD once, into both halves. The composition is generic and belongs in `src/stereo_common`.
+Static, and **unverified in the game**. `src/picture.{h,cpp}` holds the order (host test `test/picture_test.cpp`), `src/picture_engine.cpp` the engine's functions.
+
+- Each world render leaves its finished picture at `RI+0x448` (0x223bf80), a texture of the pool at 0x38a6f90, and gives it back at once. The next render would get the same one. So the pool's in-use byte is set after each render, under
+  the pool's lock, and cleared by its own release (0x22271d0) after the end of the frame.
+- **HUD in both eyes.** The HUD call paints the UI's views once (`ui::UIRenderer` slot 2, 0x24bee40, which empties a queue) and then lays them over the picture (slot 3, 0x24be580, "composeSceneAndUI", which uses nothing up). Only slot 3
+  runs a second time, on the other eye's picture. The UI has no depth of its own: it sits at the plane of the screen.
+- Before the end call (0x2239730) both pictures are drawn into the halves of a third pool texture with the engine's own copy (0x2367e50, copy.rfx). That one becomes `RI+0x448`, and the engine's end treats it as usual, HDR and gamma included.
+- **hsbs**: the third texture has the normal width. **sbs**: twice that; the back buffer is made twice as wide at the start, and the end's viewport (0x20404b0) is widened with it. The game keeps seeing its own width.
+- An update with one render, a menu or a video goes into both halves. With sbs that holds for the whole run, also with 3D off.
+
+Open until it has run: whether copy.rfx samples by position in the viewport (else the squeeze is wrong), whether Streamline accepts the wider back buffer, and the pause menu's frozen background (`RI+0x430`), which is made from the shown
+eye and drawn on it only. The composition uses Northlight's own calls, so little of it can be shared; the halves come from `src/stereo_common/output.h`.
 
 ## From play in Control
 

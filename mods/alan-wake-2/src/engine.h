@@ -30,6 +30,14 @@ constexpr uintptr_t kPresent = 0x204b4e0;  // (d3d swapchain object*)
 constexpr uintptr_t kStorePrevious = 0x222a9d0;  // (render objects*): end of the graph, current transforms -> previous
 constexpr uintptr_t kJoinJob = 0x2454100;        // (job system*, job handle*): called, not hooked
 constexpr uintptr_t kRollCamera = 0x21befc0;     // (rend::View*): previous camera = current; called, not hooked
+// For both eyes in one picture (STEP3.md, "Both eyes in one picture"). The first two are hooked.
+constexpr uintptr_t kUiCompose = 0x24be580;    // ui::UIRenderer slot 3 (self, d3d texture*, unused, hdr): UI over the picture
+constexpr uintptr_t kViewport = 0x20404b0;     // (context*, x, y, w, h, near, far)
+constexpr uintptr_t kScissor = 0x2040530;      // (context*, left, top, right, bottom)
+constexpr uintptr_t kBindTargets = 0x2025540;  // (targets*, 0)
+constexpr uintptr_t kCopy = 0x2367e50;         // (copy program*, d3d texture*, -, -, w, h): over the whole viewport
+constexpr uintptr_t kPoolGet = 0x2227350;      // (pool*, desc*, name, pooled texture**)
+constexpr uintptr_t kPoolRelease = 0x22271d0;  // (pool*, pooled texture*)
 // Globals
 constexpr uintptr_t kTemporalFrame = 0x39271d4;  // u32, one value for all of a frame
 constexpr uintptr_t kFrameCount = 0x3b6f3c0;     // u64
@@ -49,11 +57,27 @@ constexpr uintptr_t kModeChanged = 0x3b6f7e7;   // u8: anti-aliasing mode or siz
 constexpr uintptr_t kKeptTextures = 0x3ae3a70;  // {pointer, u32 count, u32 capacity}
 constexpr uintptr_t kJobSystem = 0x392f370;     // pointer
 constexpr uintptr_t kLodJob = 0x38a6fb8;        // job handle
+constexpr uintptr_t kTexturePool = 0x38a6f90;   // pointer
 }  // namespace rva
 
 // rend::RendererInterface members
 constexpr size_t kRiTlasBuilder = 0x310;  // rend::RaytracingTopLevelBuilder*
 constexpr size_t kRiMainView = 0x598;     // rend::View*, which starts with an m::View
+constexpr size_t kRiShadowHistory = 0x438;  // pooled texture*, last frame's filtered shadows
+constexpr size_t kRiVolumetric = 0x110;     // rend::VolumetricLight*; its history, a pooled texture*, is at +0x10
+constexpr size_t kVolumetricHistory = 0x10, kVolumetricCamera = 0x40;
+constexpr size_t kRiPicture = 0x448;        // pooled texture*: the finished picture; the HUD and the end of the frame use it
+constexpr size_t kRiPictureOwned = 0x460;   // u8: the HUD made it (no world), the end of the frame gives it back
+constexpr size_t kRiCopy = 0x130;           // the copy program's object
+
+// The texture pool: an SRW lock with owner thread and depth, then the list.
+constexpr size_t kPoolLock = 8, kPoolOwner = 0x10, kPoolDepth = 0x14, kPoolList = 0x18, kPoolCount = 0x20;
+constexpr size_t kEntrySize = 0x68, kEntryDesc = 8, kDescSize = 0x30, kEntryUsed = 0x38;
+// What kBindTargets takes: a count, then the d3d textures.
+constexpr size_t kTargetsSize = 0x118, kTargetsTextures = 0xc8;
+// The renderer's thread-local block: the exe's TLS slot 0. The device context is inside it.
+constexpr size_t kTlsReady = 0x70, kTlsContext = 0x467f0;
+
 // Owners of jobs that the end of the frame joins, and the handle in each
 constexpr struct { size_t owner, handle; } kRiJobs[] = {{0x200, 0x2a8}, {0x1a8, 0x628}, {0x1e8, 0x60}};
 // rend::RaytracingTopLevelBuilder members, as the last scene update left them
