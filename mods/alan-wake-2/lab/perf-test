@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Rehearses `perf` on this machine with stand-ins for slot, ssh and quiver. Leaves its small folder in /tmp.
+set -uo pipefail
+L=$(cd "$(dirname "$0")" && pwd); W=$(cd "$L/../../.." && pwd); T=$(mktemp -d); fails=0; mkdir -p "$T"/{bin,out,home/.local/bin}
+ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); sed 's/^/      /' "$T/o"; fi; }
+cat >"$T/bin/ssh" <<'S'
+#!/usr/bin/env bash
+while [[ $1 == -o ]]; do shift 2; done; shift; cd "$HOME"; exec "$@"
+S
+cat >"$T/bin/nvidia-smi" <<'S'
+#!/bin/sh
+cat "$T/free"
+S
+cat >"$T/slot" <<'S'
+#!/usr/bin/env bash
+echo "slot $*" >>"$T/calls"
+case $1 in check) echo "person's game: $(cat "$T/person")"; echo "exe: the known build"; echo "proton: right"; echo "instance: exists";;
+on3d) [[ $(cat "$T/how") != no3d ]];; esac
+S
+cat >"$T/bin/quiver" <<'S'
+#!/usr/bin/env bash
+[[ $1 != --machine ]] || shift 2; echo "$*" >>"$T/calls"
+case "$*" in
+"lab list") echo "overlap-perf  x  down";;
+"lab shot"*) magick -size 64x36 gradient: "$4";;
+"lab bench"*) while [[ $1 != --out ]]; do shift; done; mkdir -p "$2"; [[ $(cat "$T/how") != nobench ]] || exit 1; cp "$T/bench.json" "$2/bench.json"; echo benched;;
+esac
+S
+chmod +x "$T/slot" "$T"/bin/*; export T HOME=$T/home PATH=$T/bin:$PATH OUT=$T/out SLOT=$T/slot TICK=1 NAP=0
+at=$HOME/Games/quiver-lab/instances/overlap-perf/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2; mkdir -p "$at"
+printf '{\n\t"m_iOutputResolutionX": 1920,\n\t"m_iOutputResolutionY": 1080,\n\t"m_iRenderResolutionX": 1280,\n\t"m_iRenderResolutionY": 720,\n\t"m_eHdrQuality": 1,\n\t"m_eVSync": 1,\n\t"m_eTargetFrameRate": 60\n}\n' >"$T/ini"
+bench() { python3 - "$@" >"$T/bench.json" <<'P'
+import json, sys
+f = lambda v: dict(fps=v, **{"fps.low1": [x * .8 for x in v], "frame_ms": [1000 / x for x in v], "frame_ms.p99": [1300 / x for x in v], "nvml_w": [400] * len(v)})
+v = [[float(x) for x in a.split(",")] for a in sys.argv[1:]]
+print(json.dumps(dict(display=dict(width=3840, height=2160, refresh=240), method=dict(rounds_run=len(v[0])), results=[dict(label=n, samples=f(x)) for n, x in zip(("2d", "3d", "3d-e"), v)])))
+P
+}
+reset() { echo fine >"$T/how"; : >"$T/calls"; echo none >"$T/person"; echo 30000 >"$T/free"; cp "$T/ini" "$at/renderer.ini"; bench 150,151,150 85,86,85 90,90,91; }
+run() { (cd "$W" && "$L/perf" "$@") >"$T/o" 2>&1; }
+valid() { python3 -c 'import json, sys; assert list(json.load(open(sys.argv[1])).values()) == [3840, 2160, 1920, 1080, 1, 0, 0]' "$at/renderer.ini"; }
+reset; run prep; r=$?
+ok "prep: size, render size, no limits, HDR setting kept" '((r == 0)) && valid && grep -q "display=3840x2160@240 sight=on display.hdr=off" "$T/calls" && ! grep -q "lab launch" "$T/calls"'
+reset; run prep hdr; ok "prep hdr" 'grep -q "display.hdr=on" "$T/calls"'
+reset; echo "Some Game" >"$T/person"; run prep; r=$?; ok "prep: not while the person plays" '((r != 0)) && cmp -s "$T/ini" "$at/renderer.ini" && ! grep -q "lab edit" "$T/calls"'
+reset; echo 9000 >"$T/free"; run prep; r=$?; ok "prep: not with little memory" '((r != 0)) && ! grep -q "lab edit" "$T/calls"'
+reset; INSTANCE=control run prep; r=$?; ok "only our instances" '((r != 0)) && [[ ! -s $T/calls ]]'
+reset; run run 3; r=$?; ok "run: judged first, trace off, under the lock, a result" '((r == 0)) && [[ $(grep -n "slot on3d" "$T/calls" | cut -d: -f1) -lt $(grep -n "lab bench" "$T/calls" | cut -d: -f1) ]] && grep -q "trace\]enabled=0" "$T/calls" && grep -q "lab bench overlap-perf --gpu .*--rounds 3 .*--variant 3d-e=" "$T/calls" && grep -q "  57%" "$T/o" && grep -q "^usable" "$T/o"'
+reset; echo no3d >"$T/how"; run run 3; r=$?; ok "run: no 3D, no measurement" '((r != 0)) && ! grep -q "lab bench" "$T/calls"'
+reset; echo nobench >"$T/how"; run run 3; r=$?; ok "run: a bench that fails is said" '((r != 0)) && grep -q "NO RESULT: exit 1" "$T/o"'
+reset; bench 60,60,60 59.9,60,60 60,60,60; run report "$T/bench.json"; r=$?; ok "report: a frame limit is seen" '((r != 0)) && grep -q "a limit, not the cost" "$T/o"'
+reset; bench 150,170,130 85,86,85 90,90,91; run report "$T/bench.json"; r=$?; ok "report: noise is seen" '((r != 0)) && grep -q "rounds differ" "$T/o"'
+reset; bench 150,151,150 150,150,151 90,90,91; run report "$T/bench.json"; r=$?; ok "report: 3D that costs nothing" '((r != 0)) && grep -q "was it on" "$T/o"'
+((fails)) && { echo "$fails FAILED"; exit 1; }; echo PASSED

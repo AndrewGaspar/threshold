@@ -1,0 +1,46 @@
+#!/usr/bin/env -S python3 -I
+"""halves TAPE.raw | halves selftest: is one half black, or much darker, while the other shows a picture?
+
+Reads what `slot strips NAME SECONDS` saved: 8 lines of every presented frame, side by side. Prints the stretches:
+  same       both halves the same picture (menu, video, loading: one render)
+  two views  a pair, about equally bright
+  black      both halves black
+  ONE BLACK  one half black (nothing above 2 of 255), the other not     <- the fault
+  UNEQUAL    one half's mean less than 60 % of the other's
+Fails (1) if the last two occur, 3 if there is no pair at all: then nothing was tested."""
+import sys
+import numpy as np
+BLACK, LIT = 2, 6
+def load(path):
+    w = open(path[:-4] + ".txt").read().split()  # ok N WxROWS pitch P format F
+    n, (x, y), pitch, fmt = int(w[1]), map(int, w[2].split("x")), int(w[4]), int(w[6])
+    raw = np.memmap(path, "<u4", "r", shape=(n, y, pitch // 4))[:, :, :x]
+    if fmt == 24: shifts, top = (0, 10, 20), 1023
+    elif fmt in (27, 28, 29, 87, 90, 91): shifts, top = (0, 8, 16), 255
+    else: sys.exit(f"{path}: format {fmt} isn't known")
+    return np.stack([np.max([(f >> s) & top for s in shifts], axis=0).astype(np.float32) * 255 / top for f in raw])
+def kind(l, r):
+    if max(l.max(), r.max()) <= BLACK: return "black"
+    for a, b, n in ((l, r, "left"), (r, l, "right")):
+        if a.max() <= BLACK and b.max() > LIT: return f"ONE BLACK ({n})"
+    if abs(l - r).mean() < .3: return "same"
+    lo, hi = sorted((l.mean(), r.mean()))
+    return f"UNEQUAL ({'left' if l.mean() < r.mean() else 'right'} darker)" if hi > LIT and lo < .6 * hi else "two views"
+def judge(a):
+    h = a.shape[2] // 2; k = [kind(f[:, :h], f[:, h:]) for f in a]; out, i = [], 0
+    while i < len(k):
+        j = i
+        while j < len(k) and k[j] == k[i]: j += 1
+        out.append((i, j - 1, k[i], a[i:j, :, :h].mean(), a[i:j, :, h:].mean())); i = j
+    return out, 1 if any(x.isupper() for x in (s[2].split(" (")[0].replace(" ", "") for s in out)) else 0 if "two views" in k else 3
+if __name__ == "__main__":
+    if sys.argv[1:] == ["selftest"]:
+        g = np.random.default_rng(1); v = lambda: g.uniform(20, 200, (8, 64)).astype(np.float32); z = np.zeros((8, 64), np.float32)
+        f = lambda l, r: np.concatenate((l, r), 1); s = v(); pair = [f(v(), v()) for _ in range(5)]
+        got = [judge(np.stack(x)) for x in ([f(s, s)] * 3 + [f(z, z)] * 2 + pair, pair + [f(z, v())] + pair, pair + [f(v(), z)], [f(v() * .3, v())], [f(s, s)] * 3)]
+        ok = [r for _, r in got] == [0, 1, 1, 1, 3] and [x[2] for x in got[0][0]] == ["same", "black", "two views"] and got[1][0][1][:3] == (5, 5, "ONE BLACK (left)") and got[2][0][1][2].endswith("(right)")
+        print("PASSED" if ok else f"FAILED {got}"); sys.exit(not ok)
+    if len(sys.argv) != 2: sys.exit(__doc__)
+    out, r = judge(load(sys.argv[1]))
+    for a, b, k, l, m in out: print(f"frames {a:5}-{b:<5} {b - a + 1:5}  {k:26} mean {l:5.1f} {m:5.1f}")
+    print({0: "ok: no half black or much darker alone", 1: "BAD: see the capitals", 3: "NOTHING TESTED: never two views"}[r]); sys.exit(r)

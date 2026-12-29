@@ -26,33 +26,43 @@ int main() {
   auto rtv = heap->GetCPUDescriptorHandleForHeapStart();
   dev->CreateRenderTargetView(tex, nullptr, rtv);
   static overlap::Tape tape;
-  const UINT n = 8;
-  bool ok = !tape.ask(0, L"") && !tape.ask(33, L"") && tape.ask(n, L"tape.raw") && !tape.ask(1, L"other.raw");
-  for (UINT i = 0; i < n + 2; i++) {
-    ID3D12CommandAllocator* a = nullptr;
-    ID3D12GraphicsCommandList* l = nullptr;
-    dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void**)&a);
-    dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, a, nullptr, __uuidof(ID3D12GraphicsCommandList), (void**)&l);
-    D3D12_RESOURCE_BARRIER b{};
-    b.Transition = {tex, 0, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET};
-    l->ResourceBarrier(1, &b);
-    const float c[4] = {float(i + 1) * 10 / 255, 0, 0, 1};
-    l->ClearRenderTargetView(rtv, c, 0, nullptr);
-    std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
-    l->ResourceBarrier(1, &b);
-    l->Close();
-    ID3D12CommandList* run = l;
-    q->ExecuteCommandLists(1, &run);
-    tape.frame(q, tex);
-  }
-  for (int i = 0; !tape.idle() && i < 500; i++) Sleep(10);
-  printf("%s\n", tape.last().c_str());
-  std::vector<unsigned char> f(1 << 20);
-  FILE* h = fopen("tape.raw", "rb");
-  const size_t got = h ? fread(f.data(), 1, f.size(), h) : 0;
-  const size_t pitch = 512, frame = pitch * 50;
-  ok = ok && got == frame * n;
-  for (UINT i = 0; ok && i < n; i++) ok = f[frame * i] == (i + 1) * 10 && f[frame * i + pitch * 49 + 99 * 4] == (i + 1) * 10;
+  bool ok = !tape.ask(0, L"") && !tape.ask(33, L"") && !tape.ask(1801, L"", 8) && !tape.ask(8, L"", 17);
+  // Each frame has its own colour, and its lower half (from line 25) another one: 1 more.
+  auto record = [&](UINT n, UINT rows) {
+    ok = ok && tape.ask(n, L"tape.raw", rows) && !tape.ask(1, L"other.raw");
+    for (UINT i = 0; i < n + 2; i++) {
+      ID3D12CommandAllocator* a = nullptr;
+      ID3D12GraphicsCommandList* l = nullptr;
+      dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void**)&a);
+      dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, a, nullptr, __uuidof(ID3D12GraphicsCommandList), (void**)&l);
+      D3D12_RESOURCE_BARRIER b{};
+      b.Transition = {tex, 0, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET};
+      l->ResourceBarrier(1, &b);
+      const float up[4] = {float(i % 100 * 2) / 255, 0, 0, 1}, down[4] = {float(i % 100 * 2 + 1) / 255, 0, 0, 1};
+      const D3D12_RECT lower{0, 25, 100, 50};
+      l->ClearRenderTargetView(rtv, up, 0, nullptr);
+      l->ClearRenderTargetView(rtv, down, 1, &lower);
+      std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+      l->ResourceBarrier(1, &b);
+      l->Close();
+      ID3D12CommandList* run = l;
+      q->ExecuteCommandLists(1, &run);
+      tape.frame(q, tex);
+    }
+    for (int i = 0; !tape.idle() && i < 500; i++) Sleep(10);
+    printf("%s\n", tape.last().c_str());
+    const UINT lines = rows ? rows : 50, pitch = 512, frame = pitch * lines;
+    std::vector<unsigned char> f(size_t(frame) * n + 1);
+    FILE* h = fopen("tape.raw", "rb");
+    const size_t got = h ? fread(f.data(), 1, f.size(), h) : 0;
+    if (h) fclose(h);
+    ok = ok && got == size_t(frame) * n;
+    for (UINT i = 0; ok && i < n; i++)
+      ok = f[frame * i] == i % 100 * 2 && f[frame * i + pitch * (lines - 1) + 99 * 4] == i % 100 * 2 + 1 &&
+           f[frame * i + pitch * (lines / 2 - 1)] == i % 100 * 2 && f[frame * i + pitch * (lines / 2)] == i % 100 * 2 + 1;
+  };
+  record(8, 0);
+  record(150, 8);  // more than the command lists it has: they are used again
   puts(ok ? "PASSED" : "FAILED");
   return !ok;
 }

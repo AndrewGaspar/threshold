@@ -15,9 +15,10 @@ S = [("s1", "1900x740+10+170", ["key", I, "Return"]),
      ("s8", "300x400+810+635", ["click", I, "0.5", "0.653"]),
      ("s9", "230x50+1590+928", ["key", I, "space"])]
 def size(p): return subprocess.check_output(["magick", "identify", "-format", "%wx%h", p], text=True)
-def dist(shot, ref, crop):
-    if size(shot) != size(ref): return 1.0
-    r = subprocess.run(["magick", "compare", "-metric", "NCC", "(", shot, "-crop", crop, "+repage", "-colorspace", "gray", ")",
+def dist(shot, ref, crop):   # a larger display of the same shape is shrunk to the reference's 1920x1080
+    s, r = size(shot), size(ref); (w, h), (x, y) = (map(int, v.split("x")) for v in (s, r))
+    if w * y != h * x: return 1.0
+    r = subprocess.run(["magick", "compare", "-metric", "NCC", "(", shot, "-resize", r, "-crop", crop, "+repage", "-colorspace", "gray", ")",
                         "(", ref, "-crop", crop, "+repage", "-colorspace", "gray", ")", "null:"], capture_output=True, text=True)
     try: return float(r.stderr.split("(")[1].split(")")[0])
     except (ValueError, IndexError): return 1.0

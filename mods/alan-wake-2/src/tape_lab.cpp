@@ -20,8 +20,9 @@ void tape_register() {
     std::string name = a.size() > 1 ? a[1] : "frames";
     for (char c : name) if (!isalnum(static_cast<unsigned char>(c)) && c != '-') name.clear();
     ok = n && n < MAX_PATH && !name.empty() &&
-         g_tape.ask(UINT(strtoul(a[0].c_str(), nullptr, 10)), std::wstring(dir, n) + L"\\" + std::wstring(name.begin(), name.end()) + L".raw");
-    return th::json_str(ok ? "recording" : "usage: frames [1-32 [name]]; one at a time");
+         g_tape.ask(UINT(strtoul(a[0].c_str(), nullptr, 10)), std::wstring(dir, n) + L"\\" + std::wstring(name.begin(), name.end()) + L".raw",
+                    a.size() > 2 ? UINT(strtoul(a[2].c_str(), nullptr, 10)) : 0);
+    return th::json_str(ok ? "recording" : "usage: frames [1-32 [name]], or frames 1-1800 name rows (1-16); one at a time");
   });
   th::present_on([](IDXGISwapChain* sc, uint64_t) {
     if (g_tape.idle()) return;

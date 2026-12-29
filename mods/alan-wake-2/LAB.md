@@ -519,6 +519,15 @@ With launch D that makes two clean runs of this Proton build on **ntsync** (`/de
 - Not seen: a conversation with the game's own close-up cameras; whether effects play too fast.
 - The laptop's connection held. Fetching a picture through Quiver took up to 30 s at times (0.7 s on rayblaster itself), so only 2 pictures of pass 3.
 
+## Can one half be black at a cut? 2026-12-29 [saved pictures, static; not decided]
+
+CONTROL Resonant showed it: at the cut from its opening scene to play the left half is black for up to a second while the right one shows the room (`mods/resonant/LAB.md` on `wip/aberrant`).
+
+- **Pictures**: of 553 saved ones, 290 with two halves or dark, none has one black half; the largest difference in brightness is about 15 %. Eight were taken within about 0.6 s after a cut from a video to the scene: right in both. But pictures are at least 0.5 s apart, and no cut from the scene to play was caught in the act. The logs can't show it.
+- **Code**: an update with one render (menu, video, loading) goes into both halves, so its black is in both. The interface is painted once and laid over both pictures by a call that uses nothing up, and the only full-screen fade the exe names is the interface's (`nl_hud_fade`). A black drawn that way is in both halves.
+- **What is left**: a black that comes from the effect engine's command lists. At f they are repeated for the second render; **at e they are in the right half only**, so there the right half would be black and the left not. And anything else a render uses up that the reading missed.
+- So: not seen, unlikely at the shipped stage f, not excluded. To decide it, `slot strips NAME SECONDS` records 8 lines of every presented frame for up to 30 s and `lab/halves` names each frame with one black half [offline tests only]. Launch G.
+
 ## The next launches, planned 2026-12-29 [not run]
 
 **First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.
@@ -542,7 +551,7 @@ Settings: the build's own, with `mode=sbs` as the only change that touches the p
 In the person's own session (no container; quiver checked read-only that nothing turns ntsync off, not seen in a running session): `for p in $(pgrep -x wineserver); do ls -l /proc/$p/fd | grep -c ntsync; done`. More than 0 = ntsync. 0 = fsync or neither: the freeze of 4 of 4 runs could come back.
 
 Common to all: a frozen build in `build/release/COMMIT`; before each launch `slot check` (nobody plays, build, Proton), then `INSTANCE=... RELEASE=COMMIT lab/slot up`, `run0`, `lab/menus`, one instance at a time, `slot stop` after. An Xid or NVRM line, a hang or a black screen stops the run by
-the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is f since 0.1.6. **Order: B, C** (A, D and E are done), each on the coordinator's word, with other games' launches in between.
+the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is f since 0.1.6. **Order: P, G, B** (A, D and E are done), each on the coordinator's word, with other games' launches in between.
 
 ### A. hsbs: effects, moving fog, a cutscene with blur and close-ups
 
@@ -581,11 +590,36 @@ The same instance. The setting must be there at the start: copy the release fold
 - `mode=off`: still two halves, both the game's camera. Pause menu, one load of another save.
 - A swapchain that fails (vkd3d or gamescope error, black screen): stop; the finding is that this Proton doesn't take it.
 
-### C. Frame times
+### P. Frame times at the person's size (was C)
 
-Under `quiver --machine rayblaster lab gpu -- ...`, which slows other instances: ask the coordinator first. Instance display at 240 Hz (`Q edit overlap display=1920x1080@240`) and the game's own frame limit and vsync off, otherwise the 60 Hz limit hides everything.
-Lake House, camera still, trace on, 30 s each and the order twice: `mode=off`, `left`, `sbs` at e, `sbs` at f, `off`. Note updates per second (`presents=` line), GPU load and clocks. Report medians and the two `off` values; if those differ by more than 3 %, the run doesn't count.
-Expected [inference]: under half the speed is a fault, about 55 to 65 % is normal, since shadows and simulation run partly once.
+Script `lab/perf`, rehearsed with stand-ins (`lab/perf-test`), not yet run in the lab. Its own launch and instance (`overlap-perf`), the installed build 3812be8, about 20 minutes, **under the GPU lock**, which slows other instances.
+
+1. `RELEASE=3812be8 lab/perf prep`, `lab/perf start`. Display 3840x2160 at 240 Hz, output 3840x2160, DLSS from 1920x1080, hsbs, the person's picture effects, RT, PT, RR and FG off, vertical sync off, no frame limit (theirs: vertical sync on, 60).
+2. `lab/menus look` and `do sN` (they shrink the picture to their references), Lake House save, camera still.
+3. `lab/perf run`: 3D judged once, trace off, then 2D, 3D at f and 3D at e in turn, 5 rounds of 20 s. It says DON'T USE at a frame limit, over 3 % between rounds, 2D drifting, or 3D that costs nothing.
+4. If there is time, the same in the forest: more geometry, no lamp effects.
+
+The value 0 for "Uncapped" is [inference]: the settings list has the names Uncapped, 15, 30, 40, 60, 120, 60_Menu (table at 0x379fa70) and 60 as its default (0x12c4a54) [static]. If 2D sits at 60, the value is wrong: set it in the game's menu.
+
+**HDR.** The person's file has `m_eHdrQuality` 1 and `m_bPreferScRGBHdr` false. By their names [inference]: HDR wanted, and when it is on as HDR10 (10 bits a channel, PQ curve) and not scRGB (16-bit float). Not the same as HDR being on: the display must offer it.
+On 2026-12-29 rayblaster's 3D display (Odyssey G90XF) ran with the `dp3` colour preset at 8 bits, not `hdr`, while the ultrawide had `hdr` [read from hyprctl]. So their game on the 3D display is probably SDR now, as in our lab, where the display has no HDR.
+The swapchain is R10G10B10A2 either way (r1 of launch E), so the format doesn't tell; `quiver lab hdr` does, and `perf start` prints it. `perf prep hdr` repeats the run with an HDR10 display: a second launch, worth it only if they turn HDR on there.
+HDR pictures through our composition haven't been looked at in an HDR display.
+
+### G. A black half at cuts, a fight, a close-up conversation
+
+One launch, 1080p60, instance `overlap-long`'s settings, the build with the strip recorder (LAB only; its picture code is that of 3812be8). 30 to 40 minutes. The order puts the surest first.
+
+| Part | Do | Pass |
+|---|---|---|
+| Cut from a video to the scene, and from the scene to play | first save ("Invitation"): `long ask`, `long scene`, and with it `slot strips cut1 30` from about 55 s on; twice at f, once at e | `lab/halves` ok. A black that both halves have is the game's |
+| The same in 2D | `mode=off`, `slot strips cut2d 30` | Shows where the game itself goes black. Without a black there, the cut can't show the fault |
+| Loading and back into play | `slot strips load 30` over a load from the pause menu | ok |
+| **A fight** | Night Springs save (Load, one of the thumbnails; look at each picture first), else Lake House. Walk on until something attacks, at most 10 minutes per save | the flashlight's flash, hits and muzzle flash in both halves; aiming: the dot and the enemy at a depth one can fuse; the limiter's line while an enemy is close; no fault |
+| Being hit and dying | let it happen, `slot strips death 30` | red edges, fade and reload in both halves |
+| **A conversation with its own cameras** | first save: on foot from the scene to the first people, at most 10 minutes; else the start of Night Springs | "cutscene yes", near at most about 33 px, faces whole and blur cut out right in both halves (`slot pair NAME packed`) |
+
+Whether these saves reach a fight or such a conversation isn't known: none of our launches met either. The station save's conversation runs in the play camera (launch E). Not reached is a result, too. No picture with story content leaves `build/slot`.
 
 ### D. ntsync (done, results above)
 

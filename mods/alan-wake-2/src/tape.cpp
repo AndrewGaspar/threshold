@@ -11,9 +11,9 @@ void drop(T*& p) {
 }
 }  // namespace
 
-bool Tape::ask(UINT frames, std::wstring file) {
-  if (!frames || frames > kMaxFrames || state_ != 0) return false;
-  want_ = frames, got_ = 0, file_ = std::move(file);
+bool Tape::ask(UINT frames, std::wstring file, UINT rows) {
+  if (!frames || frames > (rows ? kMaxRowFrames : kMaxFrames) || rows > kMaxRows || state_ != 0) return false;
+  want_ = frames, got_ = 0, rows_ = rows, file_ = std::move(file);
   InterlockedExchange(&state_, 1);
   return true;
 }
@@ -40,6 +40,8 @@ bool Tape::start(ID3D12CommandQueue* queue, ID3D12Resource* buffer) {
   if (FAILED(buffer->GetDevice(__uuidof(ID3D12Device), (void**)&dev))) return false;
   D3D12_RESOURCE_DESC d = buffer->GetDesc();
   dev->GetCopyableFootprints(&d, 0, 1, 0, &foot_, nullptr, nullptr, &size_);
+  height_ = d.Height;
+  if (rows_) foot_.Footprint.Height = rows_, size_ = UINT64(foot_.Footprint.RowPitch) * rows_;
   size_ = (size_ + 511) & ~UINT64(511);  // where the next frame may start
   D3D12_HEAP_PROPERTIES hp{};
   hp.Type = D3D12_HEAP_TYPE_READBACK;
@@ -51,7 +53,7 @@ bool Tape::start(ID3D12CommandQueue* queue, ID3D12Resource* buffer) {
   bool ok = SUCCEEDED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                    __uuidof(ID3D12Resource), (void**)&memory_)) &&
             SUCCEEDED(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), (void**)&fence_));
-  for (UINT i = 0; ok && i < want_; i++)
+  for (UINT i = 0; ok && i < want_ && i < kMaxFrames; i++)
     ok = SUCCEEDED(dev->CreateCommandAllocator(type, __uuidof(ID3D12CommandAllocator), (void**)&allocators_[i])) &&
          SUCCEEDED(dev->CreateCommandList(0, type, allocators_[i], nullptr, __uuidof(ID3D12GraphicsCommandList), (void**)&lists_[i]));
   dev->Release();
@@ -64,7 +66,14 @@ void Tape::frame(ID3D12CommandQueue* queue, ID3D12Resource* buffer) {
     if (!queue || !buffer || !start(queue, buffer)) return end("failed: no resources");
     state_ = 2;
   }
-  ID3D12GraphicsCommandList* l = lists_[got_];
+  const UINT slot = got_ % kMaxFrames;
+  ID3D12GraphicsCommandList* l = lists_[slot];
+  if (got_ >= kMaxFrames) {  // its last use was kMaxFrames frames ago, so this doesn't wait in practice
+    const UINT64 before = got_ - kMaxFrames + 1;
+    if (fence_->GetCompletedValue() < before) fence_->SetEventOnCompletion(before, nullptr);
+    allocators_[slot]->Reset();
+    l->Reset(allocators_[slot], nullptr);
+  }
   D3D12_RESOURCE_BARRIER b{};
   b.Transition = {buffer, 0, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE};
   l->ResourceBarrier(1, &b);
@@ -72,7 +81,12 @@ void Tape::frame(ID3D12CommandQueue* queue, ID3D12Resource* buffer) {
   from.pResource = buffer, from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
   to.pResource = memory_, to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, to.PlacedFootprint = foot_;
   to.PlacedFootprint.Offset = size_ * got_;
-  l->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+  if (!rows_) l->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+  for (UINT i = 0; i < rows_; i++) {  // the middle of each of `rows_` equal bands
+    const UINT y = (2 * i + 1) * height_ / (2 * rows_);
+    const D3D12_BOX line{0, y, 0, foot_.Footprint.Width, y + 1, 1};
+    l->CopyTextureRegion(&to, 0, i, 0, &from, &line);
+  }
   std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
   l->ResourceBarrier(1, &b);
   bool ok = SUCCEEDED(l->Close());

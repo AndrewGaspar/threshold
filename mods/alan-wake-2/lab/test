@@ -23,7 +23,8 @@ case "$*" in
   "lab shot"*) cp "$T/screen.png" "$4"; echo "$4";;
   "lab launch"*) "$T/fake" 1 60 >/dev/null 2>&1 & echo $! >"$T/game"; echo "{\"event\":\"process up (pid $!)\"}" >>"$HOME/Games/quiver-lab/instances/overlap/events.jsonl";;
   "lab call"*"frames 30"*) mkdir -p "$HOME/Games/quiver-lab/instances/overlap/lab/runs/log"; echo raw >"$HOME/Games/quiver-lab/instances/overlap/lab/runs/log/t1.raw"; echo '"recording"';;
-  "lab call"*frames) echo '"ok 30 8x8 pitch 256 format 28"';;
+  "lab call"*"frames 60 s1 8"*) d=$HOME/Games/quiver-lab/instances/overlap/lab/runs/log; mkdir -p "$d"; cp "$T/s1.raw" "$d/s1.raw"; touch "$T/strips"; echo '"recording"';;
+  "lab call"*frames) if [[ -e $T/strips ]]; then rm "$T/strips"; echo '"ok 3 64x8 pitch 256 format 28"'; else echo '"ok 30 8x8 pitch 256 format 28"'; fi;;
   "lab call"*) [[ ! -e $T/dead ]];;
   "lab set"*) [[ ! -e $T/same ]] || { echo "Error: no reload line matching /config reloaded/"; exit 1; };;
   "lab logs"*) echo "$T/rayblaster/log";;
@@ -62,6 +63,14 @@ ok "a dropped connection is waited out, the step goes on, the key is sent once" 
 reset; touch "$T/nonet"; ok "a step without the network refuses" '! "$L/slot" key Return >"$T/l.log" && grep -q "no answer" "$T/l.log"'; rm "$T/nonet"
 ok "and goes on when it is back" '"$L/slot" live >/dev/null'
 
+python3 - "$T/s1.raw" <<'P'
+import random, struct, sys
+p = lambda lo, hi: [0xff000000 | random.randint(lo, hi) * 0x10101 for _ in range(32)]
+open(sys.argv[1], "wb").write(b"".join(struct.pack("<64I", *p(20, 200), *(p(0, 0) if f == 1 else p(20, 200))) for f in range(3) for _ in range(8)))
+P
+reset; "$L/slot" strips s1 1 >"$T/l.log" 2>&1; r=$?
+ok "strips: one black half among good pairs is found" '(( r == 1 )) && grep -q "frames     1-1 .*ONE BLACK (right)" "$T/l.log"'
+ok "halves: selftest" '"$L/halves" selftest | grep -q PASSED'
 mkdir -p "$T/dev"; : >"$T/dev/ntsync"; e=$HOME/Games/quiver-lab/instances/overlap/events.jsonl
 sleep 60 <"$T/dev/ntsync" & kids+=($!); echo "process up (pid $!)" >>"$e"; "$L/slot" sync ntsync >"$T/sync.log" 2>&1; r=$?
 ok "sync: ntsync is seen in the open files" '(( r == 0 )) && grep -q "sync: ntsync" "$T/sync.log"'
