@@ -1,6 +1,7 @@
 # CONTROL Resonant: same-frame stereo 3D feasibility (mod name: Aberrant)
 
-Milestone steps 1a and 1b (section 9) are built: `src/`, first live run in `LAB.md`. Step 1c is designed in section 11.
+Built since: both eyes in one update, half side-by-side, with the HUD (section 11; lab results in [LAB.md](LAB.md)). What ray
+tracing in 3D would need is in [raytracing.md](raytracing.md).
 
 **Verdict: feasible by Threshold's method; confidence high for the method, medium for the effort.**
 The engine renders the world through one function which takes the view as an argument, runs on one
@@ -116,10 +117,10 @@ Candidates here in section 9.
 | previous object transforms | `RenderObjectManager::updatePreviousLocalToWorld` `0x3000100` | called only by the Cleanup pass: **skip it for the first eye**, or the second gets zero object motion (Control had the same trap) [S] |
 | graph textures kept across frames | registered through one function, `0x30a96d0(solver, previousHash, currentHash, …)` | one place to give each eye its own set [S]. Seen: linear depth, last colour, filtered reflections (opaque and transparent), transparent depth, ReSTIR reservoirs 0-2 and visibility buffers, FSR 2/3 histories |
 | Streamline viewport (DLSS SR and RR history) | one static handle at `0x5cd49b0`, value 1 at `0x5cd49d0` | use another value for the right eye, with its own options and constants [S]. Constants set at `0x1d9b450`; evaluate at `0x1d9cee0` and in `0x3025770` |
-| TAA previous frame | `SSAA::m_pPreviousFrame` (`this+0x168`) | [Str][S] |
+| TAA's last three frames, volumetric lighting | objects of the renderer | section 14; split in stage f only [S] |
 | NRD instance | code `0x1d57c20`, `0x1d58330` | needs a second instance; largest single item [S] |
 | SSAO | `rend::SSAO` (`renderer+0x108`) `+0x148[2]`, `+0x158[2]`, by the frame number's last bit | swapped per eye [S]; section 13 |
-| direct-light denoiser histories, volumetric lighting | pointer members (names in strings) | [Str] |
+| direct-light denoiser histories | section 14; ray tracing only | [S] |
 | meshlet visibility and occlusion from the last frame | `g_bMeshletVisibilityPrevious`, `main_camera_occlusion` | shared use may cull objects in one eye [Str][G] |
 | auto exposure | `this+0x180` | should be *shared*: take the left eye's [S][G] |
 | jitter index, frame number, random seed | `0x617258c`, `0x6172590` | same for both eyes [S][G] |
@@ -283,7 +284,11 @@ again. With an upscaler other than DLSS or TAA the histories are reset every fra
 
 **Known gaps.** Auto exposure, particles, clouds and other simulation inside the graph step twice per update. After 3D is
 switched off, the left eye's kept textures stay allocated until it is on again. Streamline's second viewport is never freed.
-No window tag for the display yet (Threshold's `stereo-hsbs`).
+Histories that both eyes still share: section 14.
+
+**Telling the display.** While the picture is packed, the game's window carries the Hyprland tag `stereo-hsbs` or `stereo-sbs`
+and Quiver's overlay is told the same (`src/core/hyprland`, `src/core/quiver`, unchanged from Control). Checked against the
+stand-in only. The tag needs a Hyprland session: none was there in the lab runs.
 
 ## 12. First live run and what it settled
 
@@ -353,6 +358,92 @@ building the graph twice is something the engine does itself (loop at `0x3016f2d
 send Streamline constants for the same viewport and frame.
 
 The stand-in program plays all of these, and `test/run` was seen to fail with each fix taken out in turn (the UI one with the old DLL).
+
+## 14. Every history, and whether each eye has its own
+
+All [S]: found by following the names of history, previous-frame and temporal inputs to where their textures live. "Split" is
+what `pair.cpp` does, by stage; what the other column says happens without a split is reasoned, not seen.
+
+**With ray tracing off** (what this version allows):
+
+| history | lives in | split | if shared |
+|---|---|---|---|
+| depth, last colour (source of screen-space reflections) | graph's kept list | d | |
+| **filtered reflections**, opaque and transparent; transparent depth | graph's kept list | d | |
+| FSR 2 and 3 | graph's kept list (their context isn't) | d, and reset every frame | |
+| DLSS | Streamline viewport | d | |
+| ambient occlusion with sun shadow and reflection occlusion | `rend::SSAO+0x148`, `+0x158` | d | |
+| previous camera, jitter, object transforms | section 11 | d | |
+| **volumetric lighting** (the grid of the view volume) | `renderer+0x1b0`: filtered volumes at `+0x00..0x1f`, valid byte `+0x81` | **f** | each eye blends in the other's, placed with its own old camera: fog and light shafts off by the eye distance, and trailing in one eye when moving |
+| **volumetric light blur** | `renderer+0x110`: texture `+0x10`, camera `+0x38` | **f** | the camera seems to jump by the eye distance twice an update, so the blur is weakened |
+| **TAA**, three frames by frame number | `rend::SSAA` (`renderer+0x168`): from `+0x18`, stride 0x2d8, a view and a texture | **f** | the second eye overwrites the first's picture, so both blend with the second eye's |
+| smoothed screen-space reflections ("SSR:Filter SSRC") | global `0x6112088` | no | off by default and nothing found that turns it on |
+| exposure | `renderer+0x180` | shared on purpose | steps twice per update |
+| meshlets seen last frame | mesh engine | no | not looked into: it should cost time only, as what was missed is tested again [G] |
+
+**With ray tracing on** (refused): all shared, except the reservoirs, which are in the graph's list. See raytracing.md.
+
+Threshold needed the same three splits in Control (ambient occlusion, volumetric light and the TAA ring: `docs/stereo.md`, the
+`history_mask` option). Here they are **stage f**, which has only met the stand-in program; the default stays e, the last
+stage that ran in the game. Null textures are safe there: the engine makes the missing ones at the start of its lighting
+(`0x2f20e00`), as in its own first frame, before the filter (`0x2f232d0`) that reads them.
+
+### Open suspect: the floor highlight
+
+In one still of the second lab run (stage e, taken after turning and walking) a highlight on a shiny floor was clearly larger and
+brighter in the left eye. In another still of the same place the floor matched [L, by eye]. Three explanations:
+
+1. A glint: highlights and reflections really differ between two eyes, and the eye that sees more can be either one.
+2. A shared history. The reflection histories are split, so what remains is volumetric light over the floor. It depends on
+   movement, which fits a still taken just after walking.
+3. Something else used once per update.
+
+`session glint` in the lab tells them apart. The first call always draws the left half, whatever `swap_eyes` says, so with the
+eyes swapped a glint changes sides and an effect of the order doesn't; at separation 0 both calls get the same camera, and
+anything left between the halves is an effect of the order. Stage f is tried at the end.
+
+**A limit of that check:** the camera stands still, and most shared histories only show when it moves. If it says VIEW, the
+stills taken in motion (`session walk-look`) are still to be compared by eye.
+
+## 15. Frame generation and HDR
+
+All [S]. Neither has been run with the mod.
+
+| | in this version | what happens |
+|---|---|---|
+| the game's frame generation: DLSS (any multiplier, dynamic) and FSR | **refused in 3D** | half side-by-side: one call, the game's own full picture, no halves, no window tag, one log line. Full side-by-side: the swapchain is twice as wide from launch, so there is no "own picture": **the mod keeps frame generation off** (below), at launch and when it is switched on later, and 3D goes on. One log line |
+| Ray Reconstruction, ray tracing, path tracing | **refused in 3D** | one call, its picture in both halves |
+| HDR output | **passed through, not tested** | the pair is drawn into its halves by the game's own HDR drawing (`0x3085040`) |
+| Reflex, DLSS Super Resolution, DLAA | passed through | DLSS with one viewport per eye |
+
+**Why frame generation can't take our picture.** Streamline has one viewport handle for it. The game tags depth, motion vectors,
+the picture without HUD and the UI for that handle with the whole picture as their extent (`0x1d9d240`, `0x1d9cad0`), and sets the options
+at each present (`0x1d9d5f0`). A back buffer with two halves doesn't match them: depth and motion would be the right eye's,
+stretched over both. End also copies the HUD-less picture for it after drawing the back buffer; our hooks leave that copy alone.
+FSR's (`0x2fdcdd0` prepare, `0x2fdcb90` configure) takes one depth, one motion and one HUD-less picture in the same way.
+It would take either tags and options per half, or inserting generated frames ourselves as Threshold does in Control.
+
+**Where it is switched, and how the mod keeps it off** [S; the mod's part on the stand-in, `test/run` cases `wide` and `wide-fg`]:
+- `0x30174f0` applies the settings: the renderer's `+0x61c` = DLSS frame generation (0 off, 6 dynamic), `+0x620` = FSR's. It zeroes the first
+  itself when DLSS isn't the upscaler, then copies it to `0x611a228` (and "is 6" to `0x611975a`).
+- `0x3018de0(self, output w, h, back buffer w, h, window mode, DLSS count, FSR)` follows, and also runs in every renderFrame before anything
+  reads those values. It gives the swapchain its kind (`0x1d84580`: 0 plain, 1 DLSS, 2 FSR; another kind means a new swapchain).
+- In the frame, `0x30329a0` passes `0x611a228` to `0x1d9b450`, which writes Streamline's switch `0x5cd4a24`; present sends it (`0x1d9d5f0`).
+- With a wide back buffer the mod hooks `0x3018de0` and zeroes the two arguments, the two fields and the two globals, as the game does
+  itself. The swapchain stays plain, the switch stays 0, nothing is tagged. The game's menu may go on showing the setting as on.
+- Half side-by-side looks at the two fields and the switch, so FSR's is refused too (the first package only knew DLSS's), and from the
+  first frame. After switching DLSS's off, 3D returns one update later.
+- Not covered: the engine's own developer override for dynamic frame generation (`0x5ed7a58`, -1 unless set), and what a driver
+  or tool adds after present (such as NVIDIA Smooth Motion), which sees two halves as one picture.
+
+**HDR.** End takes the HDR path when the output's flag is on (`0x1d85070`). It binds the back buffer, sets the viewport and draws one full-screen
+pass; the pair hooks that call as they do the two SDR ones, and the HUD was drawn earlier, in the same graph. Not known: whether that
+shader works out positions from the pixel (then a half would show half the picture) and whether the display's 3D mode takes HDR.
+`session hdr` shows both.
+
+**When end draws nothing.** With SDR, a gamma setting of exactly 1 (`0x5cf9d00`) and the final colour already being the back
+buffer, end skips its draw (`0x3012220`). There would be no halves. Not seen; if it happens ten times running, 3D stops
+and says so in the log.
 
 ## Not established
 

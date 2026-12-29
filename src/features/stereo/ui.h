@@ -60,6 +60,9 @@ void ui_pause_cancel(const char* why);
 // The pause branch of renderHUD, before the HUD pass, at the side-by-side texture: takes both eyes
 // after a capture, then puts them into the texture each paused frame. False: render the frame mono.
 bool ui_pause_prepare(void* r, void* sbs_native, int w, int h);
+// The paused background can follow a change of the output size (the caller then makes the
+// side-by-side texture anew at the new size before ui_pause_prepare).
+bool ui_pause_resizable();
 // [stereo] ui_markers / ui_pause (live), from stereo.cpp's config listener.
 void ui_option(const std::string& id, const std::string& v);
 std::string ui_status();

@@ -19,6 +19,7 @@
 #include "core/module.h"
 #include "core/present.h"
 #include "features/stereo/engine.h"
+#include "features/stereo/eyestate.h"
 #include "features/stereo/gpu.h"
 
 namespace th::stereo {
@@ -57,9 +58,6 @@ constexpr char kSigCapture[] = "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 70 48 
 // game camera's 16:9 projection; an off-screen point is clamped to the safe-area edge (returns true).
 constexpr uintptr_t kRvaHudProject = 0x5edb50;
 constexpr char kSigHudProject[] = "48 8b c4 55 57 41 56 48 8d a8 d8 fc ff ff 48 81 ec 10 04 00 00 48 c7 45 80 fe ff ff ff";
-// The render graph's persisted "lineardepthcopy" (R16_FLOAT, render size; read next frame as
-// previouslineardepth): the left eye's after a pair (eyestate swaps the right eye's list back).
-constexpr uint64_t kHashLinearDepthCopy = 0xca970354dafdca24ull;
 
 using SetConst_t = void(__fastcall*)(int type, const void* data);
 using BindTex_t = void(__fastcall*)(unsigned slot, void* nt);
@@ -311,27 +309,13 @@ void build_markers() {
   g_n_markers += g_mk.size();
 }
 
-void* linear_depth() {
-  const uint8_t* hdr = reinterpret_cast<const uint8_t*>(g_ren.at(kRvaGraphPrev));
-  auto* data = *reinterpret_cast<uint8_t* const*>(hdr);
-  uint32_t n = *reinterpret_cast<const uint32_t*>(hdr + 8);
-  for (uint32_t i = 0; i < n && data && i < 64; i++) {
-    uint8_t* e = data + size_t(i) * kGraphEntry;
-    if (*reinterpret_cast<uint64_t*>(e) == kHashLinearDepthCopy && *reinterpret_cast<int*>(e + kGraphEntryType) == 0) {
-      void* t = *reinterpret_cast<void**>(e + kGraphEntryRes);
-      return t ? g_eng.native(t) : nullptr;
-    }
-  }
-  return nullptr;
-}
-
 // On the engine's list at the HUD's first draw (after both eyes): the left eye's linear depth where
 // each marker's anchor appears in the left eye.
 void probe_markers(ID3D12GraphicsCommandList* cl) {
   g_probed = true;
   ProbeMeta& pm = g_pm[g_pass_ring];
   pm.n = 0;
-  void* depth = linear_depth();
+  void* depth = eyestate_linear_depth();
   if (!depth || g_f.w <= 0) return;
   int rw = nt_w(depth), rh = nt_h(depth);
   for (auto& m : g_mk) {
@@ -373,6 +357,14 @@ struct Pause {
   void* tex = nullptr;   // our Texture2D (2W x H, the side-by-side texture's format)
   int w = 0, h = 0, fmt = -1;
 } g_pause;
+// After a change of the output size during the pause our copy no longer fits. In hsbs the engine's own
+// capture is a copy of the packed back buffer, i.e. both squeezed eyes side by side: its background quad
+// is then drawn once over the whole side-by-side texture, which puts each eye in its half, scaled.
+bool g_pause_wide = false;
+int g_pause_h = 0;  // the paused frame's eye height
+std::atomic<uint64_t> g_n_bg_wide{0};
+std::atomic<bool> g_ui_clip{true};  // stereo.ui_clip (dev, live): each eye's UI draws stay in its half
+std::atomic<uint64_t> g_n_ui_clip{0};
 std::atomic<uint64_t> g_n_capture{0}, g_n_bg_skips{0}, g_n_pause_end{0};
 bool g_hud_pause = false, g_hud_sbs = false, g_bg_seen = false;
 int g_bg_missing = 0;
@@ -432,6 +424,11 @@ void on_draw(ID3D12GraphicsCommandList* cl, int phase, DupDraw& d) {
   if (g_hud_pause && phase == 0 && !t_in_exec && !g_bg_seen && d.count == 6 && d.vp_x == 0 && d.vp_y == 0 &&
       int(d.vp_w) == g_hud_w && int(d.vp_h) == g_hud_h) {
     g_bg_seen = true;
+    if (g_pause_wide) {
+      d.wide = true;
+      g_n_bg_wide++;
+      return;
+    }
     d.skip = true;
     // In its place (after renderHUD's clear, before the menu): both eyes of the last pair.
     if (g_pause.tex && g_pause_target && gpu_copy_on(cl, g_eng.native(g_pause.tex), g_pause_target)) g_n_bg_skips++;
@@ -444,6 +441,13 @@ void on_draw(ID3D12GraphicsCommandList* cl, int phase, DupDraw& d) {
     return;
   }
   if (phase == 0) {
+    // The UI backend draws into the side-by-side target with the whole target as viewport and scissor, so
+    // nothing stopped the left copy of a draw wider than the eye: Coherent's full-screen layers are rounded up to 64
+    // px (1728 for 1680), and the 48 px beyond the eye landed on the right eye's left edge.
+    if (g_hud_sbs && t_in_exec && nt_w(t_rt) == 2 * g_hud_w && g_ui_clip.load(std::memory_order_relaxed)) {
+      d.clip = true;
+      g_n_ui_clip++;
+    }
     if (!g_probed && (!g_mk.empty() || g_reticle_on.load())) probe_markers(cl);
     bool dump = g_dump_huds.load(std::memory_order_relaxed) > 0;
     const Marker* hit = nullptr;
@@ -545,6 +549,7 @@ void ui_option(const std::string& id, const std::string& v) {
   if (id == "stereo.ui_markers") g_markers_on = on;
   else if (id == "stereo.ui_reticle") g_reticle_on = on;
   else if (id == "stereo.ui_pause") g_pause_on = on;
+  else if (id == "stereo.ui_clip") g_ui_clip = on;
 }
 
 void ui_frame(const UiFrame& f) {
@@ -566,6 +571,8 @@ bool ui_pause_sbs() {
   return g_pause_on.load() && (g_pause.pending || g_pause.active) && o_capture && g_f_ok && g_f.pack != 0;
 }
 
+bool ui_pause_resizable() { return ui_pause_sbs() && g_pause.active && g_f.pack == 2; }
+
 bool ui_pause_prepare(void* r, void* sbs_nt, int w, int h) {
   if (!ui_pause_sbs() || !sbs_nt || nt_w(sbs_nt) != 2 * w || nt_h(sbs_nt) != h || !g_eng.copy_region) {
     pause_end("no side-by-side texture");
@@ -586,9 +593,18 @@ bool ui_pause_prepare(void* r, void* sbs_nt, int w, int h) {
     TH_LOG("stereo ui: pause background per eye (%dx%d format %d)", 2 * w, h, fmt);
   }
   if (!g_pause.tex || g_pause.w != 2 * w || g_pause.h != h || g_pause.fmt != fmt) {
-    pause_end("size or format changed");
-    return false;
+    if (g_f.pack != 2) {
+      pause_end("size or format changed");
+      return false;
+    }
+    if (!g_pause_wide)
+      TH_LOG("stereo ui: pause background: the output is now %dx%d (copy %dx%d): the engine's capture over both halves", w, h,
+             g_pause.w, g_pause.h);
+    g_pause_wide = true;
+  } else {
+    g_pause_wide = false;
   }
+  g_pause_h = h;
   g_pause_target = sbs_nt;  // renderHUD clears it first (+0x474/+0x475, live r20): filled at the bg draw
   return true;
 }
@@ -604,6 +620,7 @@ void ui_hud_begin(bool sbs, int w) {
   g_probed = false;
   g_dump_draw = 0;
   g_hud_pause = g_hud_sbs && g_pause.active && g_pause_on.load();
+  if (g_hud_pause) g_hud_h = g_pause_h;  // g_f is the last pair's: the output may have changed size since
   g_hud_obs = !sbs && g_dump_huds.load() > 0;
   if (g_hud_obs) gpu_draw_observe(true);
   if (g_hud_sbs && !g_hud_pause && o_hud_project) build_markers();
@@ -653,10 +670,10 @@ std::string ui_status() {
     std::lock_guard lk(g_smu);
     mk = g_last_mk.empty() ? "[]" : g_last_mk;
   }
-  char b[768];
+  char b[1280];
   snprintf(b, sizeof b,
            "{\"markers_on\":%s,\"pause_on\":%s,\"projections\":%llu,\"markers\":%llu,\"moved_draws\":%llu,\"probes\":%llu,\"w2s\":%llu,"
-           "\"occluded\":%llu,\"reticle\":{\"on\":%s,\"z_hit\":%.2f,\"z\":%.2f,\"shift\":[%.2f,%.2f],\"draws\":%llu},\"pause_captures\":%llu,\"pause_active\":%s,\"bg_skips\":%llu,\"pause_ends\":%llu,\"last\":",
+           "\"occluded\":%llu,\"reticle\":{\"on\":%s,\"z_hit\":%.2f,\"z\":%.2f,\"shift\":[%.2f,%.2f],\"draws\":%llu},\"pause_captures\":%llu,\"pause_active\":%s,\"bg_skips\":%llu,\"bg_wide\":%llu,\"pause_ends\":%llu,\"clip_draws\":%llu,\"last\":",
            g_markers_on.load() ? "true" : "false", g_pause_on.load() ? "true" : "false",
            (unsigned long long)g_n_proj.load(), (unsigned long long)g_n_markers.load(),
            (unsigned long long)g_n_moved.load(), (unsigned long long)g_n_probes.load(), (unsigned long long)g_n_w2s.load(),
@@ -664,7 +681,8 @@ std::string ui_status() {
            g_ret.inv > 0 ? 1.0f / g_ret.inv : 0.0f, g_ret.s[0], g_ret.s[1], (unsigned long long)g_n_reticle_draws.load(),
            (unsigned long long)g_n_capture.load(),
            g_pause.active ? "true" : "false", (unsigned long long)g_n_bg_skips.load(),
-           (unsigned long long)g_n_pause_end.load());
+           (unsigned long long)g_n_bg_wide.load(),
+           (unsigned long long)g_n_pause_end.load(), (unsigned long long)g_n_ui_clip.load());
   return b + mk + "}";
 }
 

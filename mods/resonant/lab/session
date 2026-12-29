@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Aberrant's ten-minute session on rayblaster (LAB.md has the plan). DRY=1 prints the lab commands instead.
+#   pre make saves watch launch shot key off down   as in step3, with files in build/lab/session
+#   ready                3D on as a player would have it (default stage), traces off; checks that it runs
+#   mark NAME            before a part (cutscene, combat, load, pause, resolution): note what the mod counted
+#   check NAME           after it: pairs, single updates, stops, refusals, stalls, and a picture
+#   glint [WxH+X+Y]      camera still, HUD off if possible: does a difference between the eyes follow the view or the order?
+#   walk-look            pictures while turning and walking, in e and in f: shared histories show in motion
+#   rate WxH+X+Y         camera still, a looping effect in the crop: its speed with 3D off, in stage d and in e
+#   full                 a launch of its own: full side-by-side, in a nested Hyprland (also shows the window tag)
+#   hdr                  a launch of its own: the same with an HDR display (switch HDR on in the game's menu)
+#   perf-launch, perf    a launch of its own; in the world, camera still: frame times under the GPU lock
+#   restore              the instance's display and environment as `make` set them (after full, hdr, perf)
+set -uo pipefail
+OUT=${OUT:-$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)/build/lab/session}
+export OUT
+. "$(dirname "$(readlink -f "$0")")/common.sh"
+state() { L call $I stereo; }
+now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
+shots() {  # NAME COUNT SETTLE: NAME-00.png … as fast as the lab takes them, with their times, over one connection
+  local n=$1 c=$2 settle=$3 t
+  [[ -z ${DRY:-} ]] || { echo "+ $c shots $n" >&2; return 0; }
+  ssh -o BatchMode=yes $H "set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT
+    export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER
+    for i in \$(seq -w 0 $((c - 1))); do a=\$(date +%s.%N)
+      quiver lab shot $I \"\$d/$n-\$i.png\" --settle $settle >/dev/null
+      b=\$(date +%s.%N); echo \"$n-\$i.png \$(echo \"\$a \$b\" | awk '{printf \"%.3f\", (\$1+\$2)/2 % 100000}')\" >>\"\$d/$n.times\"; done
+    [ \"${SMALL:-}\" ] && for f in \"\$d\"/*.png; do magick \"\$f\" -quality 95 \"jpg:\$f\"; done  # 5 MB each otherwise
+    tar -C \"\$d\" -c ." | tar -x -C "$DIR" || return 1
+  cat "$DIR/$n.times" >>"$DIR/times.txt"
+}
+defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5' '[stereo]convergence=4' '[stereo]swap_eyes=0' '[trace]enabled=0'; }
+fresh() { DIR=$OUT/$1; rm -rf "${OUT:?}/$1"; mkdir -p "$DIR"; }
+relaunch() {  # instance settings…: down, set, up, launch
+  ready; person_plays && exit 1
+  L down $I; L edit $I net=quiver-only "$@" && L up $I || exit 1
+}
+modcopy() {  # OUT key=value…: a copy of the built mod with [stereo] values for this launch
+  rm -rf "${1:?}"; cp -r "$W/build/resonant/mod" "$1"
+  local kv; for kv in "${@:2}"; do sed -i "s/^${kv%%=*} = .*/${kv%%=*} = ${kv#*=}/" "$1/aberrant.ini"; grep -qx "${kv%%=*} = ${kv#*=}" "$1/aberrant.ini" || exit 1; done
+}
+
+case ${1:-} in
+pre | make | saves | watch | launch | shot | key | stall | off | down) exec "$here/step3" "$@" ;;
+ready)
+  ready; defaults || exit 1; sleep 3; "$0" mark ready && sleep 3 && "$0" check ready ;;
+mark)
+  ready; now_ok; state >"$OUT/${2:?name}.before.json"; date +%s >"$OUT/$2.t0" ;;
+check)
+  ready; now_ok; n=${2:?name}
+  [[ -s $OUT/$n.t0 ]] || { echo "no mark $n" >&2; exit 2; }
+  L shot $I "$OUT/$n.png" --settle 1; state >"$OUT/$n.after.json"; log >"$OUT/$n.log"
+  [[ -z ${DRY:-} ]] || exit 0
+  grep -aE 'fault:|stall:|stereo:|hyprland:' "$OUT/$n.log" | tail -8
+  python3 -I - "$OUT/$n.before.json" "$OUT/$n.after.json" "$(($(date +%s) - $(cat "$OUT/$n.t0")))" <<'PY'
+import json, sys
+b, a = (json.load(open(f)) for f in sys.argv[1:3])
+secs, moved, b, a = max(int(sys.argv[3]), 1), a["left_alone"] - b["left_alone"], b["pair"], a["pair"]
+d = lambda k: a[k] - b[k]
+n, bad = d("pairs"), []
+if a["stopped"]: bad.append("3D stopped itself")
+if a["why"]: bad.append("no 3D: " + a["why"])
+if n <= 0: bad.append("no pairs")
+if d("effects_lost"): bad.append(f"effect lists not as expected {d('effects_lost')} times")
+if d("undrawn"): bad.append(f"{d('undrawn')} pictures not drawn the known way")
+if moved: bad.append(f"{moved} views left alone")
+if abs(d("fences_held") - n) > max(4, n * .02): bad.append(f"{d('fences_held')} fences held for {n} pairs")
+if max(a["longest_ms"]) > 1000: bad.append(f"a call took {max(a['longest_ms'])} ms")
+drawn = {k: a["drawn"][k] - b["drawn"][k] for k in a["drawn"]}
+print(f"{secs} s: {n} pairs, {d('single')} single updates (menus, videos, loading), {d('restarts')} restarts of the histories,"
+      f" drawn {drawn}, longest calls {a['longest_ms']} ms, window tag \"{a['display']['applied']}\"")
+print("BAD: " + "; ".join(bad) if bad else "ok by the numbers: look at the picture too")
+sys.exit(bool(bad))
+PY
+  ;;
+glint)
+  ready; fresh glint; defaults; sleep 6; shots normal 4 .3 || exit 1
+  conf '[stereo]swap_eyes=1'; sleep 6; shots swap 4 .3 || exit 1      # the first call still draws the left half
+  conf '[stereo]swap_eyes=0' '[stereo]separation=0'; sleep 6; shots zero 4 .3 || exit 1
+  conf '[stereo]stage=f'; sleep 6; now_ok; shots fzero 4 .3 || exit 1
+  conf '[stereo]separation=32.5'; sleep 6; now_ok; shots fnormal 4 .3 || exit 1
+  defaults; now_ok; run "$here/pictures.py" glint "$DIR" ${2:+"$2"} | tee "$DIR/result.txt" ;;
+walk-look)
+  ready; fresh motion; defaults
+  for s in e f; do
+    conf "[stereo]stage=$s"; sleep 4; now_ok
+    L mouse $I 400 0 --steps 80 & sleep .3; L shot $I "$DIR/$s-turn.png" --settle 0; wait $!
+    L mouse $I -400 0 --steps 80 & sleep .3; L shot $I "$DIR/$s-back.png" --settle 0; wait $!
+    L key $I w --hold 1200 & sleep .8; L shot $I "$DIR/$s-walk.png" --settle 0; wait $!
+    L key $I s --hold 1200
+  done
+  defaults; now_ok; echo "compare the halves of $DIR/e-*.png and f-*.png by eye" ;;
+rate)
+  ready; crop=${2:?crop}; fresh rate; conf '[stereo]mode=off'; sleep 3; SMALL=1; shots off 24 0 || exit 1
+  conf '[stereo]mode=sbs' '[stereo]stage=d'; sleep 3; shots d 24 0 || exit 1
+  conf '[stereo]stage=e'; sleep 3; shots e 24 0 || exit 1
+  now_ok; run "$here/pictures.py" rate "$DIR" "$crop" | tee "$DIR/result.txt" ;;
+full)
+  modcopy "$OUT/mod-full" mode=sbs output=sbs
+  relaunch display=1920x1080@60+hyprland env.PROTON_ENABLE_WAYLAND=1 env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN=1
+  L launch $I --mod "$OUT/mod-full" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  L shot $I "$OUT/full.png" --settle 2; log | grep -aE 'swapchain|stereo:|hyprland:'
+  [[ -n ${DRY:-} ]] || log | grep -qE 'swapchain .*3840x1080' || { echo "BAD: the swapchain isn't 3840 wide"; exit 1; }
+  echo "now into the world (a look before each key), then: $0 mark full; walk a little; $0 check full" ;;
+hdr)
+  modcopy "$OUT/mod-hdr" mode=sbs
+  relaunch display=1920x1080@60 display.hdr=on sight=on
+  L launch $I --mod "$OUT/mod-hdr" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  echo "switch HDR on in the game's display menu (a look before each key), go into the world, then: $0 mark hdr; $0 check hdr"
+  echo "drawn must count under hdr; quiver --machine $H lab hdr $I and lab shot --hdr show the format" ;;
+perf)
+  # Everything the game shows must be the same for each variant: stand still, no trace, no cap below the result.
+  ready; conf '[trace]enabled=0'
+  [[ -n ${DRY:-} ]] || quiver --machine $H lab show $I | grep -qi 'sight' || { echo "needs sight=on (relaunch: $0 perf-launch)"; exit 1; }
+  v='install:aberrant.ini:[stereo]'
+  L bench $I --gpu --frames --power --rounds 5 --settle 6 --window 20 --samples 0 --out "$OUT/perf" \
+    --variant off="${v}mode=off" --variant 3d="${v}mode=sbs;${v}stage=e" --variant 3d-f="${v}mode=sbs;${v}stage=f"
+  defaults ;;
+perf-launch)
+  relaunch display=1920x1080@240 sight=on
+  L launch $I --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  echo "vertical sync and frame limit off in the game's menu, go into the world, stand still, then: $0 perf" ;;
+restore)
+  L down $I; L edit $I display=1920x1080@60 display.hdr=off sight=off env.PROTON_ENABLE_WAYLAND= env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN= ;;
+*) sed -n 2,13p "$0"; exit 2 ;;
+esac

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -11,9 +12,11 @@
 
 #include "core/config.h"
 #include "core/hook.h"
+#include "core/hyprland.h"
 #include "core/lab.h"
 #include "core/log.h"
 #include "core/present.h"
+#include "core/quiver.h"
 #include "engine.h"
 #include "game.h"
 #include "stereo_common/options.h"
@@ -56,6 +59,11 @@ constexpr Target kStoreOthers{"second previous-transform store", 0x321f900,
                               "48 89 5c 24 08 44 8b 1d ?? ?? ?? ?? 33 db 44 8b d3 4d 85 db 74 4f"};
 constexpr Target kPaintUi{"paint UI views", 0x353e040,
                           "48 89 5c 24 20 44 89 44 24 18 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 60"};
+// (self, output w, h, back buffer w, h, window mode, DLSS FG count, FSR FG). Runs when settings are applied
+// and in every renderFrame before anything reads them; makes the swapchain for the frame generation asked for.
+constexpr Target kSwapchainMode{"swapchain mode", 0x3018de0,
+                                "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 60 "
+                                "41 8b f1 45 8b e0 44 8b ea 48 8b d9"};
 // Checked only: the code whose data the pair keeps for the second call.
 constexpr Target kKeepBuffer{"begin's per-frame constants", 0x300f020,
                              "49 8b 85 90 04 00 00 c5 f8 11 00 49 8b 85 90 04 00 00 48 89 05 df 35 16 03"};
@@ -63,6 +71,13 @@ constexpr Target kPushFence{"push frame fence", 0x1d575b0,
                             "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 50 e8 4c 06 00 00 48 89 44 24 30 33 d2 48 8d 4c 24 20 e8"};
 constexpr Target kFreeFrames{"free finished frames", 0x1d57700,
                              "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 33 f6 39 35 78 fc 17 04"};
+constexpr Target kTaa{"TAA", 0x2fa9b70, "48 8b c4 4c 89 40 18 48 89 50 10 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 98 fd ff ff"};
+constexpr Target kVolumeMake{"volume lighting", 0x2f20e00,
+                             "48 8b c4 48 89 50 10 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 98 fd ff ff"};
+constexpr Target kVolumeFilter{"volume lighting filter", 0x2f232d0,
+                               "48 8b c4 48 89 50 10 53 56 57 41 54 41 55 41 56 41 57 48 81 ec d0 0e 00 00"};
+constexpr Target kLightBlur{"volumetric light blur", 0x2f20350,
+                            "48 8b c4 53 56 57 41 54 41 55 41 56 41 57 48 81 ec 10 02 00 00 c5 f8 29 70 b8"};
 constexpr Target kEffectsDeclare{"declare effects", 0x31b0eb0,
                                  "48 89 54 24 10 48 89 4c 24 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 e1 48 81 ec "
                                  "c8 00 00 00 4c 8b fa 4c 8b d1"};
@@ -71,15 +86,18 @@ constexpr Target kEffectsRecord{"record effects", 0x31b1380,
                                 "00 4c 8b fa 4c 8b e9"};
 
 // --- state ---------------------------------------------------------------------------------------------
-constexpr char kLastStage = 'e';
-std::atomic<char> g_stage{kLastStage};
+constexpr char kLastStage = 'f', kDefaultStage = 'e';  // f hasn't run in the game yet
+std::atomic<char> g_stage{kDefaultStage};
 std::atomic<bool> g_ready{false};                  // hooked
 std::atomic<Output> g_layout{Output::hsbs};        // what the back buffer really allows
 std::atomic<uint64_t> g_pairs{0}, g_mono{0}, g_tripped_at{0};
 std::atomic<uint32_t> g_first_ms{0}, g_second_ms{0};  // longest calls since the mode was chosen
 std::atomic<uint32_t> g_draw_gamma{0}, g_draw_colour{0}, g_draw_hdr{0}, g_clears_skipped{0}, g_stores_skipped{0},
     g_paints{0}, g_paints_skipped{0}, g_restarts{0}, g_fences_dropped{0}, g_resets_repeated{0}, g_effects_repeated{0},
-    g_effects_lost{0};
+    g_effects_lost{0}, g_undrawn{0};
+std::atomic<bool> g_frame_gen{false};  // DLSS or FSR frame generation is on, as of this update
+std::atomic<uint32_t> g_fg_refused{0};
+std::atomic<bool> g_no_halves{false};  // end doesn't draw the way we know: the game's own picture
 
 std::mutex g_why_mu;
 std::string g_why, g_trip;  // why the last update has no pair; why there will be none for the rest of the run
@@ -101,6 +119,12 @@ static_assert(sizeof(Kept) == 16);
 EyeState g_state[2];
 Kept g_other{};         // the list of the eye that isn't rendering
 void* g_other_ssao[4]{};  // and its ambient occlusion histories
+constexpr size_t history_bytes() {
+  size_t n = 0;
+  for (const History& h : kHistories) n += h.bytes;
+  return n;
+}
+uint8_t g_other_histories[history_bytes()];
 bool g_history_reset = false;  // the first call reset the histories (settings changed)
 bool g_live = false;    // both g_state are of the update just before
 bool g_was_pair = false, g_world_seen = false;
@@ -127,8 +151,23 @@ Now now_from_config() {
   Now n{options(), g_stage, false, false};
   if (!g_ready) return n;
   n.pair = n.o.mode == Mode::sbs;
-  n.packed = g_layout == Output::sbs || (n.pair && n.stage >= 'b');
+  // Frame generation takes its depth, motion and HUD-less picture from one full-width frame, so it gets
+  // the game's own picture. A swapchain made twice as wide has no such picture: both halves, always, and
+  // no frame generation (hk_swapchain_mode).
+  bool halves = n.pair && n.stage >= 'b' && !g_no_halves && !g_frame_gen;
+  n.packed = g_layout == Output::sbs || halves;
   return n;
+}
+// Tell the display (window tag) and Quiver's overlay how the picture is packed. Nothing before the first
+// packed picture, so the mod leaves the window alone while 3D is off.
+void announce(bool packed) {
+  static bool said = false;
+  if (packed == said) return;
+  said = packed;
+  const char* name = output_name(g_layout);
+  hypr_set_window_tag(packed ? std::string("stereo-") + name : "");
+  quiver_stereo_layout(packed ? name : "mono");
+  if (!packed) TH_LOG("stereo: one picture again: the window's 3D tag is taken off");
 }
 Now g_now;  // the renderer's thread only
 
@@ -139,10 +178,10 @@ std::string refusal(const Frame& f) {
     if (!g_trip.empty()) return g_trip;
   }
   if (!f.options[kOptWorld] || g_now.stage == '0') return "-";
-  if (global<uint8_t>(kPathTracing)) return "path tracing is on: turn it off in the game's display settings";
-  if (global<uint8_t>(kRayTracing)) return "ray tracing is on: turn it off in the game's display settings";
-  if (global<uint8_t>(kSlFlags + 7)) return "Ray Reconstruction is on: turn it off in the game's display settings";
-  if (global<uint32_t>(kFgActive)) return "frame generation is on: turn it off in the game's display settings";
+  if (global<uint8_t>(kPathTracing)) return "path tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  if (global<uint8_t>(kRayTracing)) return "ray tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  if (global<uint8_t>(kSlFlags + 7)) return "Ray Reconstruction is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  if (g_frame_gen) return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (!g_world_seen) return "-";
   if (!global<void*>(kFrameBuffer)) return "this update has no per-frame constants";
   if (!eye_ready(f.options)) return "the camera isn't one we know";
@@ -155,6 +194,30 @@ void say_why(const std::string& why) {
   g_why = why;
   static int said = 0;
   if (!why.empty() && why != "-" && why != g_trip && said++ < 30) TH_LOG("stereo: no 3D: %s", why.c_str());
+}
+
+// --- frame generation ------------------------------------------------------------------------------------
+uint32_t& field(void* self, size_t at) { return *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(self) + at); }
+
+// The settings are known before the frame, Streamline's own switch only follows during it.
+bool frame_gen_on(void* self) {
+  return field(self, kSelfDlssFg) || field(self, kSelfFsrFg) || global<uint32_t>(kFgActive);
+}
+
+// While the back buffer is twice as wide, frame generation stays off, whatever the settings say: at launch
+// and when it is switched on later. The game does the same itself when DLSS isn't in use.
+void (*o_swapchain_mode)(void*, int, int, int, int, int, int, int);
+void hk_swapchain_mode(void* self, int w, int h, int bw, int bh, int window, int dlss, int fsr) {
+  if (g_layout == Output::sbs && (dlss || fsr || field(self, kSelfDlssFg) || field(self, kSelfFsrFg) || global<uint32_t>(kFgCount))) {
+    dlss = fsr = 0;
+    field(self, kSelfDlssFg) = field(self, kSelfFsrFg) = 0;
+    set_global<uint32_t>(kFgCount, 0);
+    set_global<uint8_t>(kFgDynamic, 0);
+    if (!g_fg_refused++)
+      TH_LOG("stereo: frame generation is on in the game's settings, but doesn't work with full side-by-side: it is kept "
+             "off (for frame generation, use half side-by-side with 3D off, and restart)");
+  }
+  o_swapchain_mode(self, w, h, bw, bh, window, dlss, fsr);
 }
 
 // --- end: each picture into its half ---------------------------------------------------------------------
@@ -275,6 +338,16 @@ void swap_kept(void* self) {
     memcpy(g_other_ssao, mine, sizeof mine);
   }
 }
+void swap_histories(void* self, bool fresh) {
+  uint8_t* other = g_other_histories;
+  for (const History& h : kHistories) {
+    if (auto* o = field<uint8_t*>(self, h.object)) {
+      std::swap_ranges(other, other + h.bytes, o + h.at);
+      if (fresh && h.bytes == 1) o[h.at] = 0;  // the volumes are of an older pair
+    }
+    other += h.bytes;
+  }
+}
 
 // The first call's end queued "this frame is done when the fence is"; the second call still uses the
 // frame's memory. Only the second call's entry may free it.
@@ -336,6 +409,10 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
       TH_LOG("stereo: upscaler %u keeps one history for both eyes: histories are reset every frame (use DLSS or TAA)", upscaler);
     own = false;
   }
+  // Changing between e and f in a running pair: the left eye's volumes and TAA pictures would be old.
+  const bool split = own && stage >= 'f';
+  static bool was_split = false;
+  if (std::exchange(was_split, split) != split) g_live = false;
   const uint8_t game_cut = global<uint8_t>(kCutFlag);
   const uint32_t viewport = global<uint32_t>(kSlViewport);
   bool cut = game_cut || !own || !g_live;
@@ -355,6 +432,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
     if (own) {
       if (g_live) load(f.self, g_state[eye - 1]);
       swap_kept(f.self);
+      if (split) swap_histories(f.self, !g_live);
       set_global(kSlViewport, eye == 1 ? viewport : viewport + 1);
     }
     if (eye == 2) {
@@ -392,7 +470,9 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
 }  // namespace
 
 bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
+  g_frame_gen = frame_gen_on(f.self) && g_layout != Output::sbs;
   g_now = now_from_config();
+  announce(g_now.packed);
   if (g_now.pair) {
     std::string why = refusal(f);
     say_why(why);
@@ -419,6 +499,12 @@ static uintptr_t end_in_half(void* self, End_t original) {
   g_end_tid = GetCurrentThreadId();
   uintptr_t r = original(self);
   g_end_tid = 0;
+  // With SDR, a gamma of 1 and a frame already rendered into the back buffer, end has nothing to draw
+  // (0x3012220): then there are no halves either.
+  static int in_a_row = 0;
+  in_a_row = g_drawn ? 0 : in_a_row + 1;
+  if (!g_drawn) g_undrawn++;
+  if (in_a_row >= 10 && !g_no_halves.exchange(true)) trip("the game doesn't draw its picture the way the mod knows");
   return r;
 }
 
@@ -440,12 +526,13 @@ void pair_register() {
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
     if (id == "stereo.stage") {
       bool ok = v.size() == 1 && (v[0] == '0' || (v[0] >= 'a' && v[0] <= kLastStage));
-      if (!ok && !v.empty()) TH_LOG("stereo: stage \"%s\" doesn't exist: %c", v.c_str(), kLastStage);
-      g_stage = ok ? v[0] : kLastStage;
+      if (!ok && !v.empty()) TH_LOG("stereo: stage \"%s\" doesn't exist: %c", v.c_str(), kDefaultStage);
+      g_stage = ok ? v[0] : kDefaultStage;
     } else if (id == "stereo.mode") {
       std::lock_guard lk(g_why_mu);
       g_trip.clear(), g_why.clear();
       g_first_ms = g_second_ms = 0;
+      g_no_halves = false;
     }
   });
 }
@@ -454,10 +541,11 @@ bool pair_install() {
   bool ok = true;
   for (const Target* t : {&kClear, &kBind, &kDrawGamma, &kDrawColour, &kDrawHdr, &kContext, &kViewport, &kScissor,
                           &kCullReset, &kStoreObjects, &kStoreOthers, &kPaintUi, &kKeepBuffer, &kPushFence, &kFreeFrames,
-                          &kEffectsDeclare, &kEffectsRecord})
+                          &kEffectsDeclare, &kEffectsRecord, &kTaa, &kVolumeMake, &kVolumeFilter, &kLightBlur, &kSwapchainMode})
     ok &= target_ok(*t);
   if (!ok) return false;
-  return target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
+  return target_hook(kSwapchainMode, (void*)hk_swapchain_mode, (void**)&o_swapchain_mode) &&
+       target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
        target_hook(kDrawGamma, (void*)hk_draw_gamma, (void**)&o_draw_gamma) &&
        target_hook(kDrawColour, (void*)hk_draw_colour, (void**)&o_draw_colour) &&
        target_hook(kDrawHdr, (void*)hk_draw_hdr, (void**)&o_draw_hdr) &&
@@ -476,6 +564,10 @@ void pair_start() {
   if (want != Output::sbs) return;
   if (!g_ready || g_stage.load() < 'b') {
     TH_LOG("stereo: full side-by-side needs stereo.mode = sbs at launch: half side-by-side until the next one");
+    return;
+  }
+  if (hypr_display_stereo_now() == 2) {
+    TH_LOG("stereo: this display's 3D mode takes half side-by-side only: output hsbs");
     return;
   }
   g_layout = Output::sbs;
@@ -502,8 +594,10 @@ void pair_trace(std::vector<std::string>& kv) {
            g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(), g_stores_skipped.load(),
            g_paints.load(), g_paints_skipped.load());
   kv.push_back(b);
-  snprintf(b, sizeof b, "pair.once=frame fences held %u, resets repeated %u, effects repeated %u (not possible %u)",
-           g_fences_dropped.load(), g_resets_repeated.load(), g_effects_repeated.load(), g_effects_lost.load());
+  snprintf(b, sizeof b, "pair.once=frame fences held %u, resets repeated %u, effects repeated %u (not possible %u), ends without a draw %u, "
+           "frame generation %s, kept off %u times",
+           g_fences_dropped.load(), g_resets_repeated.load(), g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load(),
+           g_frame_gen ? "on" : "off", g_fg_refused.load());
   kv.push_back(b);
   if (!why.empty() && why != "-") kv.push_back("pair.why=" + why);
 }
@@ -519,13 +613,13 @@ std::string pair_json() {
            "{\"hooked\":%s,\"stage\":\"%c\",\"output\":\"%s\",\"packed\":%s,\"pairs\":%llu,\"single\":%llu,"
            "\"longest_ms\":[%u,%u],\"restarts\":%u,\"drawn\":{\"gamma\":%u,\"colour\":%u,\"hdr\":%u},\"clears_skipped\":%u,"
            "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"fences_held\":%u,\"resets_repeated\":%u,"
-           "\"effects_repeated\":%u,\"effects_lost\":%u,\"stopped\":%s,\"why\":",
+           "\"effects_repeated\":%u,\"effects_lost\":%u,\"undrawn\":%u,\"frame_generation\":%s,\"fg_kept_off\":%u,\"stopped\":%s,\"why\":",
            g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), now_from_config().packed ? "true" : "false",
            (unsigned long long)g_pairs.load(), (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(),
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
-           g_effects_repeated.load(), g_effects_lost.load(), trip.empty() ? "false" : "true");
-  return b + json_str(why) + "}";
+           g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
+  return b + json_str(why) + ",\"display\":" + hypr_status() + "}";
 }
 
 }  // namespace aberrant

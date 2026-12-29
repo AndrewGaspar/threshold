@@ -391,15 +391,29 @@ void issue(ID3D12GraphicsCommandList* cl, UINT count, UINT start, INT base, F&& 
   d.dx = dup ? g_dup_dx.load() : 0;
   if (cb) cb(cl, 0, d);
   if (d.skip) return;
-  bool moved = d.shift[0] != 0 || d.shift[1] != 0;
+  if (d.wide && dup && t_vp_set) {
+    D3D12_VIEWPORT v = t_vp;
+    v.TopLeftX = 0;
+    v.Width = float(2 * d.dx);
+    D3D12_RECT sc0 = cur_scissor(), sc = sc0;
+    sc.left = 0;
+    sc.right = 2 * d.dx;
+    o_setvp(cl, 1, &v);
+    o_setsc(cl, 1, &sc);
+    draw();
+    o_setvp(cl, 1, &t_vp);
+    o_setsc(cl, 1, &sc0);
+    return;
+  }
+  bool clip = d.clip || d.shift[0] != 0 || d.shift[1] != 0;
   if (!dup) {
     issue_at(cl, d.shift[0], 0, 0, draw);
     return;
   }
-  issue_at(cl, d.shift[0], 0, moved ? d.dx : 0, draw);
+  issue_at(cl, d.shift[0], 0, clip ? d.dx : 0, draw);
   if (!t_vp_set) return;
   if (cb) cb(cl, 1, d);
-  issue_at(cl, float(d.dx) + d.shift[1], moved ? d.dx : 0, moved ? 2 * d.dx : 0, draw);
+  issue_at(cl, float(d.dx) + d.shift[1], clip ? d.dx : 0, clip ? 2 * d.dx : 0, draw);
   if (cb) cb(cl, 2, d);
   g_n_dup_draws++;
 }
@@ -741,6 +755,103 @@ bool gpu_probe_value(int ring, int slot, float* v) {
     return true;
   }
   return false;
+}
+
+// Depth rows (gpu.h): a small ring of requests in one mapped readback buffer; a request whose copy
+// is still running is never waited for, only skipped.
+namespace {
+constexpr int kRowReq = 6, kRowMax = 32;
+struct RowReq {
+  uint64_t fence = 0, tag = 0;
+  int w = 0, rows = 0;
+  bool open = false;
+} g_rows[kRowReq];
+ID3D12Resource* g_rows_buf = nullptr;
+uint8_t* g_rows_map = nullptr;
+UINT g_rows_pitch = 0;
+int g_rows_pos = 0;
+}  // namespace
+
+bool gpu_rows_request(void* nt, int rows, uint64_t tag) {
+  Tex t;
+  if (!g_ring_ok || rows < 1 || rows > kRowMax || !engine_tex(nt, t)) return false;
+  D3D12_RESOURCE_DESC d = t.r->GetDesc();
+  if (d.Format != DXGI_FORMAT_R16_FLOAT || d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count != 1)
+    return false;
+  UINT pitch = (UINT(d.Width) * 2 + 511) & ~511u;  // each row its own footprint: 512-byte offsets
+  if (!g_rows_buf || g_rows_pitch < pitch) {
+    if (g_rows_buf) {
+      g_ring.wait(g_ring.next);  // a size change: the old buffer may still be written
+      g_rows_buf->Release();
+      g_rows_buf = nullptr;
+    }
+    for (auto& q : g_rows) q = {};
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = UINT64(pitch) * kRowMax * kRowReq;
+    bd.Height = 1;
+    bd.DepthOrArraySize = 1;
+    bd.MipLevels = 1;
+    bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (FAILED(g_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                              __uuidof(ID3D12Resource), (void**)&g_rows_buf)))
+      return g_rows_buf = nullptr, false;
+    void* p = nullptr;
+    if (FAILED(g_rows_buf->Map(0, nullptr, &p))) {
+      g_rows_buf->Release();
+      return g_rows_buf = nullptr, false;
+    }
+    g_rows_map = static_cast<uint8_t*>(p);
+    g_rows_pitch = pitch;
+  }
+  RowReq& q = g_rows[g_rows_pos];
+  if (q.open && !gpu_fence_done(q.fence)) return false;  // the GPU is that far behind: skip this frame
+  auto* cl = g_ring.begin();
+  enter(cl, t, D3D12_RESOURCE_STATE_COPY_SOURCE);
+  D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+  dst.pResource = g_rows_buf;
+  dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  src.pResource = t.r;
+  src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  for (int i = 0; i < rows; i++) {
+    UINT y = UINT((2 * i + 1) * UINT64(d.Height) / (2 * rows));
+    dst.PlacedFootprint.Offset = UINT64(g_rows_pitch) * UINT(g_rows_pos * kRowMax + i);
+    dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R16_FLOAT, UINT(d.Width), 1, 1, g_rows_pitch};
+    D3D12_BOX box{0, y, 0, UINT(d.Width), y + 1, 1};
+    cl->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+  }
+  leave(cl, t, D3D12_RESOURCE_STATE_COPY_SOURCE);
+  q.fence = g_ring.submit();
+  q.tag = tag;
+  q.w = int(d.Width);
+  q.rows = rows;
+  q.open = true;
+  g_rows_pos = (g_rows_pos + 1) % kRowReq;
+  return true;
+}
+
+bool gpu_rows_result(std::vector<float>& out, int step, uint64_t* tag) {
+  RowReq* best = nullptr;
+  int slot = 0;
+  for (int i = 0; i < kRowReq; i++) {
+    RowReq& q = g_rows[i];
+    if (q.open && gpu_fence_done(q.fence) && (!best || q.fence > best->fence)) best = &q, slot = i;
+  }
+  if (!best || !g_rows_map) return false;
+  step = std::max(1, step);
+  out.clear();
+  for (int i = 0; i < best->rows; i++) {
+    auto* p = reinterpret_cast<const uint16_t*>(g_rows_map + size_t(g_rows_pitch) * size_t(slot * kRowMax + i));
+    for (int x = step / 2; x < best->w; x += step) out.push_back(half_to_float(p[x]));
+  }
+  if (tag) *tag = best->tag;
+  uint64_t f = best->fence;
+  for (auto& q : g_rows)
+    if (q.open && q.fence <= f) q.open = false;  // it and the older ones are done with
+  return true;
 }
 
 }  // namespace th::stereo

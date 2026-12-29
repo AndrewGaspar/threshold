@@ -24,6 +24,8 @@ std::string eyestate_graph();
 // A history texture for a capture (NativeTexture*): kind "gl"/"gr" (graph list entry `i`, engine /
 // right eye), "dlfL"/"dlfR" (DLF history i), "ssaoL"/"ssaoR" (SSAO pair pointer i). Between frames only.
 void* eyestate_texture(const std::string& kind, int i);
+// The left eye's linear depth of the last render (NativeTexture*, R16_FLOAT metres, render size), or null.
+void* eyestate_linear_depth();
 void eyestate_probe(int n);
 
 }  // namespace th::stereo

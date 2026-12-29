@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct IDXGISwapChain;
 struct ID3D12GraphicsCommandList;
@@ -62,6 +63,8 @@ struct DupDraw {
   int dx = 0;                                    // the duplicate's offset (0: observing only)
   float shift[2] = {0, 0};
   bool skip = false;  // phase 0: the draw is not issued at all (neither half)
+  bool clip = false;  // phase 0, duplicating: each issue's scissor is kept inside its half even without a shift
+  bool wide = false;  // phase 0, duplicating: issued once, its viewport stretched over both halves (2 * dx wide)
 };
 using DupCb = void (*)(ID3D12GraphicsCommandList* cl, int phase, DupDraw& d);
 void gpu_dup_callback(DupCb cb);
@@ -77,5 +80,12 @@ bool gpu_probe_value(int ring, int slot, float* v);  // the slot's last copied v
 
 // The engine texture's size and tracked state, for logs ("1920x1080 state 0x4 res 0x...").
 std::string gpu_describe(void* nt);
+
+
+// Whole rows of an R16_FLOAT engine texture read back without waiting: gpu_rows_request (at Present,
+// after the engine submitted its frame) copies `rows` evenly spread rows, gpu_rows_result returns the
+// newest finished request once (every `step`-th texel of each row) with the tag it was given.
+bool gpu_rows_request(void* nt, int rows, uint64_t tag);
+bool gpu_rows_result(std::vector<float>& out, int step, uint64_t* tag);
 
 }  // namespace th::stereo

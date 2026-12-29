@@ -487,6 +487,29 @@ Since the laptop freeze (below) the design is (branch `wip/stereo-ui-pause-fix`)
   background is then the last pair before the stop. Before this, in `hsbs`, that menu showed the
   squeezed pair in each eye (main too).
 - `output = hsbs` needs nothing special now: both eyes come from the side-by-side texture, 1:1.
+- **A resolution change from the pause menu (`hsbs`, fixed).** Seen in the lab: the background showed both eyes in each
+  half (four pictures) until the game was resumed. Cause: the side-by-side texture no longer had the output's size, so the paused
+  path ended ("pause background ends (no side-by-side texture ...)", 5 ms after `ResizeBuffers` 1680x1050, control r59) and the
+  engine drew its own capture into both halves; in `hsbs` that capture is the packed back buffer, both squeezed eyes. Fix: the
+  side-by-side texture is made anew at the new size, and while our copy does not fit, the engine's background quad is
+  drawn once with its viewport over both halves, so each eye's part of the capture lands in its own half (half the horizontal
+  detail until the game is resumed; back at the old resolution our copy is used again). `stereo status` `ui.bg_wide`
+  counts these frames. In `full` / `sbs` nothing changes: the capture is the left eye only, so that background goes flat.
+  Verified (laptop `control` r65, 1920x1080 to 1680x1050 windowed, 2x FG, screenshots): one picture per half, the menu in both, `bg_wide`
+  rising; after resuming the world is right, and the next pause uses our copy again. Changing back to the old size in the same pause was not tried.
+- **A darker strip at the right eye's left edge (fixed, `ui_clip`).** At 1680x1050 the left 48 pixels
+  of the right eye's paused picture were dimmed twice (0.6 x 0.6, live r65), with the resized background and in a fresh
+  pause alike. Cause (static; layer size live, r67: 1728x1088): Coherent rounds its
+  full-screen layers up to 64 px (live logs: 1920x1088 for 1920x1080), so 1680 gives 1728, 48 px more than the eye. The UI
+  backend (ui+0x32080) draws them into the side-by-side texture with the whole target as viewport (live: 3840x1080), and as scissor when
+  the UI asks for none (opcode 10, static), so the left copy ran on into the right half. The right copy's excess falls outside the texture.
+  Fix: each copy's scissor is kept inside its own half, for the backend's draws into the side-by-side texture only (its
+  offscreen layers are left alone). This also holds for any other UI that reaches past the picture's edge.
+  The texture is the same in `full`, `sbs` and `hsbs`, so the fault and the fix are too; `hsbs` halves the strip's width on screen.
+  Expected excess without the fix (width rounded up to 64): 1280, 1600, 1920, 2560, 3840: 0; 3440: 16; 1440: 32; 1366: 42; 1680: 48.
+  Verified (laptop `control` r67, paused, the texture with `ui_clip` 1 against 0): the only columns that differ are the right eye's first 48 at
+  1680x1050, 32 at 1440x900 and 42 at 1366x768 (0.60 of the brightness without the fix), none at 1920x1080. 3440 and `full` / `sbs` on screen were not run.
+  `ui_clip = 0` (dev, live) is the old behaviour; `stereo status` `ui.clip_draws` counts; `stereo grab sbs 0 TAG` saves the texture.
 - Brightness: the copy is the pre-gamma frame and the engine's background was the back buffer. The
   pause dims the wall to 0.600 (`full`, r21) / 0.599 (`hsbs`, r19) of the world's brightness, as the
   engine's own pause did (0.600, r12), so `end`'s blit is an identity here (SDR, default brightness;
@@ -715,6 +738,103 @@ off, 2x, 4x, off, 2x, 4x; spin ~3.5 px/ms):
   ~130 rendered fps shows ~250 / ~490 presents/s.
 - Absolute fps are this RTX 5090 at 1280x720 render per eye with RT off; not a laptop figure.
 
+## Cutscenes: depth-of-field edges and close-ups (2026-12-29)
+
+### The blur's cutout, shifted the other way in each eye (fixed, `depth_dejitter`)
+
+Reported on the Odyssey 3D: in conversations the sharp area around a character is off to one side, the
+other way in each eye.
+
+- **Cause** (static, then live). With frame generation, convergence is an off-axis term in each eye's
+  projection, `viewToClip[2][0]`. The engine reads its *jitter* back out of that same element when it
+  re-renders depth at the output size ("TAA and Upscale Depth", renderer+0x12ff20) and for
+  `g_vPostProcessDejitter` (renderer+0x11dc50). So depth lands beside the colour by the convergence
+  shift, `separation * m00 / convergence / 2` of the width per eye. It grows with zoom, not nearness.
+- **Measured on the user's shots** (one eye each, 3840 wide, by hand): sharp strips of about 48 to 51 px,
+  in live and paused frames alike; the formula gives 49.
+- **Measured in the lab** (laptop, Photo Mode, DLSS SR 1280x720 to 1920x1080, hsbs, m00 2.82, focus on Jesse).
+  The strip where fault and fix differ beside the head was 49 px at convergence 1 (predicted 44 plus the blur's
+  edge) and 17 px at 4 (predicted 11), in 960-wide eye pixels. Mean |diff| around the head to the same eye
+  rendered with no convergence, moved into place (repeat captures: 0.85):
+
+  | | left, conv 1 | right, conv 1 | left, conv 4 | right, conv 4 |
+  |---|---|---|---|---|
+  | before | 1.234 | 1.214 | 0.986 | 1.020 |
+  | after | 0.914 | 0.888 | 0.896 | 0.858 |
+
+- **Fix**: both readers get the element without the eye's convergence term. `stereo status` has
+  `dejitter` (`passes`: depth upscales corrected; `odd`: not the expected view, left alone).
+- **Only the early DLSS path shows it** (renderer+0x802922 set, `dejitter.early` 1). With
+  `m_eDLSSQuality` 2 at start-up the refused Ray Reconstruction feature clears that flag, DLSS runs after post
+  processing, and the same captures showed no fault, with or without the fix.
+- Frame generation itself is not involved: rendered frames had the same fault with `fg.active` 0.
+  Generated frames can't be captured and were not looked at.
+- Vector blur reads the same depth (static), so the same fix applies; not measured. Bloom reads colour only.
+- Without DLSS, convergence is now the image shift even with `[fg]` on (nothing to generate from there); the
+  game's TAA takes its jitter from the projection too (static). Live: shift [-12, 12], image looks right.
+
+### The close-up limit (`max_crossed`, `comfort.h`)
+
+A surface at depth z has a disparity between the eyes of `separation * m00 * (1/z - 1/convergence)` of the image
+width. Cutscene cameras are telephoto (m00 3.1 in the Ahti conversation, 5.9 in the close-up of Jesse's eyes,
+against 1.57 in play; session log), so at 32.5 mm the close-up is about 36 % (computed, with a depth of
+0.47 m estimated from the picture) and a face at 1 m in the conversation 7.7 % (computed).
+
+- **What it does**: when the nearest 5 % of the image would exceed the limit, the separation of the whole
+  image is lowered until it fits. The screen plane stays where it is.
+- **Near depth**: 18 rows x 60 samples of the left eye's linear depth, read back without waiting (2 frames
+  old in the lab). Read every 100 ms (dev: `near_poll_ms`), and every frame while a cinematic's new shot has no reading.
+- **Cinematics and conversations: quick.** Known by `input::InputManager`: no player control (live: off through the
+  opening cinematic, on in play, re/levels.md) or `isConversationOn` (static: set by the exe's conversation HUD,
+  exe+0x5fb9c2; live: in a hub conversation control is off from the start and it is on once the choices show).
+  Control stayed on through the pause menu, the map, aiming, shooting, throwing, dashing and jumping (live, no enemies). On a cut (the engine's flag renderer+0x802923, or a jump of the camera or
+  zoom beyond what a slow frame explains) the separation starts from the depth last measured for a similar shot
+  (camera within 0.5 m, 15 degrees and 10 % of zoom; the last 8 shots), else from what a surface at 0.8 m allows,
+  and eases (0.12 s) to the first measurement. Only a cut the engine did not report raises its flag; the
+  measurement never does, so history is reset once per cut. No measurement in 6 frames: back to the user's
+  separation. Later changes ease: down 0.1 s, up 0.5 s after 0.4 s with room for it.
+- **Play: slow, only for what stays, and 2.5 times the limit** (7.5 %). At 3 % every aim counted: her back is at 0.86 to
+  0.92 m with m00 1.86, 5.4 % (live, r42 and r45), and the depth of the picture went to 18 mm and back with each one.
+  The limit must be exceeded without a break for 0.5 s; then the
+  separation eases down (0.5 s) to what that whole half second allows. It comes back (1.5 s) after 5 s with 15 % of
+  room. No guess, no step and no reset; an engine cut starts again from the user's separation. So a near thing
+  can exceed the limit for a moment.
+- **Offline simulation** (`tools/stereo-comfort-sim.cpp`; not the game): objects at 0.5 m for 0.1-0.3 s leave 32.5 mm
+  untouched; a 0.8-1.2 m sway settles at one value.
+- **Everything follows it in the same frame**: both eyes, convergence, markers, crosshair, outline, and
+  frame generation through the cameras. While it eases, motion vectors hold the real change.
+- **Default 3 %.** Shibata, Kim, Hoffman and Banks, "The zone of comfort" (Journal of Vision 11(8):11, 2011)
+  put the comfortable limit at 2-3 % of the screen width in front of the screen and 1-2 % behind, and
+  Mendiburu gives a 3 % rule; both as cited in Terzic and Hansard's review (arXiv 1703.04574, section 4.3). The papers
+  themselves were not read. Walking around the lobby and brushing past things reached 2.45 % (live, 60 polls), so 3 %
+  leaves that alone and 2 % would not.
+
+Measured before the split into play and cinematics (45ec36c):
+
+| lab, laptop | without | limit 3 | limit 2 |
+|---|---|---|---|
+| Photo Mode close-up of Jesse's head (0.83 m, m00 4.0): status | 12.4 % | 2.99 % (7.8 mm) | 1.99 % (5.2 mm) |
+| the same, matched between the captured eyes | 9.9 to 11.6 % | 2.4 to 2.8 % | 1.6 to 1.9 % |
+| opening cinematic, one sample (0.58 m, m00 2.2): status | 10.5 % | 2.94 % (9.1 mm) | |
+
+After the split (live, laptop, hsbs with 2x frame generation):
+
+- Conversation with a hub employee, 12 cuts (r42, play limit still 3 %): separation 4.6 to 32.5 mm, at most 3.4 % where the
+  unlimited value reached 20.9 %, no extra history reset; a shot that came back started at its remembered value.
+- Play with 5 teleports, 199 s (r48, final code): 30.5 to 32.5 mm, no extra reset, no failed depth reading, no stall
+  once in the world.
+- Aiming and throwing for 45 s (r46): 32.5 mm throughout. A cluttered room for 90 s: 22.8 to 32.5 mm.
+- Frame time under the GPU lock (r44, DLAA, about 40 fps): 24.73 ms without the limit, 24.72 with it, 24.76 reading every
+  frame. No measurable cost.
+- `dlss.render_scale` changed live between performance and quality (r42): both eyes' DLSS and frame generation
+  features were made again without failures and the limit went on.
+
+Not checked: the Ahti scene itself, the Odyssey 3D, a fight with enemies, and how the first two frames after a cut look
+in 3D. Run r44 ended with exit code 1, 1 to 2 s after a live change
+of `max_crossed` and `near_poll_ms`; almost certainly not the mod: the game exited at 02:36:27, the second in which
+systemd-oomd killed programs on the lab laptop for lack of memory (journal), and 444 more such changes ran clean (r45). The limit does not cover things *behind* the
+screen: at m00 5.9 the far background is 4.8 % behind at full separation (computed).
+
 ## Options (`[stereo]`, Quiver page "Stereoscopic 3D")
 
 | key | default | |
@@ -723,7 +843,10 @@ off, 2x, 4x, off, 2x, 4x; spin ~3.5 px/ms):
 | `output` | auto | full, sbs, hsbs, none, auto. Start-up (sizes the swapchain) |
 | `separation` | 32.5 | mm per eye. Live |
 | `convergence` | 4 | screen plane in m, 0 = parallel. Live |
+| `max_crossed` | 3 | the close-up limit: most crossed disparity, % of the image width; 0 = off. Live |
 | `swap_eyes` | 0 | live |
+| dev: `near_poll_ms` | 100 | time between depth readings, 0 = every frame. Live |
+| dev: `depth_dejitter` | 1 | output-size depth without the convergence term (0 = the shifted depth-of-field edges). Live |
 | `hyprland_tag` | 1 | tag the window `stereo-sbs` / `stereo-hsbs` over Hyprland's IPC |
 | `per_eye` | 1 | per-eye temporal state (0 = shared, for comparison) |
 | `dlss_per_eye` | 1 | a DLSS feature per eye |
@@ -731,6 +854,8 @@ off, 2x, 4x, off, 2x, 4x; spin ~3.5 px/ms):
 | dev: `graph_cross` | 0 | with bit 1: per-eye lists, but entry content copied from the other eye's latest (1 `lineardepthcopy`, 2 `colorBufferCopy-2`); bisecting only |
 | dev: `as_once` | 21 | mask: **16 the right eye shares the left eye's acceleration structures** ("Shared acceleration structures": its RT scene update and AS work are skipped; level changes stay in 3D); without 16 (or if its hooks don't match): 1 the right eye's AS job skips the build/compaction entries the left eye's job ran in this pair, 4 it still runs the build entries only it has, 8 also those compactions, 2 also skips its refit list; 0 runs everything twice. The right eye's job is the pair's second, by order |
 | dev: `gfxgraph_replay` | 1 | the right eye re-records the left eye's GfxGraph render-to-pass and particle commands (0 = they draw in the left eye only). Live |
+| dev: `flare_replay` | 1 | the right eye starts each lens flare from the left eye's state (0: flares in the left eye only). Live |
+| dev: `flare_share` | 1 | both eyes use one visibility result per lens flare and pair, from the eye that sees more of it (0: whatever the engine has at each eye). Live |
 | dev: `gfxgraph_declare` | 1 | the right eye's graph re-declares the left eye's GfxGraph commands (offscreen passes: outlines); 2 without swaps and compute dispatches (untested); 0 off. Live |
 | dev: `gfxgraph_eye_view` | 1 | GfxGraph draw-objects (the targeting outline's mask) drawn from the rendering eye instead of the centre camera. Live |
 | dev: `load_mono` | 1 (inert with `as_once` 16) | render mono (both halves) while the engine changes level (jump points, episode reloads, onIsLoading) and until BLAS-build bursts settle: with `as_once` 4 the right eye's new builds hung the first teleport (r41, r42) |
@@ -739,8 +864,9 @@ off, 2x, 4x, off, 2x, 4x; spin ~3.5 px/ms):
 | `ui_markers` | 1 | world-anchored HUD markers at their depth (or in front of what hides them); 0 = screen plane. Live |
 | `ui_reticle` | 1 | the crosshair at the depth the aim ray (the screen centre) first meets; 0 = screen plane. Live |
 | `ui_pause` | 1 | the pause menu's background per eye. Live (from the next pause) |
+| dev: `ui_clip` | 1 | each eye's UI draws are kept inside its half of the side-by-side texture. Live |
 | `hdr_hud_wide` (dev) | 1 | start-up: HDR UI target allocated 2W so the HUD reaches both eyes (r3, r15, r18) |
-| dev: `rand_replay`, `convergence_shift`, `test_pan` | 1, 1, 0 | rand replay; image-shift convergence in sbs (0 = projection; with frame generation always the projection); synthetic yaw °/update |
+| dev: `rand_replay`, `convergence_shift`, `test_pan` | 1, 1, 0 | rand replay; image-shift convergence in sbs (0 = projection; with frame generation and DLSS always the projection); synthetic yaw °/update |
 
 `output = auto` (start-up): on a HypXRland stereo display `sbs` if the larger-swapchain Proton is in
 use (`PROTON_ENABLE_WAYLAND=1` and `WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN=1`), else `hsbs`; elsewhere
@@ -776,7 +902,7 @@ Origins ran 20 minutes this way on the G90XF.
 - **HypXRland end to end** (window tag applied, `auto` resolving to sbs/hsbs) is untested here: the
   lab has no Hyprland. The code path is TB's (core/hyprland.cpp, shared).
 - The ambient probe now runs in both eyes' renders (twice per update), so its own temporal
-  smoothing, if it has any, advances twice as fast; not measured. Lens-flare occlusion queries and other GPU-side per-render state were not checked.
+  smoothing, if it has any, advances twice as fast; not measured. Lens flares: see "Left eye only: lens flares". Other GPU-side per-render state was not checked.
 - No pass-2 shortcuts (shadow maps, probes reused by the second eye): sbs costs a full second
   world render. Same-update vs frame-sequential under a pan (`test_pan`) was not measured.
 
@@ -884,6 +1010,60 @@ dead-letters for 25 s and more), the pairs now advance through every teleport st
 per 25 s step). Not measured: the cost or benefit in frame time of skipping the right eye's RT
 update and AS work (expected to save CPU and GPU time, as nothing RT-related runs twice now).
 
+
+## Left eye only: lens flares (fixed, `flare_replay`)
+
+Seen in the lab (laptop, main 566059f): the flare of the quarry's lamp is in the left eye only.
+
+**Cause (static, renderer; the fix that follows from it works live).** `FlareEngine` (renderer+0x21cac0, called by the pass renderer+0x13e3a0 once per
+world render) keeps a ring of visibility samples per flare (+0xb0, index +0xa0, filled +0xa4) and draws with its mean. It
+empties the ring when the flare was not seen at `frame counter - 1` (+0xf4 against renderer+0x8029d0). The counter
+advances once per update, so the right eye always found the left eye's stamp (`counter`, not `counter - 1`),
+emptied the ring, got a mean of 0 and drew nothing. The left eye then started each update from one sample, so the
+smoothing over the ring was lost there too, and the fade (+0xbc) moved twice per update.
+
+The occlusion queries themselves are not the cause of the missing flare: their pixel counts are read back asynchronously and kept
+(renderer+0x1ab9f0), and both eyes read them from the same place.
+
+**Other effects.** All 56 references to the frame counter were read (static): no other one resets on `counter - 1` in the
+right eye. The two that step an object once per update (skinning +0x1b5d30, level of detail +0x1c8d40) return early in
+the right eye and keep the left eye's result. The GfxGraph effects below had another cause (lists emptied by the first render).
+
+**Fix.** Each flare's index, filled count, fade and stamp from before the left eye are put back before the right eye's
+call, so both take the same step. `flare_replay = 0` (dev, live) is the old behaviour. `stereo status` `flares`:
+`seen` (flares per phase: mono, left, right) and `replays`.
+
+**Verified (laptop `control` r65, quarry lamp, `hsbs`, 2x FG, screenshots):** the flare is in both halves; with `flare_replay = 0` in
+the left only; with 3D off, at rest and after a camera turn, it looks as in 3D. Camera turned three times so the lamp passes at Jesse's head
+(`stereo flares 900`, dev: each flare's brightness per eye, to the log): both eyes follow the same curve, nothing sticks.
+
+**Another flare's result in one eye (fixed).** While a flare was partly hidden, single pairs differed between the eyes by one sample
+of the ring (0.25 to 0.33 of full brightness, r65). Each flare has two occlusion queries, visible pixels (+0x90) and all pixels
+(+0x98), each with one result and at most one draw in flight. Every world render polls them (+0x1ab9f0) and draws a query again
+once the last result is in. Cause (static, d3d): a query keeps its slot in a query heap, and `getData` (d3d+0x40380) calls it finished when
+the heap's fence value is reached, but that value is only written when the frame's queries are resolved (d3d+0x3fac0). The right eye polled a query the
+left eye had drawn in the same update, before that: the heap still had the value of its last use, so it got what an older query had left in
+the slot, often another flare's (live r67: the lamp's flare, 14/14 visible in 2D, read 0/12 or 4/30). In mono a query is polled one
+frame after its draw at the earliest. Fix: the right eye does not poll a query that the left eye drew in this pair
+(all occlusion queries; `stereo status` `flares.early` counts).
+Live (r68, quarry, four headings): each flare's counts are in the same range as with 3D off, in both eyes.
+
+**One visibility result per pair (`flare_share`).** A result belongs to the eye that drew the query, and the timing decides which one that is. Letting
+only the left eye draw them would lose a light that only the right eye sees (left count 0). Live (r68): turning the lamp behind Jesse's head, one
+flare is seen by the right eye only at -127 degrees, by neither at -126, by the left only at -125. So the eyes take turns
+to draw (an eye whose turn does not come is passed over after 2 pairs), each eye's last result is kept (used for up to 16 pairs), and at the
+left eye's `FlareEngine` call one eye's results are chosen for both: the eye with more visible pixels, then with more in all. Both calls
+read the chosen numbers from +0xf4; the engine's own are put back after each. `flare_share = 0` (dev, live) turns only this off (not run with the fix above).
+`stereo status` `flares`: `drawn` (per eye), `one_eye` (flare-pairs that only one eye saw). `stereo flares N` logs each eye's own
+`visible/total` pixels (left|right, -1: no recent result), the heading and the time; with 3D off the engine's (`m`), without sharing too (`e`).
+
+**Verified (laptop `control` r68, 1920x1080, `hsbs`, 2x FG, no GPU lock):** left = right in all of about 14,900 logged flare-pairs, but for the 5 of the pair in which the
+log was switched on (its left half was not logged). Flares seen by one eye are lit in both (screenshot at -127).
+Reappearing takes as many updates as with 3D off. Going dark after the lamp is covered (8 turns each): 6 to 9 updates with 3D off (93 to 141 ms at 16 ms per update),
+9 to 11 in 3D (257 to 324 ms at 30 ms): about 3 updates later, because each eye's result is renewed half as often; the rest is the lower frame rate.
+One turn took 29: the right eye did still see the lamp for most of them.
+
+**Open.** A few flares are in one eye's list only (97 of 25,500 more in the right eye's, r67); not looked at, and the comparison above skips them.
 
 ## Left eye only: GfxGraph effects (fixed, `gfxgraph_replay`, `gfxgraph_declare`)
 

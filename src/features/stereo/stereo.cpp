@@ -38,6 +38,7 @@
 #include "core/present.h"
 #include "core/quiver.h"
 #include "features/fg/fg.h"
+#include "features/stereo/comfort.h"
 #include "features/stereo/engine.h"
 #include "features/stereo/eyestate.h"
 #include "features/stereo/gpu.h"
@@ -57,12 +58,14 @@ struct Params {
   bool swap = false;
   bool hud_both = true;       // draw the HUD into each half (else the left half only)
   int conv_shift = 1;         // full sbs convergence: 1 = shift the finished eye images, 0 = projection
+  double max_crossed = 3.0;   // % of the image width: the close-up limit (comfort.h), 0 = off
 };
 std::mutex g_pmu;
 Params g_p;
 std::atomic<bool> g_packed{false};   // the output is side by side
 std::atomic<int> g_pack{0};          // 0 none, 1 full/sbs (2W swapchain, eyes 1:1), 2 hsbs (W, squeezed)
 std::atomic<bool> g_disabled{false};  // a start-up condition switched stereo off (signatures)
+const bool* g_dlss_on = nullptr;      // rend::RenderOptions::DLSSEnabled (export)
 bool g_fg_linked = false;             // frame generation evaluates per eye (fg_stereo_link, start-up)
 
 Params params() {
@@ -168,10 +171,9 @@ bool packed_now() {
 // render-target pool (so `end`'s blit can sample it), kept until the size or format changes.
 void* g_sbs = nullptr;
 int g_sbs_w = 0, g_sbs_h = 0, g_sbs_fmt = -1;
-void* sbs_texture(void* r, void* cc) {
-  if (!cc || !g_tex2d_init || !g_rt_alloc) return nullptr;
+void* sbs_texture_fmt(void* r, int fmt) {
+  if (!g_tex2d_init || !g_rt_alloc) return nullptr;
   int w = rglob<int>(kRvaOutputSize), h = rglob<int>(kRvaOutputSize + 4);
-  int fmt = at<int8_t>(cc, kNtPixelFormat);
   if (g_sbs && g_sbs_w == 2 * w && g_sbs_h == h && g_sbs_fmt == fmt) return g_sbs;
   void* mgr = at<void*>(r, kRRtManager);
   if (!mgr) return nullptr;
@@ -187,6 +189,8 @@ void* sbs_texture(void* r, void* cc) {
          gpu_describe(gpu_native(g_sbs)).c_str());
   return g_sbs;
 }
+
+void* sbs_texture(void* r, void* cc) { return cc ? sbs_texture_fmt(r, at<int8_t>(cc, kNtPixelFormat)) : nullptr; }
 
 // Frames without a pair (menus, videos, loads) are duplicated into a second 2W texture of the same
 // kind, so the side-by-side texture keeps the last pair (the pause background takes both eyes from
@@ -349,6 +353,242 @@ void __fastcall hk_videoUpdate(void* self, float t, int where) {
     return;
   }
   o_videoUpdate(self, t, where);
+}
+
+// Lens flares (engine.h kRvaFlareEngine). The engine steps each flare's visibility history once per world
+// render and empties it when the frame counter is not one above the last time. Both eyes render under
+// the same counter, so the right eye always found it off by one, emptied the history and drew no flare. Each flare's
+// state from before the left eye is put back for the right eye: both take the same step from the same state,
+// and the history advances once per update as in mono.
+using FlareEngine_t = void(__fastcall*)(void* eng, void* a2, void* list);
+FlareEngine_t o_flareEngine;
+std::atomic<bool> g_flare_replay{true};  // stereo.flare_replay (dev, live): 0 = left eye only, as before
+struct FlareState {
+  void* flare;
+  uint64_t ring, fade;
+  uint32_t seen;
+  float left = 0;  // its brightness in the left eye (flare_level)
+  void* q[2] = {};         // its queries, visible and total
+  uint32_t pixels[2] = {};  // what both eyes read from them this pair
+  bool share = false;
+  std::string note;  // for the log: each eye's own visible/total
+};
+
+// Which eye a flare's occlusion query was drawn for, and what each eye last saw (engine.h kRvaQueryPoll). The
+// engine keeps one result per query, from whichever eye's render drew it last: it could change between the
+// two eyes, and stand for one eye only for as long as the timing lets that eye always draw. In a pair the eyes take
+// turns to draw, and both read the result of the eye that sees more of the light, so a flare that only one eye sees
+// (at the picture's edge, past a near object) shows in both and one that neither sees in none.
+using QueryPoll_t = bool(__fastcall*)(void* q);
+QueryPoll_t o_queryPoll;
+std::atomic<bool> g_flare_share{true};  // stereo.flare_share (dev, live)
+struct FlareQuery {
+  void* q;
+  uint64_t used;         // the last pair whose flares had it
+  int drawn_by = 0;      // whose result is in flight: 1 left, 2 right, 0 mono or unknown (counts for both)
+  int last = 0;          // the eye that had the last turn
+  uint64_t waiting = 0;  // the pair since which the other eye's turn is awaited
+  struct {
+    uint32_t pixels = 0;
+    uint64_t pair = 0;
+    bool ok = false;
+  } eye[2];
+};
+std::mutex g_fqmu;  // the poll may run on a job thread
+// The queries the left eye drew in this pair. The right eye must not poll them: until the frame's queries are resolved, their
+// heap still has the fence value of its last use, so getData calls them finished and returns what an older
+// query left in that slot (d3d+0x40380 / +0x3ff40, static). Mono polls a query at the earliest one frame after its draw.
+std::vector<void*> g_queries_left;
+uint64_t g_queries_left_pair = 0;
+std::atomic<uint64_t> g_n_query_early{0};
+std::vector<FlareQuery> g_flare_queries;
+std::atomic<uint64_t> g_n_flare_drawn[2], g_n_flare_one_eye{0};
+constexpr uint64_t kFlareResultPairs = 16;  // an eye's result older than this is not used
+FlareQuery* flare_query(void* q) {  // g_fqmu held
+  for (auto& e : g_flare_queries)
+    if (e.q == q) return &e;
+  return nullptr;
+}
+bool __fastcall hk_queryPoll(void* q) {
+  std::lock_guard lk(g_fqmu);
+  int ph = g_vis_phase.load(std::memory_order_relaxed);
+  bool eye = ph == 1 || ph == 2;
+  if (g_queries_left_pair != g_pair_seq) g_queries_left.clear(), g_queries_left_pair = g_pair_seq;
+  if (ph == 2 && std::find(g_queries_left.begin(), g_queries_left.end(), q) != g_queries_left.end()) {
+    g_n_query_early++;
+    return false;
+  }
+  FlareQuery* e = g_flare_share.load(std::memory_order_relaxed) ? flare_query(q) : nullptr;
+  if (!e) {
+    bool draw = o_queryPoll(q);
+    if (draw && ph == 1) g_queries_left.push_back(q);
+    return draw;
+  }
+  // The other eye's turn, unless it has not come for it (never a query that nobody draws).
+  bool turn = !eye || e->last != ph || (e->waiting && g_pair_seq - e->waiting > 2);
+  bool was = at<uint8_t>(q, kQueryInFlight) != 0;
+  if (!was && !turn) {
+    if (!e->waiting) e->waiting = g_pair_seq;
+    return false;
+  }
+  bool draw = o_queryPoll(q);
+  if (was && (draw || !at<uint8_t>(q, kQueryInFlight))) {
+    if (at<uint8_t>(q, kQueryHasResult))
+      for (int k = 0; k < 2; k++)
+        if (!e->drawn_by || e->drawn_by == k + 1) e->eye[k] = {at<uint32_t>(q, kQueryPixels), g_pair_seq, true};
+    e->drawn_by = 0;
+  }
+  if (draw && !turn) {
+    at<uint8_t>(q, kQueryInFlight) = 0;
+    if (!e->waiting) e->waiting = g_pair_seq;
+    return false;
+  }
+  if (draw) e->drawn_by = eye ? ph : 0;
+  if (draw && ph == 1) g_queries_left.push_back(q);
+  // A turn is also over when the engine does not draw (its box crosses the near plane).
+  if (eye && turn && (draw || !at<uint8_t>(q, kQueryInFlight))) {
+    e->last = ph;
+    e->waiting = 0;
+    if (draw) g_n_flare_drawn[ph - 1]++;
+  }
+  return draw;
+}
+// Left eye's call: what both eyes will read for this flare. The eye with more visible pixels, then the one with more
+// in all; without a recent result, what the engine has now.
+void flare_choose(uint8_t* f, FlareState& s) {
+  std::lock_guard lk(g_fqmu);
+  FlareQuery* e[2];
+  for (int i = 0; i < 2; i++) {
+    s.q[i] = at<void*>(f, i ? kFlareQueryTotal : kFlareQueryVisible);
+    if (!s.q[i]) return;
+    if (!flare_query(s.q[i])) g_flare_queries.push_back({s.q[i], g_pair_seq});
+  }
+  int64_t n[2][2];  // [query][eye], -1 = no recent result
+  for (int i = 0; i < 2; i++) {
+    e[i] = flare_query(s.q[i]);
+    e[i]->used = g_pair_seq;
+    for (int k = 0; k < 2; k++)
+      n[i][k] = e[i]->eye[k].ok && g_pair_seq - e[i]->eye[k].pair <= kFlareResultPairs ? int64_t(e[i]->eye[k].pixels) : -1;
+  }
+  int k = n[0][1] > n[0][0] || (n[0][1] == n[0][0] && n[1][1] > n[1][0]) ? 1 : 0;
+  for (int i = 0; i < 2; i++) {
+    int64_t v = n[i][k] >= 0 ? n[i][k] : n[i][1 - k];
+    s.pixels[i] = v >= 0 ? uint32_t(v) : at<uint32_t>(s.q[i], kQueryPixels);
+  }
+  s.share = true;
+  if (n[0][k] > 0 && n[0][1 - k] == 0) g_n_flare_one_eye++;
+  char b[96];
+  snprintf(b, sizeof b, "%lld/%lld|%lld/%lld", (long long)n[0][0], (long long)n[1][0], (long long)n[0][1], (long long)n[1][1]);
+  s.note = b;
+}
+// What the engine draws a flare with, apart from its shape: the mean of its visibility samples times
+// the smoothed fade (static, 0x21cac0). For `stereo flares N` (dev): N pairs, per flare and eye, to the log,
+// with each eye's own visible/total pixels (left|right, -1: no recent result).
+float flare_level(uint8_t* f) {
+  int n = at<int>(f, kFlareRing + 4);
+  const float* v = at<const float*>(f, kFlareSamples);
+  if (n <= 0 || n > 4096 || !v) return 0;
+  float sum = 0, a = std::min(1.f, std::max(0.f, at<float>(f, kFlareFade + 4)));
+  for (int i = 0; i < n; i++) sum += v[i];
+  return (3 * a * a - 2 * a * a * a) * sum / float(n);
+}
+std::atomic<int> g_flare_log{0};
+double g_flare_yaw = 0;  // the camera's heading (degrees, as `where` reports it), for that log
+std::vector<FlareState> g_flare_saved;  // renderer thread
+uint64_t g_flare_pair = 0;              // the pair they belong to
+std::atomic<uint64_t> g_n_flares[3], g_n_flare_replays{0};
+void __fastcall hk_flareEngine(void* eng, void* a2, void* list) {
+  int ph = g_vis_phase.load(std::memory_order_relaxed);
+  if (ph < 0 || ph > 2) ph = 0;
+  struct {
+    uint8_t** data;
+    uint32_t count;
+  } l{};
+  if (list) memcpy(&l, list, 12);
+  if (!l.data) l.count = 0;
+  g_n_flares[ph] += l.count;
+  if (ph == 1) {
+    g_flare_saved.clear();
+    g_flare_pair = g_pair_seq;
+    bool share = o_queryPoll && g_flare_share.load(std::memory_order_relaxed);
+    {
+      std::lock_guard lk(g_fqmu);
+      std::erase_if(g_flare_queries, [&](const FlareQuery& e) { return !share || g_pair_seq - e.used > 64; });
+    }
+    for (uint32_t i = 0; i < l.count; i++) {
+      uint8_t* f = l.data[i];
+      g_flare_saved.push_back({f, at<uint64_t>(f, kFlareRing), at<uint64_t>(f, kFlareFade), at<uint32_t>(f, kFlareSeen)});
+      if (share) flare_choose(f, g_flare_saved.back());
+    }
+  } else if (ph == 2 && g_flare_pair == g_pair_seq && g_flare_replay.load(std::memory_order_relaxed)) {
+    // Only flares in this render's own list are touched (a saved pointer is compared, not followed).
+    for (uint32_t i = 0; i < l.count; i++) {
+      uint8_t* f = l.data[i];
+      for (const auto& s : g_flare_saved) {
+        if (s.flare != f) continue;
+        at<uint64_t>(f, kFlareRing) = s.ring;
+        at<uint64_t>(f, kFlareFade) = s.fade;
+        at<uint32_t>(f, kFlareSeen) = s.seen;
+        g_n_flare_replays++;
+        break;
+      }
+    }
+  }
+  // Both eyes read the chosen results; the engine's own are put back after the call (unless a poll wrote a new one).
+  struct Put {
+    void* q;
+    uint32_t was, use;
+  };
+  static std::vector<Put> put;  // renderer thread
+  put.clear();
+  if (ph && g_flare_pair == g_pair_seq)
+    for (uint32_t i = 0; i < l.count; i++)
+      for (const auto& s : g_flare_saved) {
+        if (s.flare != l.data[i]) continue;
+        for (int k = 0; s.share && k < 2; k++) {
+          if (at<void*>(s.flare, k ? kFlareQueryTotal : kFlareQueryVisible) != s.q[k]) continue;
+          put.push_back({s.q[k], at<uint32_t>(s.q[k], kQueryPixels), s.pixels[k]});
+          at<uint32_t>(s.q[k], kQueryPixels) = s.pixels[k];
+        }
+        break;
+      }
+  o_flareEngine(eng, a2, list);
+  for (size_t i = put.size(); i-- > 0;)
+    if (at<uint32_t>(put[i].q, kQueryPixels) == put[i].use) at<uint32_t>(put[i].q, kQueryPixels) = put[i].was;
+  if (g_flare_log.load(std::memory_order_relaxed) <= 0) return;
+  std::string line;
+  if (ph == 0) {  // 3D off: the engine's own, for comparison
+    for (uint32_t i = 0; i < l.count; i++) {
+      uint8_t* f = l.data[i];
+      float v = flare_level(f);
+      uint32_t n[2] = {at<uint32_t>(at<void*>(f, kFlareQueryVisible), kQueryPixels), at<uint32_t>(at<void*>(f, kFlareQueryTotal), kQueryPixels)};
+      char b[96];
+      snprintf(b, sizeof b, " %p %.4f %.4f m%u/%u", (void*)f, v, v, n[0], n[1]);
+      line += b;
+    }
+    TH_LOG("flares mono %llu @%.2f %llu:%s", (unsigned long long)present_frame(), g_flare_yaw, (unsigned long long)GetTickCount64(), line.c_str());
+    g_flare_log--;
+    return;
+  }
+  for (uint32_t i = 0; i < l.count; i++) {
+    float v = flare_level(l.data[i]);
+    for (auto& s : g_flare_saved) {
+      if (s.flare != l.data[i]) continue;
+      if (ph == 1) s.left = v;
+      else if (v > 0 || s.left > 0) {
+        char b[160];
+        char raw[32];  // without flare_share: the engine's own result
+        snprintf(raw, sizeof raw, "e%u/%u", at<uint32_t>(at<void*>(l.data[i], kFlareQueryVisible), kQueryPixels),
+                 at<uint32_t>(at<void*>(l.data[i], kFlareQueryTotal), kQueryPixels));
+        snprintf(b, sizeof b, " %p %.4f %.4f %s", s.flare, s.left, v, s.note.empty() ? raw : s.note.c_str());
+        line += b;
+      }
+      break;
+    }
+  }
+  if (ph != 2) return;
+  TH_LOG("flares pair %llu @%.2f %llu:%s", (unsigned long long)g_pair_seq, g_flare_yaw, (unsigned long long)GetTickCount64(), line.c_str());
+  g_flare_log--;
 }
 
 // GfxGraph effects (engine.h kRvaGfxGraphRecord): the game's node-graph VFX (Polaris, the Hiss'
@@ -964,6 +1204,139 @@ void make_eye_view(const void* src, ViewBuf& dst, double off, double conv_ndc) {
   }
 }
 
+// Jitter against convergence (engine.h kRvaUpscaleDepth): the engine reads its jitter back out of the
+// projection's [2][0], where convergence in the projection sits too. Left in, the upscaled depth is
+// shifted by the convergence, the other way in each eye, and with it everything that reads that depth:
+// the edges of the depth of field's blur, the motion blur's depth. While an eye renders, g_eye_ndc is that
+// eye's convergence term; the two places that take the jitter get it without the term.
+double g_eye_ndc = 0;                          // renderer thread
+std::atomic<bool> g_depth_dejitter{true};      // stereo.depth_dejitter (dev, live): 0 = the fault
+std::atomic<uint64_t> g_n_dejitter{0}, g_n_dejitter_odd{0}, g_n_upscale{0};
+using UpscaleDepth_t = void(__fastcall*)(void** cap, void* data);
+UpscaleDepth_t o_upscaleDepth;
+void __fastcall hk_upscaleDepth(void** cap, void* data) {
+  g_n_upscale++;
+  double ndc = g_eye_ndc;
+  if (ndc == 0 || !g_depth_dejitter.load(std::memory_order_relaxed)) return o_upscaleDepth(cap, data);
+  void* jview = cap[1];
+  if (!jview || jview == cap[2] || std::fabs(at<double>(jview, kViewClip20) - ndc) > 0.05) {
+    g_n_dejitter_odd++;  // not the view it should be (the jitter is a few thousandths)
+    return o_upscaleDepth(cap, data);
+  }
+  double keep = at<double>(jview, kViewClip20);
+  at<double>(jview, kViewClip20) = keep - ndc;
+  o_upscaleDepth(cap, data);
+  at<double>(jview, kViewClip20) = keep;
+  g_n_dejitter++;
+}
+using BuildGraph_t = void(__fastcall*)(void* r, void* view, void* jview, void* a4, void* a5, void* a6);
+BuildGraph_t o_buildGraph;
+using SetProvider_t = void(__cdecl*)(int id, const void* data, const char* name);
+SetProvider_t g_setProvider;
+void __fastcall hk_buildGraph(void* r, void* view, void* jview, void* a4, void* a5, void* a6) {
+  // jview == view: renderFrame's path without temporal jitter (0x11e502), which does not write the value
+  // first; subtracting there would add up from frame to frame.
+  if (g_eye_ndc != 0 && jview != view && g_depth_dejitter.load(std::memory_order_relaxed)) {
+    float* v = &rglob<float>(kRvaDejitterVal);
+    v[0] -= float(g_eye_ndc * 0.5);
+    g_setProvider(rglob<int>(kRvaDejitterId), v, nullptr);
+  }
+  o_buildGraph(r, view, jview, a4, a5, a6);
+}
+void dejitter_start() {
+  void* ud = reinterpret_cast<void*>(g_rimg.at(kRvaUpscaleDepth));
+  void* bg = reinterpret_cast<void*>(g_rimg.at(kRvaBuildGraph));
+  g_setProvider = reinterpret_cast<SetProvider_t>(module_export(kD3D, kExpSetProviderData, "stereo"));
+  if (!g_setProvider || !sig_match(ud, kSigUpscaleDepth) || !sig_match(bg, kSigBuildGraph) ||
+      !hook_fn(ud, (void*)hk_upscaleDepth, (void**)&o_upscaleDepth, "TAA and Upscale Depth pass (stereo: depth per eye)") ||
+      !hook_fn(bg, (void*)hk_buildGraph, (void**)&o_buildGraph, "render graph build (stereo: dejitter per eye)"))
+    TH_LOG("stereo: depth upscale not matched: depth of field edges shifted in each eye with frame generation");
+}
+
+// The close-up limit (comfort.h): the separation this frame renders with. The near depth comes from
+// rows of the left eye's linear depth, requested at Present (comfort_present) and read when the
+// GPU is done with them, usually one or two frames later.
+stereo_comfort::Limiter g_limit;
+using InputQuery_t = bool(__fastcall*)(void*);
+InputQuery_t g_playerControl, g_conversation;
+void* const* g_inputMgr;
+std::atomic<int> g_cine_why{0};  // status: 1 no player control, 2 a conversation
+void cinematic_start() {
+  g_inputMgr = static_cast<void* const*>(module_export(kInput, kExpInputInstance, "stereo"));
+  void* pc = module_export(kInput, kExpPlayerControl, "stereo");
+  void* cv = module_export(kInput, kExpConversation, "stereo");
+  if (!g_inputMgr || !pc || !cv || !sig_match(pc, kSigPlayerControl) || !sig_match(cv, kSigConversation)) {
+    g_inputMgr = nullptr;
+    TH_LOG("stereo: InputManager not matched: the close-up limit treats cinematics like play (slow)");
+    return;
+  }
+  g_playerControl = reinterpret_cast<InputQuery_t>(pc);
+  g_conversation = reinterpret_cast<InputQuery_t>(cv);
+}
+// A cinematic (the player has no control) or a conversation, not play.
+bool in_cinematic() {
+  void* im = g_inputMgr ? *g_inputMgr : nullptr;
+  if (!im) return false;
+  bool control = g_playerControl(im), conv = g_conversation(im);
+  g_cine_why = (control ? 0 : 1) | (conv ? 2 : 0);
+  return !control || conv;
+}
+constexpr int kDepthRows = 18, kDepthStep = 32;  // 18 x 60 samples at 1920x1080
+constexpr double kNearFraction = 0.05;           // near over 5 % of the image
+uint64_t g_depth_want = 0;                       // the pair whose depth Present reads (0: none)
+// stereo.near_poll_ms (dev, live): the time between depth readings, 0 = every frame; every frame in any
+// case while a cinematic's new shot has none.
+std::atomic<double> g_near_poll_ms{100};
+std::atomic<uint64_t> g_n_depth_read{0}, g_n_depth_miss{0}, g_n_limited{0}, g_n_snap{0};
+uint64_t g_depth_lag = 0;
+double limited_separation(const Params& p, const void* view, uint64_t id) {
+  static LARGE_INTEGER freq{}, last{};
+  LARGE_INTEGER now;
+  if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&now);
+  const double* c = reinterpret_cast<const double*>(static_cast<const uint8_t*>(view) + kMViewToClip);
+  const double* m = reinterpret_cast<const double*>(static_cast<const uint8_t*>(view) + kMViewToWorld);
+  stereo_comfort::Frame f;
+  f.id = id;
+  f.dt = last.QuadPart ? double(now.QuadPart - last.QuadPart) / double(freq.QuadPart) : 0;
+  last = now;
+  f.separation = p.separation_mm / 1000.0;
+  f.screen = p.convergence_m;
+  f.m00 = c[0] > 0.05 && c[0] < 50 ? c[0] : 0;
+  for (int k = 0; k < 3; k++) f.pos[k] = m[9 + k], f.fwd[k] = m[6 + k];
+  f.cut = rglob<uint8_t>(kRvaCameraCut) != 0;
+  f.cinematic = p.max_crossed > 0 && in_cinematic();
+  g_limit.s.max_crossed = p.max_crossed / 100.0;
+  if (p.max_crossed > 0) {
+    static std::vector<float> z;
+    uint64_t tag = 0;
+    if (gpu_rows_result(z, kDepthStep, &tag)) {
+      g_limit.measured(tag, stereo_comfort::near_depth(z, kNearFraction));
+      g_n_depth_read++;
+      g_depth_lag = id - tag;
+    }
+  }
+  double e = g_limit.update(f);
+  if (p.max_crossed > 0) {
+    static double since = 1e9;  // ms
+    since += f.dt * 1000;
+    if (g_limit.waiting() || since >= g_near_poll_ms.load(std::memory_order_relaxed)) g_depth_want = id, since = 0;
+  }
+  if (e < f.separation) g_n_limited++;
+  // A step of the separation is a camera cut for the engine: its own flag, cleared by its `end`.
+  if (g_limit.snapped() && p.max_crossed > 0 && !rglob<uint8_t>(kRvaCameraCut)) {
+    rglob<uint8_t>(kRvaCameraCut) = 1;
+    g_n_snap++;
+  }
+  return e;
+}
+void comfort_present() {
+  if (!g_depth_want) return;
+  void* d = eyestate_linear_depth();
+  if (!d || !gpu_rows_request(d, kDepthRows, g_depth_want)) g_n_depth_miss++;
+  g_depth_want = 0;
+}
+
 double conv_ndc_for(const Params& p, const void* view, double off) {
   if (off == 0 || p.convergence_m <= 0) return 0;
   const double* c = reinterpret_cast<const double*>(static_cast<const uint8_t*>(view) + kMViewToClip);
@@ -987,10 +1360,12 @@ void render_eye(void* r, const void* view, void* a3, void* a4, void* a5, const P
   make_eye_view(view, v, off, ndc);
   g_eye_now = eye;
   g_eye_off_m = float(off);
+  g_eye_ndc = ndc;
   eyestate_enter(r, pair_eye);
   o_renderWorld(r, v.b, a3, a4, a5);
   eyestate_leave(r, pair_eye);
   g_eye_now = 0;
+  g_eye_ndc = 0;
   g_eye_off_m = 0.f;
   g_n_biased++;
 }
@@ -999,6 +1374,10 @@ void __fastcall hk_renderWorld(void* r, const void* view, void* a3, void* a4, vo
   g_renderer = r;
   ui_pair_rendered();  // any world render: the pause background (ui.cpp) ends
   g_n_worlds++;
+  if (g_flare_log.load(std::memory_order_relaxed) > 0) {
+    const double* m = reinterpret_cast<const double*>(static_cast<const uint8_t*>(view) + kMViewToWorld);
+    g_flare_yaw = std::atan2(m[6], m[8]) * 57.29577951308232;
+  }
   int nth = g_worlds_this_frame++;
   Params p = params();
   if (census_on()) {
@@ -1042,7 +1421,13 @@ void __fastcall hk_renderWorld(void* r, const void* view, void* a3, void* a4, vo
   // undo a projection shift; Torchbearer measured that), else in the projection.
   // With frame generation the projection (its per-eye DLSS-G features are sized to the eye; an image
   // shift would re-size them whenever the game's zoom moves the shift; measured equal, docs/stereo.md).
-  bool shift_conv = p.conv_shift != 0 && !g_fg_linked;
+  // Without DLSS there is nothing to generate from, and the game's TAA takes its jitter from the projection
+  // like the depth upscale (static, renderer+0x146a20): the image shift again.
+  bool shift_conv = p.conv_shift != 0 && !(g_fg_linked && (!g_dlss_on || *g_dlss_on));
+  // Close-ups: everything below (both eyes, convergence, the UI) uses the limited separation. While it
+  // eases, the previous cameras (eyestate) stay the ones the previous images were rendered with, so
+  // history reprojects to where it really was; a step is a camera cut (limited_separation).
+  p.separation_mm = limited_separation(p, view, g_pair_seq + 1) * 1000.0;
   g_shift[0] = g_shift[1] = 0;
   if (shift_conv && p.convergence_m > 0) {
     double ndc = std::fabs(conv_ndc_for(p, view, p.separation_mm / 1000.0));
@@ -1143,6 +1528,9 @@ void __fastcall hk_renderHUD(void* r) {
     // except the engine's own background quad, and `end` blits it like a pair.
     int w = rglob<int>(kRvaOutputSize), h = rglob<int>(kRvaOutputSize + 4);
     void* sbs = g_sbs;  // the pairs' side-by-side texture (the colour target's format)
+    // The resolution was changed in the pause menu: the texture anew at the new size (its content is not needed).
+    if (!cct && sbs && (g_sbs_w != 2 * w || g_sbs_h != h) && w > 0 && h > 0 && ui_pause_resizable())
+      sbs = sbs_texture_fmt(r, g_sbs_fmt);
     if (cct || !sbs || g_sbs_w != 2 * w || g_sbs_h != h || !ui_pause_prepare(r, gpu_native(sbs), w, h)) {
       if (!cct) ui_pause_cancel("no side-by-side texture or a colour target set");
       o_renderHUD(r);
@@ -1293,7 +1681,9 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
     std::lock_guard lk(g_cmu);
     if (!g_grab_kind.empty() && gpu_ready()) {
       char name[512];
-      void* t = g_grab_kind == "bb" ? bb : eyestate_texture(g_grab_kind, g_grab_i);
+      void* t = g_grab_kind == "bb"    ? bb
+                : g_grab_kind == "sbs" ? (g_sbs ? gpu_native(g_sbs) : nullptr)  // both eyes, full width, before packing
+                                       : eyestate_texture(g_grab_kind, g_grab_i);
       snprintf(name, sizeof name, "%s\\stereo_%08llu_%s_%s%d.raw", g_shot_dir.c_str(), (unsigned long long)frame,
                g_grab_tag.c_str(), g_grab_kind.c_str(), g_grab_i);
       if (t && gpu_capture(t, name)) g_shot_files.push_back(name);
@@ -1310,6 +1700,7 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
       g_shots_left--;
     }
   }
+  if (gpu_ready()) comfort_present();
   g_pair = false;
   g_composed = false;
   g_end_composed = false;
@@ -1391,7 +1782,28 @@ std::string status_json() {
            (unsigned long long)present_frame(), hypr_display_stereo(), gpu_status().c_str(),
            eyestate_status().c_str(), window_status().c_str(), (unsigned long long)g_n_pause_sbs.load(),
            ui_status().c_str());
-  return b;
+  char cb[1536];
+  snprintf(cb, sizeof cb,
+           ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
+           "\"cinematic\":%s,\"cinematic_why\":%d,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
+           "\"flares\":{\"on\":%s,\"seen\":[%llu,%llu,%llu],\"replays\":%llu,\"share\":%s,\"drawn\":[%llu,%llu],\"one_eye\":%llu,\"early\":%llu},"
+           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
+           p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
+           g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_cine_why.load(), g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
+           (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_snap.load(), (unsigned long long)g_n_depth_read.load(),
+           (unsigned long long)g_n_depth_miss.load(), (unsigned long long)g_depth_lag,
+           o_flareEngine && g_flare_replay.load() ? "true" : "false", (unsigned long long)g_n_flares[0].load(),
+           (unsigned long long)g_n_flares[1].load(), (unsigned long long)g_n_flares[2].load(),
+           (unsigned long long)g_n_flare_replays.load(),
+           o_queryPoll && g_flare_share.load() ? "true" : "false", (unsigned long long)g_n_flare_drawn[0].load(),
+           (unsigned long long)g_n_flare_drawn[1].load(), (unsigned long long)g_n_flare_one_eye.load(),
+           (unsigned long long)g_n_query_early.load(),
+           o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
+           (unsigned long long)g_n_dejitter_odd.load(), (unsigned long long)g_n_upscale.load(),
+           g_rimg ? int(rglob<uint8_t>(kRvaEarlyUpscale)) : -1);
+  std::string s = b;
+  if (!s.empty() && s.back() == '}') s.pop_back(), s += cb;
+  return s;
 }
 
 bool g_hooked = false;
@@ -1523,6 +1935,12 @@ void stereo_register() {
       g_p.separation_mm = atof(v.c_str());
     } else if (id == "stereo.convergence") {
       g_p.convergence_m = atof(v.c_str());
+    } else if (id == "stereo.max_crossed") {
+      g_p.max_crossed = v.empty() ? Params().max_crossed : atof(v.c_str());
+    } else if (id == "stereo.near_poll_ms") {
+      g_near_poll_ms = v.empty() ? 100 : atof(v.c_str());
+    } else if (id == "stereo.depth_dejitter") {
+      g_depth_dejitter = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.swap_eyes") {
       g_p.swap = truthy(v);
     } else if (id == "stereo.hud_both") {
@@ -1546,13 +1964,17 @@ void stereo_register() {
       g_gfx_eye_view = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.gfxgraph_replay") {
       g_gfx_replay = !(v == "0" || v == "false" || v == "off");
+    } else if (id == "stereo.flare_share") {
+      g_flare_share = !(v == "0" || v == "false" || v == "off");
+    } else if (id == "stereo.flare_replay") {
+      g_flare_replay = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.load_mono") {
       g_load_mono = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.rt_async_build") {
       g_rt_async_keep = truthy(v);
     } else if (id == "stereo.hdr_hud_wide") {
       g_hud_wide_on = truthy(v);
-    } else if (id == "stereo.ui_markers" || id == "stereo.ui_pause" || id == "stereo.ui_reticle") {
+    } else if (id == "stereo.ui_markers" || id == "stereo.ui_pause" || id == "stereo.ui_clip" || id == "stereo.ui_reticle") {
       ui_option(id, v);
     } else if (id == "stereo.hyprland_tag") {
       g_tag_on = !(v == "0" || v == "false" || v == "off");
@@ -1624,12 +2046,16 @@ void stereo_register() {
       g_shot_files.clear();
       return json_str("grabbing " + g_grab_kind + " " + a[2] + " at the next Present");
     }
+    if (sub == "flares") {
+      g_flare_log = a.size() > 1 ? atoi(a[1].c_str()) : 100;
+      return json_str("logging the flares of the next pairs to threshold.log");
+    }
     if (sub == "probe") {
       eyestate_probe(a.size() > 1 ? atoi(a[1].c_str()) : 4);
       return json_str("probing the next eye renders into threshold.log");
     }
     ok = false;
-    return json_str("usage: stereo [status|hyprland|census N|shots N TAG [SKIP]|files|probe N]");
+    return json_str("usage: stereo [status|hyprland|census N|shots N TAG [SKIP]|files|probe N|flares N]");
   });
 }
 
@@ -1667,6 +2093,9 @@ void stereo_start() {
     return;
   }
   eyestate_start(g_rimg);
+  dejitter_start();
+  cinematic_start();
+  g_dlss_on = reinterpret_cast<const bool*>(module_export(kRenderer, kExpDLSSEnabled, "stereo"));
   if (g_pack.load() != 0) {
     UiEngine ue;
     ue.copy_region = g_copy_region;
@@ -1702,6 +2131,14 @@ void stereo_start() {
              !hook_fn(gg, (void*)hk_gfxRecord, (void**)&o_gfxRecord, "GfxGraphEngine pass (stereo: GfxGraph effects in both eyes)")) {
     TH_LOG("stereo: GfxGraph hooks failed: GfxGraph effects in the left eye only");
   }
+  if (void* fe = reinterpret_cast<void*>(g_rimg.at(kRvaFlareEngine));
+      !sig_match(fe, kSigFlareEngine) ||
+      !hook_fn(fe, (void*)hk_flareEngine, (void**)&o_flareEngine, "FlareEngine (stereo: lens flares in both eyes)"))
+    TH_LOG("stereo: flare engine not matched or hooked: lens flares in the left eye only");
+  else if (void* qp = reinterpret_cast<void*>(g_rimg.at(kRvaQueryPoll));
+           !sig_match(qp, kSigQueryPoll) ||
+           !hook_fn(qp, (void*)hk_queryPoll, (void**)&o_queryPoll, "occlusion query poll (stereo: one flare visibility per pair)"))
+    TH_LOG("stereo: occlusion query poll not matched or hooked: a flare may differ between the eyes for single pairs");
   if (HMODULE crt = GetModuleHandleW(L"ucrtbase.dll")) {
     void* r = (void*)GetProcAddress(crt, "rand");
     if (!r || !hook_fn(r, (void*)hk_rand, (void**)&o_rand, "ucrtbase!rand"))

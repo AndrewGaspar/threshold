@@ -158,6 +158,31 @@ constexpr char kSigRtFreeDepth[] = "40 56 57 41 56 48 83 ec 30 48 c7 44 24 20 fe
 constexpr char kExpVideoUpdateAsync[] = "?updateAsync@VideoStreamerFactory@rend@@QEAAXMW4VideoLocation@2@@Z";
 constexpr char kSigVideoUpdateAsync[] = "48 89 5c 24 10 57 48 83 ec 50 80 3d ?? ?? ?? ?? 00 41 0f b6 d8";
 
+// Lens flares (static). The world render's pass 0x13e3a0 (above GfxGraph's) calls FlareEngine 0x21cac0(engine,
+// -, {rend::Flare** data, u32 count}): per visible flare it writes the visible share of its occlusion
+// queries (their last pixel counts, read back asynchronously) into the ring +0xb0 at index +0xa0, steps the
+// index and the filled count +0xa4 (size +0xa8), fades +0xbc by the frame time towards on / off (+0xb8),
+// and draws with the ring's mean times the fade. If +0xf4 (the renderer's frame counter 0x8029d0 when last seen)
+// is not counter - 1 the ring is emptied first: then the mean is 0 and nothing is drawn.
+constexpr uintptr_t kRvaFlareEngine = 0x21cac0;
+constexpr char kSigFlareEngine[] =
+    "48 8b c4 4c 89 40 18 48 89 50 10 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 38 fe ff ff 48 81 ec 88 "
+    "02 00 00";
+constexpr size_t kFlareRing = 0xa0;   // {i32 index, i32 filled}
+constexpr size_t kFlareFade = 0xb8;   // {i32 on, float fade}
+constexpr size_t kFlareSeen = 0xf4;   // u32
+constexpr size_t kFlareSamples = 0xb0;  // float*, the ring
+// Their occlusion queries (static): rend::OcclusionQuery* at flare+0x90 (depth tested: the visible pixels) and
+// +0x98 (no depth test: all pixels in the picture). Each world render polls every query in its visible list with
+// 0x1ab9f0(query) -> bool: a finished result goes to +0xf4 (+0xf0 = 1: there is one) and clears +0xef (in flight); with
+// none in flight it sets +0xef and returns 1, and the caller (0x1b1920 or 0x1b2160) draws the query with this render's
+// camera and depth. One in flight per query, so a result belongs to whichever eye's render drew it.
+constexpr size_t kFlareQueryVisible = 0x90, kFlareQueryTotal = 0x98;
+constexpr uintptr_t kRvaQueryPoll = 0x1ab9f0;
+constexpr char kSigQueryPoll[] =
+    "48 89 5c 24 10 57 48 81 ec c0 00 00 00 48 8b d9 e8 ?? ?? ?? ?? 33 ff 40 38 bb ef 00 00 00 74 57";
+constexpr size_t kQueryInFlight = 0xef, kQueryHasResult = 0xf0, kQueryPixels = 0xf4;
+
 // GfxGraph effects (the game's node-graph VFX: Polaris, the Hiss' damage / cloak / shield effects;
 // static, renderer). rend::GfxGraphEngine (instance renderer+0x802898) keeps
 // +0x38 GfxGraphRenderToPassCommand* and +0x48 GfxGraphDrawParticleSystemsCommand* (r::Vector
@@ -210,6 +235,47 @@ constexpr uintptr_t kRvaRtAsyncBuild = 0x90e540;
 // the left eye's rays may still be in flight on that queue; at a level change that hung the GPU
 // (rayblaster r8: the ray queue's list never completed, with the async build already off).
 constexpr uintptr_t kRvaD3DRtAsyncUpload = 0x136d20;
+
+// Temporal upscaling (DLSS, "early" path: renderer+0x802922 set) and the depth the later passes read
+// (static; docs/stereo.md "Depth of field"). The graph's "TAA and Upscale Depth" pass (captures
+// {RendererX86*, the jittered view, the main view}, pass data) upscales colour and re-renders
+// gbufferdepth / lineardepth at the output size, moved by minus the jitter, which it takes from the
+// jittered view's projection: [2][0] * 0.5, [2][1] * -0.5. renderFrame (0x11dc50) publishes the same
+// two numbers as g_vPostProcessDejitter for the late path's readers right before it builds the graph
+// (0x11ee20: r, main view, jittered view, ...). An off-axis projection (our convergence) sits in
+// the same [2][0] and is not jitter.
+constexpr uintptr_t kRvaUpscaleDepth = 0x12ff20;
+constexpr char kSigUpscaleDepth[] =
+    "48 8b c4 48 89 48 08 55 56 57 41 54 41 55 41 56 41 57 48 81 ec d0 01 00 00 48 c7 80 80 fe ff ff fe ff ff ff 48 89 "
+    "58 10";
+constexpr uintptr_t kRvaEarlyUpscale = 0x802922;  // u8
+constexpr uintptr_t kRvaBuildGraph = 0x11ee20;
+constexpr char kSigBuildGraph[] =
+    "48 8b c4 55 56 57 41 54 41 55 41 56 41 57 48 8d a8 98 f9 ff ff 48 81 ec 30 07 00 00 48 c7 85 e0 02 00 00 fe ff ff "
+    "ff 48";
+constexpr uintptr_t kRvaDejitterId = 0x12944d8;   // int: the provider's id for g_vPostProcessDejitter
+constexpr uintptr_t kRvaDejitterVal = 0x12944e0;  // float[2]: the engine's copy of the value
+constexpr char kExpSetProviderData[] = "?setProviderData@ConstantValueProviderRegistry@d3d@@SAXHPEBXPEBD@Z";
+constexpr size_t kViewClip20 = kViewM + 0xd0 + 8 * 8;  // rend::View: viewToClip[2][0], double
+
+// The engine's own camera-cut flag for the frame being rendered (static: rend::VectorBlur::makeCameraCut
+// writes it, slot 15 drops the previous camera on it, renderFrame publishes it as g_uCameraCut, `end`
+// clears it).
+constexpr uintptr_t kRvaCameraCut = 0x802923;  // u8
+
+// Cinematics and conversations (static; player control live, re/levels.md "Cinematics and player control"):
+// input::InputManager::isPlayerControlEnabled is false in cinematics; isConversationOn is set by the exe's
+// conversation HUD (exe+0x5fb9c2).
+constexpr wchar_t kInput[] = L"input_rmdwin10_f.dll";
+constexpr char kExpInputInstance[] = "?sm_pInstance@InputManager@input@@0PEAV12@EA";
+constexpr char kExpPlayerControl[] = "?isPlayerControlEnabled@InputManager@input@@QEAA_NXZ";
+constexpr char kSigPlayerControl[] = "80 79 7e 00 74 09 80 79 7d 00 74 03 b0 01 c3";
+constexpr char kExpConversation[] = "?isConversationOn@InputManager@input@@QEAA_NXZ";
+constexpr char kSigConversation[] = "0f b6 41 76 c3";
+
+// The render graph's persisted "lineardepthcopy" (R16_FLOAT, metres, render size; read next frame as
+// previouslineardepth): the left eye's after a pair (eyestate swaps the right eye's list back).
+constexpr uint64_t kHashLinearDepthCopy = 0xca970354dafdca24ull;
 
 // High-res screenshot tiles (slots 25-27 write them): the renderer's own "several renders per
 // update" guards compare them. The graph's Cleanup pass refreshes object previous transforms

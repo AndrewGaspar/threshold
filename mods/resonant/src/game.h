@@ -43,6 +43,8 @@ constexpr uintptr_t kUpscaler = 0x6117cd4;      // i32: 0 none, 1 TAA, 2 DLSS, 3
 constexpr uintptr_t kSlFlags = 0x5cd49f0;       // u8 x8: DLSS, Reflex, PCL, DLSS-G, ?, ?, RR, RR in use
 constexpr uintptr_t kSlViewport = 0x5cd49d0;    // u32: value of the one Streamline viewport handle
 constexpr uintptr_t kFgActive = 0x5cd4a24;      // u32: frame generation on when not 0
+constexpr uintptr_t kFgCount = 0x611a228;       // u32: DLSS frames per rendered one the settings ask for, 0 = off
+constexpr uintptr_t kFgDynamic = 0x611975a;     // u8: that count is "dynamic" (6)
 constexpr uintptr_t kRayTracing = 0x61190f3;    // u8: any ray tracing this frame (set by begin)
 constexpr uintptr_t kPathTracing = 0x6119109;   // u8: path tracing this frame (set by begin)
 constexpr uintptr_t kGraphKept = 0x6119610;     // {pointer, u32 count, u32 capacity}: textures the graph keeps
@@ -63,10 +65,26 @@ constexpr size_t kSelfEffects = 0xe8;    // GfxGraphEngine*
 constexpr size_t kSelfSsao = 0x108;      // rend::SSAO*
 constexpr size_t kSelfJitter = 0x498;    // f32 x2: the last jitter, the next frame's previous one
 constexpr size_t kSelfView = 0x580;      // rend::View*
+constexpr size_t kSelfDlssFg = 0x61c;    // u32: DLSS frame generation of the applied settings, 0 = off
+constexpr size_t kSelfFsrFg = 0x620;     // u32: the same for FSR's
 constexpr size_t kSelfCulling = 0xc8;    // per-view culling results
 constexpr size_t kViewPrevious = 0x3b0;  // in rend::View: two matrices and, at +0x490, a valid byte
 constexpr size_t kViewPreviousSize = 0x491 - kViewPrevious;
 constexpr size_t kSsaoHistory = 0x148;  // in rend::SSAO: two pairs of textures, indexed by the frame number's last bit
+// Histories the engine keeps in objects of its own rather than in the graph (feasibility.md section 14):
+// `bytes` at `at` in the object the renderer points to at `object`. A null texture is one it makes anew.
+struct History {
+  size_t object, at, bytes;
+};
+constexpr History kHistories[] = {
+    {0x168, 0x20, 0x2d0},          // rend::SSAA (TAA): three frames by frame number, each a view and,
+    {0x168, 0x20 + 0x2d8, 0x2d0},  // after it, the picture's texture; the views' vtables stay
+    {0x168, 0x20 + 0x5b0, 0x2d0},
+    {0x110, 0x10, 0x08},  // VolumetricLight: the last blurred picture
+    {0x110, 0x38, 0x30},  //   and the camera it was made with
+    {0x1b0, 0x00, 0x20},  // ViewVolumeLighting: the four filtered volumes the next frame blends with
+    {0x1b0, 0x81, 0x01},  //   and whether they hold anything
+};
 // In GfxGraphEngine: {pointer, u32 count, u32 capacity} of command pointers, filled by the update's
 // messages, emptied by the first render: all commands, those that draw in a pass, particle draws.
 constexpr size_t kEffectLists[] = {0x28, 0x38, 0x48};

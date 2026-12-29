@@ -77,6 +77,8 @@ struct Call {
   // What begin or the update's messages left for this call, before the call uses it up.
   bool constants, scene_reset, history_reset;
   size_t ssao;            // the call that made the ambient occlusion history, + 1
+  size_t volume, light, taa;  // the call that made each of these histories, + 1
+  bool volume_valid;
   uint32_t effects, passes, particles, particle_draws;
 };
 static std::vector<Call> calls;
@@ -93,10 +95,11 @@ struct Command {
 static Fence fences[64];
 static Command commands[3];
 static void* command_lists[3][4];
-static uint8_t constants_obj[16], fx_obj[0x100], ssao_obj[0x200];
+static uint8_t constants_obj[16], fx_obj[0x100], ssao_obj[0x200], volume_obj[0x100], light_obj[0x100], taa_obj[0x900];
 static int freed_early;
 static int ui_queue, ui_worst;                  // UI frames queued by the updates; the most one paint found
 static void (*between)();                       // runs after the next first eye, before the second
+static bool nothing_to_draw;                    // end leaves the back buffer as it is
 static bool scene_reset, settings_changed;  // for the next update
 static uint32_t& fx_count(int off) { return *reinterpret_cast<uint32_t*>(fx_obj + off + 8); }
 static void fake_begin() {
@@ -141,12 +144,30 @@ static void t_paint() {
   ui_worst = std::max(ui_worst, std::exchange(ui_queue, 0));
 }
 
+// Frame generation as the game does it: the settings go into the renderer and two globals (0x30174f0), the
+// swapchain is made for them (0x3018de0: 0 plain, 1 DLSS, 2 FSR), and Streamline's switch follows in the frame.
+static uint32_t& fg_dlss = *reinterpret_cast<uint32_t*>(self_obj + 0x61c);
+static uint32_t& fg_fsr = *reinterpret_cast<uint32_t*>(self_obj + 0x620);
+static int swapchain_kind, fg_frames;  // fg_frames: ends and presents that found it on, either kind
+static void t_mode(void*, int dlss, int fsr) { swapchain_kind = dlss ? 1 : fsr ? 2 : 0; }
+static void swapchain_mode() {
+  game(0x3018de0, (void*)self_obj, 1920, 1080, 1920, 1080, 1, int(fg_dlss), int(fg_fsr));
+}
+static void set_fg(uint32_t dlss, uint32_t fsr) {
+  fg_dlss = dlss, fg_fsr = fsr;
+  at<uint32_t>(0x611a228) = dlss, at<uint8_t>(0x611975a) = dlss == 6;
+  swapchain_mode();
+}
+static void count_fg() { fg_frames += at<uint32_t>(0x5cd4a24) || at<uint8_t>(0x5cd4a1d) || swapchain_kind || fg_fsr; }
+
 static DWORD slow_ms;
 static void fake_render(void* self, const uint8_t* o) {
   renders++;
   seen_ptr = o;
   memcpy(&seen, o, sizeof seen);
   auto* me = static_cast<uint8_t*>(self);
+  swapchain_mode();
+  at<uint32_t>(0x5cd4a24) = at<uint32_t>(0x611a228), at<uint8_t>(0x5cd4a1d) = at<uint8_t>(0x611975a);
   double x;
   memcpy(&x, o + 0x10 + 0xb0, 8);
   Call c{x, o[9] != 0, at<uint8_t>(0x6172561) != 0, at<uint32_t>(0x5cd49d0), 0, 0, at<Kept>(0x6119610).list, stores, paints, culls};
@@ -168,6 +189,13 @@ static void fake_render(void* self, const uint8_t* o) {
     c.ssao = t[!odd];
     t[odd] = calls.size() + 1, t[!odd] = 0;
   }
+  // Volumetric lighting: this frame's result is the next one's history. TAA: three frames by number.
+  c.volume_valid = std::exchange(volume_obj[0x81], 1);
+  c.volume = std::exchange(*reinterpret_cast<size_t*>(volume_obj), calls.size() + 1);
+  c.light = std::exchange(*reinterpret_cast<size_t*>(light_obj + 0x10), calls.size() + 1);
+  const uint32_t n = at<uint32_t>(0x5ed7400);
+  c.taa = *reinterpret_cast<size_t*>(taa_obj + 0x2e8 + 0x2d8 * ((n + 2) % 3));
+  *reinterpret_cast<size_t*>(taa_obj + 0x2e8 + 0x2d8 * (n % 3)) = calls.size() + 1;
   c.effects = std::exchange(fx_count(0x28), 0), c.passes = std::exchange(fx_count(0x38), 0);
   c.particles = std::exchange(fx_count(0x48), 0);
   if (c.particles) c.particle_draws = commands[2].particles() += 5;
@@ -184,6 +212,7 @@ static void fake_render(void* self, const uint8_t* o) {
 }
 static void fake_end(void*) {
   ends++;
+  count_fg();
   auto& queued = at<Kept>(0x5ed7390);
   for (uint32_t i = 0; i < queued.count; i++) freed_early += fences[i].frame == at<uint32_t>(0x5ed7400);
   queued = {fences, 1, 64};
@@ -193,11 +222,15 @@ static void fake_end(void*) {
   game(0x1d714a0, (void*)ctx, (void*)src_obj, black, true);
   game(0x1d70540, (void*)ctx, (void*)src_obj, (void*)nullptr);
   game(0x1d70ce0, (void*)ctx, 0, 0, W, H, 0.f, 1.f);
+  if (nothing_to_draw) return;
   if (draw_path == 0) game(0x3085b20, (void*)src_obj, (void*)src_obj, 1, 2.2f, char(0));
   else if (draw_path == 1) game(0x31e1180, (void*)src_obj, (void*)src_obj);
   else game(0x3085040);
 }
-static void fake_present(void*) { presents++; }
+static void fake_present(void*) {
+  presents++;
+  count_fg();
+}
 
 static void build_code() {
   uint8_t* scratch = base + 0x2000000;
@@ -288,6 +321,13 @@ static void build_code() {
   put(p, "48 83 c4 28 48 8b 5c 24 08 c3");
   fn(0x353e040, "48 89 5c 24 20 44 89 44 24 18 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 60", (void*)t_paint,
      "48 83 c4 60 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
+  // Its 7th and 8th arguments become the body's 2nd and 3rd.
+  p = base + 0x3018de0;
+  put(p, "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 60 41 8b f1 45 8b e0 44 8b ea "
+         "48 8b d9 8b 94 24 c0 00 00 00 44 8b 84 24 c8 00 00 00 e8");
+  rel32(p, thunk(scratch + 0x20 * n++, (void*)t_mode));
+  p += 4;
+  put(p, "4c 8d 5c 24 60 49 8b 5b 38 49 8b 6b 40 49 8b 73 48 49 8b e3 41 5f 41 5e 41 5d 41 5c 5f c3");
   src_obj[0x68] = 1;  // a target with a view: clear takes the path that isn't a jump
   void* v = view_obj;
   memcpy(self_obj + 0x580, &v, 8);
@@ -297,6 +337,13 @@ static void build_code() {
   memcpy(self_obj + 0xe8, &v, 8);
   v = ssao_obj;
   memcpy(self_obj + 0x108, &v, 8);
+  v = volume_obj;
+  memcpy(self_obj + 0x1b0, &v, 8);
+  v = light_obj;
+  memcpy(self_obj + 0x110, &v, 8);
+  v = taa_obj;
+  memcpy(self_obj + 0x168, &v, 8);
+  for (int i = 0; i < 3; i++) *reinterpret_cast<uint64_t*>(taa_obj + 0x18 + 0x2d8 * i) = 0x77;  // the views' vtables
   for (int i = 0; i < 3; i++) {
     for (int k = 0; k < 4; k++) command_lists[i][k] = &commands[i == 0 ? k % 3 : i];
     *reinterpret_cast<Kept*>(fx_obj + 0x28 + 0x10 * i) = {command_lists[i], 0, 4};
@@ -306,6 +353,10 @@ static void build_code() {
            {0x300f020, "49 8b 85 90 04 00 00 c5 f8 11 00 49 8b 85 90 04 00 00 48 89 05 df 35 16 03"},
            {0x1d575b0, "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 50 e8 4c 06 00 00 48 89 44 24 30 33 d2 48 8d 4c 24 20 e8"},
            {0x1d57700, "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 33 f6 39 35 78 fc 17 04"},
+           {0x2fa9b70, "48 8b c4 4c 89 40 18 48 89 50 10 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 98 fd ff ff"},
+           {0x2f20e00, "48 8b c4 48 89 50 10 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 98 fd ff ff"},
+           {0x2f232d0, "48 8b c4 48 89 50 10 53 56 57 41 54 41 55 41 56 41 57 48 81 ec d0 0e 00 00"},
+           {0x2f20350, "48 8b c4 53 56 57 41 54 41 55 41 56 41 57 48 81 ec 10 02 00 00 c5 f8 29 70 b8"},
            {0x31b0eb0, "48 89 54 24 10 48 89 4c 24 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 e1 48 81 ec c8 00 "
                        "00 00 4c 8b fa 4c 8b d1"},
            {0x31b1380, "48 8b c4 48 89 58 10 48 89 68 18 48 89 70 20 57 41 54 41 55 41 56 41 57 48 81 ec 50 01 00 00 4c "
@@ -335,6 +386,30 @@ static void write_ini(const char* text) {
   FILE* f = _wfopen((s.substr(0, s.find_last_of(L'\\')) + L"\\aberrant.ini").c_str(), L"wb");
   fputs(text, f);
   fclose(f);
+}
+
+static std::string read_log() {
+  std::string s;
+  if (FILE* f = fopen("aberrant.log", "rb")) {
+    char b[4096];
+    for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) s.append(b, n);
+    fclose(f);
+  }
+  return s;
+}
+static int count_of(const std::string& s, const char* what) {
+  int n = 0;
+  for (size_t p = 0; (p = s.find(what, p)) != std::string::npos; p++) n++;
+  return n;
+}
+// The tag the mod wants on the window, "" for none, "never" if it never asked (the log says so).
+static std::string last_tag() {
+  std::string s = read_log();
+  size_t a = s.rfind("hyprland: keeping window tag "), b = s.rfind("the window's 3D tag is taken off");
+  if (a == std::string::npos) return "never";
+  if (b != std::string::npos && b > a) return "";
+  a += 29;
+  return s.substr(a, s.find(' ', a) - a);
 }
 
 // An unrotated camera at (100, 2, -300) with an infinite reversed-Z projection.
@@ -470,13 +545,31 @@ static void test_pair(const Opt& world) {
   frame(menu), frame(world);  // after a menu the pair starts over
   CHECK(calls.size() == 3 && calls[1].cut && calls[2].cut);
   // Refused settings: one picture in both halves, and a restart of the histories, once.
-  for (uintptr_t flag : {0x61190f3, 0x6119109, 0x5cd49f7, 0x5cd4a24}) {
+  for (uintptr_t flag : {0x61190f3, 0x6119109, 0x5cd49f7}) {
     frame(world);
     calls.clear();
     at<uint8_t>(flag) = 1;
     frame(world), frame(world);
-    CHECK(calls.size() == 2 && calls[0].x == 100 && calls[0].cut && !calls[1].cut && calls[0].hud && halves(1, 1));
+    CHECK(calls.size() == 2 && calls[0].x == 100 && calls[0].cut && !calls[1].cut && calls[0].hud);
+    CHECK(halves(1, 1));
     at<uint8_t>(flag) = 0;
+  }
+  // Frame generation, DLSS (fixed, dynamic) or FSR: left on, and the game's own full picture from the first frame.
+  for (auto [dlss, fsr] : {std::pair{2u, 0u}, {6u, 0u}, {0u, 1u}}) {
+    frame(world);
+    calls.clear();
+    fg_frames = 0;
+    set_fg(dlss, fsr);
+    frame(world);
+    CHECK(calls.size() == 1 && calls[0].x == 100 && calls[0].cut && screen.size() == 1 && screen[0].at == kFull);
+    frame(world);
+    CHECK(calls.size() == 2 && !calls[1].cut && screen.size() == 1 && screen[0].at == kFull && last_tag() == "");
+    CHECK(fg_frames == 4 && swapchain_kind == (dlss ? 1 : 2) && fg_dlss == dlss && fg_fsr == fsr);
+    set_fg(0, 0);
+    if (dlss) frame(world);  // Streamline's switch still says on when this one starts
+    calls.resize(2);
+    frame(world);
+    CHECK(calls.size() == 4 && halves(2, 3) && last_tag() == "stereo-hsbs");
   }
   // Every stage: the HUD in both, painted once.
   calls.clear();
@@ -493,6 +586,17 @@ static void test_pair(const Opt& world) {
   calls.clear();
   frame(world);
   CHECK(calls[0].x > 100 && calls[1].x < 100);
+  // f: the histories outside the graph. Before it, each eye finds the other's.
+  calls.clear();
+  for (int i = 0; i < 4; i++) frame(world);
+  for (size_t i = 2; i < 8; i++) CHECK(calls[i].volume == i && calls[i].light == i);
+  sbs('f');
+  calls.clear();
+  for (int i = 0; i < 4; i++) frame(world);
+  CHECK(calls[0].cut && calls[1].cut && !calls[0].volume_valid && !calls[1].volume_valid);
+  for (size_t i = 2; i < 8; i++)
+    CHECK(!calls[i].cut && calls[i].volume_valid && calls[i].volume == i - 1 && calls[i].light == i - 1 && calls[i].taa == i - 1);
+  for (int i = 0; i < 3; i++) CHECK(*reinterpret_cast<uint64_t*>(taa_obj + 0x18 + 0x2d8 * i) == 0x77);
   // A second call that takes too long ends 3D until the mode is chosen again.
   calls.clear();
   slow_ms = 2200;
@@ -501,6 +605,18 @@ static void test_pair(const Opt& world) {
   CHECK(calls.size() == 2);
   frame(world);
   CHECK(calls.size() == 3 && halves(2, 2));
+  // The game stops drawing its picture: no halves, no pair, and the window tag goes.
+  sbs('e', "swap_eyes = 0\n");
+  write_ini("[stereo]\nmode = off\n"), Sleep(600), frame(world);
+  sbs('e');
+  frame(world), frame(world);
+  CHECK(last_tag() == "stereo-hsbs");
+  nothing_to_draw = true;
+  for (int i = 0; i < 10; i++) frame(world);
+  nothing_to_draw = false;
+  calls.clear();
+  frame(world);
+  CHECK(calls.size() == 1 && screen.size() == 1 && screen[0].at == kFull && last_tag() == "");
   CHECK(ui_worst == 1);  // no update went by without a paint
 }
 
@@ -524,6 +640,21 @@ int main(int argc, char** argv) {
   auto patched = [&] { return memcmp(before, base + 0x3012a20, 16) != 0; };
   if (how == "other-bytes") base[0x3012a20] = 0x90, base[0x3012a21] = 0x90, memcpy(before, base + 0x3012a20, 16);
 
+  if (how == "wide-fg") {  // full side-by-side with frame generation already on in the settings
+    write_ini("[stereo]\nmode = sbs\noutput = sbs\nstage = b\n[trace]\nenabled = 0\n");
+    fg_dlss = 4, fg_fsr = 1;
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    set_fg(4, 1);  // the game applies its saved settings
+    CHECK(swapchain_kind == 0);
+    const Opt w = make_options(true, true);
+    frame(w), frame(w);
+    CHECK(calls.size() == 3 && screen.size() == 2 && screen[0].at == kFull && screen[1].at == (Box{W, 0, W, H}));
+    CHECK(screen[0].call == 1 && screen[1].call == 2 && fg_frames == 0 && last_tag() == "stereo-sbs");
+    CHECK(count_of(read_log(), "it is kept off") == 1);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
   if (how == "wide") {  // full side-by-side is chosen at launch: every picture twice as far right, even with 3D off
     write_ini("[stereo]\nmode = sbs\noutput = sbs\nstage = b\n[trace]\nenabled = 0\n");
     CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
@@ -538,7 +669,22 @@ int main(int argc, char** argv) {
     frame(w);
     CHECK(calls.size() == 1 && both(0, 0));  // 3D starts after a first world frame
     frame(w);
-    CHECK(calls.size() == 3 && both(1, 2));
+    CHECK(calls.size() == 3 && both(1, 2) && last_tag() == "stereo-sbs");
+    // Frame generation switched on while running: it never starts, and 3D goes on. Said once.
+    CHECK(read_log().find("frame generation") == std::string::npos);
+    for (auto [dlss, fsr] : {std::pair{2u, 0u}, {6u, 0u}, {0u, 1u}}) {
+      calls.clear();
+      set_fg(dlss, fsr);
+      CHECK(swapchain_kind == 0);
+      frame(w), frame(w);
+      CHECK(calls.size() == 4 && both(2, 3) && fg_frames == 0);
+      // and when the renderer's settings are written without being applied
+      fg_dlss = dlss, fg_fsr = fsr, at<uint32_t>(0x611a228) = dlss;
+      frame(w);
+      CHECK(calls.size() == 6 && both(4, 5) && fg_frames == 0);
+    }
+    CHECK(count_of(read_log(), "it is kept off") == 1);
+    calls.resize(3);
     write_ini("[stereo]\nmode = off\noutput = hsbs\n[trace]\nenabled = 0\n");
     Sleep(600);
     frame(w);
@@ -558,7 +704,7 @@ int main(int argc, char** argv) {
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }
-  CHECK(!patched());  // everything off: the game's code is untouched
+  CHECK(!patched() && last_tag() == "never" && read_log().find("hyprland") == std::string::npos);  // off: nothing touched
   if (how == "other-bytes") {
     write_ini("[stereo]\nmode = left\n[trace]\nenabled = 1\n");
     Sleep(1200);
