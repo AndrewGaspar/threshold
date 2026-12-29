@@ -31,6 +31,7 @@ set(TH_CORE_SOURCES
 set(TH_STEREO_SOURCES
   ${CMAKE_SOURCE_DIR}/src/stereo_common/view.cpp
   ${CMAKE_SOURCE_DIR}/src/stereo_common/options.cpp
+  ${CMAKE_SOURCE_DIR}/src/stereo_common/rows.cpp
   ${CMAKE_SOURCE_DIR}/src/stereo_common/calltrace.cpp)
 
 # th_product(TARGET MANIFEST): the dxgi.dll build settings, and the mod's id, name and version from

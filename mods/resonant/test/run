@@ -26,7 +26,7 @@ icd=$(ls /usr/share/vulkan/icd.d/{radeon,intel}_*.json 2>/dev/null | grep -v i68
 if [[ -n $proton && -n $icd ]]; then
   mkdir "$t/rows"
   x86_64-w64-mingw32-g++ -std=c++20 -O1 -Wall -static -DUNICODE -D_UNICODE -DNOMINMAX -D__USE_MINGW_ANSI_STDIO=1 -I"$root/src" \
-    "$here/rows_test.cpp" "$here/../src/rows.cpp" -o "$t/rows/rows_test.exe"
+    "$root/src/stereo_common/test/rows_test.cpp" "$root/src/stereo_common/rows.cpp" -o "$t/rows/rows_test.exe"
   cp "$proton"/vkd3d-proton/x86_64-windows/d3d12*.dll "$proton"/dxvk/x86_64-windows/dxgi.dll "$t/rows/"
   (cd "$t/rows" && WINEDLLOVERRIDES="d3d12,d3d12core,dxgi=n;mscoree,mshtml=" VK_DRIVER_FILES=$icd DXVK_LOG_LEVEL=none VKD3D_DEBUG=none \
     timeout 120 wine ./rows_test.exe 2>/dev/null) || rc=1
