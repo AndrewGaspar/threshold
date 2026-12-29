@@ -15,12 +15,12 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes"]
 
 [[page]]
 id = "development"
 title = "Development"
-options = ["stereo.stage", "trace.enabled", "trace.interval_ms"]
+options = ["stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"]
 
 [option."stereo.mode"]
 type = "enum"
@@ -84,6 +84,26 @@ step = 0.5
 unit = "m"
 special = [{ value = 0, label = "Parallel" }]
 default = 4.0
+apply = "live"
+
+[option."stereo.max_crossed"]
+type = "float"
+label = "Close-up limit"
+help = "How far close-ups may come out of the screen, as a percentage of its width. When something comes nearer, the whole picture gets less depth until it fits: quickly in cutscenes, slowly and later in play."
+min = 0
+max = 10
+step = 0.5
+unit = "%"
+special = [{ value = 0, label = "Off" }]
+default = 3.0
+apply = "live"
+
+[option."stereo.effects_once"]
+type = "bool"
+label = "Effects take one step per frame"
+help = "Off: the second eye repeats every step of an effect's simulation, which plays it at double speed."
+default = true
+level = "debug"
 apply = "live"
 
 [option."stereo.swap_eyes"]

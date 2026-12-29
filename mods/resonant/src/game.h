@@ -96,7 +96,31 @@ constexpr uintptr_t kUpdateNumber = 0x6172590;  // u64: begin counts it up (0x30
 constexpr size_t kFlareRing = 0x48;    // u64 x2: next index, samples held (samples at +0x58)
 constexpr size_t kFlareFade = 0x68;    // u32 on, f32 fade
 constexpr size_t kFlareSeen = 0x80;    // u64: kUpdateNumber when last drawn
-constexpr size_t kQueryPolled = 0x88;  // u64, in rend::OcclusionQuery: kUpdateNumber when last polled; other results count as 0
+constexpr size_t kFlareVisible = 0x38, kFlareTotal = 0x40;  // rend::OcclusionQuery*: pixels of the light seen, and in all
+// rend::OcclusionQuery: results in flight are at +0x10, by number modulo 4.
+constexpr size_t kQueryDrawn = 0x00, kQueryRead = 0x08;  // u64: how many were drawn, and read back
+constexpr size_t kQueryPixels = 0x80;                    // u32: the last one read
+constexpr size_t kQueryPolled = 0x88;                    // u64: kUpdateNumber when last polled; other results count as 0
+
+// GfxGraph: the resource table, {entries, u32 count}, and in an entry its type and generation.
+constexpr uintptr_t kGfxResources = 0x61727f8;
+constexpr size_t kGfxEntries = 0x88, kGfxCount = 0x90, kGfxEntrySize = 0x1c0, kGfxType = 0x1a0, kGfxGeneration = 0x1b0;
+constexpr uint8_t kGfxBuffer = 2, kGfxTexture = 3, kGfxDepth = 4;   // the engine's own ones are 5 to 7
+constexpr size_t kGfxTextureLife = 0x18, kGfxDepthLife = 0x08;      // u32: 1 = kept from frame to frame, 0 = this render's
+constexpr uintptr_t kNameKinds = 0x5cd4ab0;                         // u32 by shader name: 5 writable texture, 6 and 7 buffer
+constexpr int32_t kNameLimit = 0x2400;
+// Vtables of its commands (feasibility.md section 14).
+constexpr uintptr_t kCmdDispatch = 0x52065a8, kCmdDispatches = 0x52065d0, kCmdIndirect = 0x52065f0, kCmdSwapTexture = 0x5206498,
+                    kCmdSwapDepth = 0x52064b8, kCmdClearTexture = 0x5206458, kCmdClearDepth = 0x5206478,
+                    kCmdDrawToTexture = 0x5206438;
+
+// An entry of the graph's kept list, and the engine's texture in it: `texture` points to an object whose
+// first pointer is the d3d one.
+constexpr size_t kKeptSize = 0x68, kKeptName = 0x00, kKeptType = 0x4c, kKeptTexture = 0x58;
+constexpr uint64_t kLinearDepthName = 0xca970354dafdca24;  // FNV-1a of "lineardepthcopy"
+struct D3dTexture {
+  static constexpr size_t width = 0x00, height = 0x04, flags = 0x2c, state = 0x30, untracked = 0x40, resource = 0x58, size = 0x60;
+};
 
 // RenderFrameOptions: 0x2e8 bytes, copied by value into the renderer thread's packet.
 constexpr size_t kOptionsSize = 0x2e8;

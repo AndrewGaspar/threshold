@@ -80,6 +80,8 @@ struct Call {
   size_t volume, light, taa;  // the call that made each of these histories, + 1
   bool volume_valid;
   uint32_t effects, passes, particles, particle_draws;
+  std::vector<int> steps;   // the effect commands it ran, by number
+  int videos;               // steps of a video, in the world and in the HUD
 };
 static std::vector<Call> calls;
 
@@ -93,8 +95,9 @@ struct Command {
   uint32_t& particles() { return *reinterpret_cast<uint32_t*>(b + 0x648); }
 };
 static Fence fences[64];
-static Command commands[3];
-static void* command_lists[3][4];
+static Command commands[16];
+static void* command_lists[3][16];
+static std::vector<int> queued_commands{0, 1, 2};  // the effect commands of an update
 static uint8_t constants_obj[16], fx_obj[0x100], ssao_obj[0x200], volume_obj[0x100], light_obj[0x100], taa_obj[0x900];
 static int freed_early;
 static int ui_queue, ui_worst;                  // UI frames queued by the updates; the most one paint found
@@ -103,17 +106,21 @@ static bool nothing_to_draw;                    // end leaves the back buffer as
 static bool scene_reset, settings_changed;  // for the next update
 
 // Lens flares as the engine does them (LAB.md, Results of the main session): a sample per render, but the time counted
-// in updates; and their occlusion queries, polled before and drawn after.
+// in updates; and their occlusion queries, polled before and drawn after. A query has four results in flight. One that is
+// polled in the update that drew it returns what an older query left there: here, far too many pixels.
 struct Query {
   uint64_t f[0x20];
-  uint64_t drawn_in;
+  uint32_t result[4];
+  uint64_t drawn_in[4];
+  uint64_t& drawn() { return f[0]; }
+  uint64_t& read() { return f[1]; }
   uint32_t& pixels() { return *reinterpret_cast<uint32_t*>(f + 0x10); }
   uint64_t& polled() { return f[0x11]; }
 };
 struct Flare {
   uint8_t b[0x90];
   float samples[4];
-  Query* query;
+  Query*& query(int k) { return *reinterpret_cast<Query**>(b + 0x38 + 8 * k); }  // pixels seen, and in all
   uint64_t& index() { return *reinterpret_cast<uint64_t*>(b + 0x48); }
   uint64_t& held() { return *reinterpret_cast<uint64_t*>(b + 0x50); }
   float& fade() { return *reinterpret_cast<float*>(b + 0x6c); }
@@ -123,20 +130,27 @@ struct List {
   uint64_t count;
   void* data;
 };
-static Query queries[3];
-static Flare flares[3];
+constexpr int kFlares = 5;
+static Query queries[2 * kFlares];
+static Flare flares[kFlares];
 static std::vector<int> flares_in[2];  // which are in view for odd and even calls (left and right eye in a pair)
-static std::vector<float> light[3];    // each flare's brightness, per time it was drawn
-static int polled_early, query_draws[3];
+static bool hidden[2][kFlares];        // behind something, for that eye
+static std::vector<float> light[kFlares];  // each flare's brightness, per time it was drawn
+static int polled_early, query_draws[2 * kFlares];
 static void t_poll(Query* q) {
-  polled_early += q->drawn_in == at<uint64_t>(0x6172590);  // the game would get an older query's result
-  if (q->drawn_in) q->pixels() = 100;
+  for (; q->read() < q->drawn(); q->read()++) {
+    const int i = q->read() & 3;
+    if (q->drawn_in[i] == at<uint64_t>(0x6172590)) polled_early++, q->pixels() = 7777;
+    else q->pixels() = q->result[i];
+  }
 }
 static void t_flares(void*, void*, uint64_t n, Flare** list) {
   const uint64_t now = at<uint64_t>(0x6172590);
   for (uint64_t i = 0; i < n; i++) {
     Flare& f = *list[i];
-    f.samples[f.index()] = f.query->polled() == now ? f.query->pixels() / 100.f : 0;
+    Query &seen = *f.query(0), &all = *f.query(1);
+    const bool fresh = seen.polled() == now && all.polled() == now;
+    f.samples[f.index()] = fresh && all.pixels() ? float(seen.pixels()) / float(all.pixels()) : 0;
     f.index() = (f.index() + 1) % 4, f.held() = std::min<uint64_t>(f.held() + 1, 4);
     if (f.seen() != now - 1) f.index() = f.held() = 0, std::fill(f.samples, f.samples + 4, 0.f);
     f.seen() = now;
@@ -149,9 +163,24 @@ static void t_flares(void*, void*, uint64_t n, Flare** list) {
 static void t_draw_queries(void*, void*, List* l) {
   for (uint64_t i = 0; i < l->count; i++) {
     Query* q = static_cast<Query**>(l->data)[i];
-    q->drawn_in = at<uint64_t>(0x6172590), query_draws[q - queries]++;
+    const int n = int(q - queries), slot = q->drawn() & 3;
+    if (q->drawn() >= 3) q->read() = std::max(q->read(), q->drawn() - 3);
+    q->result[slot] = n % 2 || !hidden[calls.size() % 2][n / 2] ? 100 : 0;
+    q->drawn_in[slot] = at<uint64_t>(0x6172590);
+    q->drawn()++, query_draws[n]++;
   }
 }
+
+// Videos: a step per call.
+static int videos;
+static uint8_t video_obj[0x40];
+static void t_videos(void*, float, float, uint8_t which) { videos += which; }
+
+// The cinematics system: whether a timeline controls the camera, and takes the controls away.
+static bool cinematic;
+static uint8_t cine_env[4], cine_events[0x400];
+static void t_cinematics(uint8_t* env) { env[0] = cinematic; }
+
 static uint32_t& fx_count(int off) { return *reinterpret_cast<uint32_t*>(fx_obj + off + 8); }
 static void fake_begin() {
   ++at<uint32_t>(0x5ed7400), ++at<uint64_t>(0x6172590);
@@ -159,7 +188,8 @@ static void fake_begin() {
   at<void*>(0x6172618) = constants_obj;
   at<uint8_t>(0x611975b) = std::exchange(scene_reset, false);
   if (std::exchange(settings_changed, false)) at<uint8_t>(0x611975e) = 1;
-  fx_count(0x28) = 3, fx_count(0x38) = 1, fx_count(0x48) = 1;
+  fx_count(0x28) = uint32_t(queued_commands.size()), fx_count(0x38) = 1, fx_count(0x48) = 1;
+  for (size_t i = 0; i < queued_commands.size(); i++) command_lists[0][i] = &commands[queued_commands[i]];
   commands[2].particles() = 1;
 }
 static int stores, paints, culls, draw_path;
@@ -222,6 +252,7 @@ static void fake_render(void* self, const uint8_t* o) {
   double x;
   memcpy(&x, o + 0x10 + 0xb0, 8);
   Call c{x, o[9] != 0, at<uint8_t>(0x6172561) != 0, at<uint32_t>(0x5cd49d0), 0, 0, at<Kept>(0x6119610).list, stores, paints, culls};
+  c.videos = videos;
   memcpy(&c.previous, view_obj + 0x3b0, 8);
   memcpy(&c.jitter, me + 0x498, 4);
   if (o[8]) {
@@ -232,12 +263,18 @@ static void fake_render(void* self, const uint8_t* o) {
   if (o[8]) {
     std::vector<Flare*> in;
     std::vector<Query*> q;
-    for (int i : flares_in[calls.size() % 2]) in.push_back(&flares[i]), q.push_back(flares[i].query = &queries[i]);
+    for (int i : flares_in[calls.size() % 2]) {
+      in.push_back(&flares[i]);
+      for (int k = 0; k < 2; k++) q.push_back(flares[i].query(k) = &queries[2 * i + k]);
+    }
+    game(0x2f2cc70, (void*)video_obj, 0.01f, 0.01f, uint8_t(1));
     for (Query* x : q) game(0x30ae3a0, x);
     List l{in.size(), in.data()}, lq{q.size(), q.data()};
     game(0x31c90f0, self, self, &l);
     game(0x30aea50, self, self, &lq);
   }
+  if (o[9]) game(0x2f2cd90, (void*)video_obj, 0.01f, 0.01f, uint8_t(2));
+  c.videos = videos - c.videos;
   c.stores = stores - c.stores, c.paints = paints - c.paints;
   if (at<uint8_t>(0x611975e)) at<uint8_t>(0x611975e) = 0, at<uint8_t>(0x611975d) = 1;
   c.constants = at<void*>(0x6172618) == constants_obj;
@@ -256,6 +293,7 @@ static void fake_render(void* self, const uint8_t* o) {
   const uint32_t n = at<uint32_t>(0x5ed7400);
   c.taa = *reinterpret_cast<size_t*>(taa_obj + 0x2e8 + 0x2d8 * ((n + 2) % 3));
   *reinterpret_cast<size_t*>(taa_obj + 0x2e8 + 0x2d8 * (n % 3)) = calls.size() + 1;
+  for (uint32_t i = 0; i < fx_count(0x28); i++) c.steps.push_back(int(static_cast<Command*>(command_lists[0][i]) - commands));
   c.effects = std::exchange(fx_count(0x28), 0), c.passes = std::exchange(fx_count(0x38), 0);
   c.particles = std::exchange(fx_count(0x48), 0);
   if (c.particles) c.particle_draws = commands[2].particles() += 5;
@@ -387,6 +425,15 @@ static void build_code() {
      (void*)t_flares, "48 81 c4 90 02 00 00 41 5f 41 5e 5f 5e 5b c3");
   fn(0x30aea50, "48 8b c4 48 89 50 10 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 e8 f8 ff ff 48 81 ec d8 07 00 00",
      (void*)t_draw_queries, "48 81 c4 d8 07 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5b 5d c3");
+  fn(0x18c5f20, "4c 8b dc 55 56 57 41 54 41 56 41 57 48 81 ec 88 00 00 00 0f b6 69 03 4c 8b f1 c6 41 03 00 4c 8b e2 66 c7 41 01 "
+     "00 00 41 8b 80 38 03 00 00", (void*)t_cinematics, "48 81 c4 88 00 00 00 41 5f 41 5e 41 5c 5f 5e 5d c3");
+  fn(0x2f2cc70, "40 53 48 81 ec 80 00 00 00 80 3d 00 00 00 00 00 48 8b d9 c5 f8 29 74 24 70 c5 f8 29 7c 24 60", (void*)t_videos,
+     "48 81 c4 80 00 00 00 5b c3");
+  p = base + 0x2f2cd90;
+  put(p, "80 3d 00 00 00 00 00 74 21 4c 8b 41 10 8b 41 18 49 8d 14 c0 4c 3b c2 74 11");
+  thunk(p, (void*)t_videos);
+  base[0x2f2cd90 + 0x2a] = 0xc3;
+  video_obj[0x18] = 1;  // there is a video
   // Its 7th and 8th arguments become the body's 2nd and 3rd.
   p = base + 0x3018de0;
   put(p, "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 60 41 8b f1 45 8b e0 44 8b ea "
@@ -411,8 +458,8 @@ static void build_code() {
   memcpy(self_obj + 0x168, &v, 8);
   for (int i = 0; i < 3; i++) *reinterpret_cast<uint64_t*>(taa_obj + 0x18 + 0x2d8 * i) = 0x77;  // the views' vtables
   for (int i = 0; i < 3; i++) {
-    for (int k = 0; k < 4; k++) command_lists[i][k] = &commands[i == 0 ? k % 3 : i];
-    *reinterpret_cast<Kept*>(fx_obj + 0x28 + 0x10 * i) = {command_lists[i], 0, 4};
+    for (int k = 0; k < 16; k++) command_lists[i][k] = &commands[i == 0 ? k % 3 : i];
+    *reinterpret_cast<Kept*>(fx_obj + 0x28 + 0x10 * i) = {command_lists[i], 0, 16};
   }
   // Checked, never called: the code that owns the once-per-update data.
   for (auto [rva, head] : std::initializer_list<std::pair<uintptr_t, const char*>>{
@@ -479,18 +526,18 @@ static std::string last_tag() {
 }
 
 // An unrotated camera at (100, 2, -300) with an infinite reversed-Z projection.
-static Opt make_options(bool world, bool hud) {
+static Opt make_options(bool world, bool hud, double x = 100) {
   Opt o{};
   o.b[8] = world, o.b[9] = hud;
   uint8_t* v = o.b + 0x10;
   void* vt = base + 0x49d6460;
   memcpy(v, &vt, 8);
-  double w2v[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, -100, -2, 300}, v2w[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 100, 2, -300};
+  double w2v[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, -x, -2, 300}, v2w[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, x, 2, -300};
   double sx = 0.9, sy = 1.6, n = 0.05;
   double p[16] = {sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 0, 1, 0, 0, n, 0};
   double ip[16] = {1 / sx, 0, 0, 0, 0, 1 / sy, 0, 0, 0, 0, 0, 1 / n, 0, 0, 1, 0};
-  double w2c[16] = {sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 0, 1, -100 * sx, -2 * sy, n, 300};
-  double c2w[16] = {1 / sx, 0, 0, 0, 0, 1 / sy, 0, 0, 100 / n, 2 / n, -300 / n, 1 / n, 0, 0, 1, 0};
+  double w2c[16] = {sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 0, 1, -x * sx, -2 * sy, n, 300};
+  double c2w[16] = {1 / sx, 0, 0, 0, 0, 1 / sy, 0, 0, x / n, 2 / n, -300 / n, 1 / n, 0, 0, 1, 0};
   memcpy(v + 0x08, w2v, sizeof w2v), memcpy(v + 0x68, v2w, sizeof v2w), memcpy(v + 0xc8, p, sizeof p);
   memcpy(v + 0x148, ip, sizeof ip), memcpy(v + 0x1c8, w2c, sizeof w2c), memcpy(v + 0x248, c2w, sizeof c2w);
   return o;
@@ -520,6 +567,117 @@ static void sbs(char stage, const char* more = "") {
   write_ini((std::string("[stereo]\nmode = sbs\nseparation = 50\nconvergence = 4\nstage = ") + stage + "\n" + more +
              "[trace]\nenabled = 1\ninterval_ms = 1000\n").c_str());
   Sleep(600);
+}
+
+// The effect commands of the second eye: no step of a simulation, everything else.
+static void test_steps(const Opt& world) {
+  enum { kA = 1, kB, kPassing, kPoints, kMask, kTrail, kShared, kStale };  // resources
+  static uint8_t table[0x100], entries[9][0x1c0];
+  struct Param {
+    uint32_t name;
+    uint8_t type;
+    const void* value;
+  };
+  static uint32_t handles[9];
+  static Param params[16];
+  auto resource = [&](int i, uint8_t type, uint32_t kept) {
+    entries[i][0x1a0] = type;
+    memcpy(entries[i] + (type == 4 ? 0x08 : 0x18), &kept, 4);
+    const uint16_t generation = uint16_t(40 + i);
+    memcpy(entries[i] + 0x1b0, &generation, 2);
+    handles[i] = uint32_t(generation) << 16 | uint32_t(i);
+  };
+  resource(kA, 3, 1), resource(kB, 3, 1), resource(kPassing, 3, 0), resource(kPoints, 2, 0), resource(kMask, 3, 1);
+  resource(kTrail, 3, 1), resource(kShared, 2, 0), resource(kStale, 3, 1);
+  handles[kStale] += 0x10000;  // freed since
+  void* p = entries;
+  memcpy(table + 0x88, &p, 8), table[0x90] = 9;
+  at<void*>(0x61727f8) = table;
+  enum { kReads = 10, kWrites, kWritesBuffer };  // shader names
+  at<uint32_t>(0x5cd4ab0 + 4 * kReads) = 2, at<uint32_t>(0x5cd4ab0 + 4 * kWrites) = 5, at<uint32_t>(0x5cd4ab0 + 4 * kWritesBuffer) = 6;
+  auto command = [&](int i, uintptr_t vtable) {
+    memset(&commands[i], 0, sizeof commands[i]);
+    void* v = base + vtable;
+    memcpy(commands[i].b, &v, 8);
+    return commands[i].b;
+  };
+  auto parameters = [&](uint8_t* where, int first, std::vector<std::pair<int, int>> of) {
+    for (size_t k = 0; k < of.size(); k++)
+      params[first + k] = {uint32_t(of[k].first), uint8_t(of[k].second == kPoints || of[k].second == kShared ? 0x0d : 0x0e), &handles[of[k].second]};
+    const void* a = &params[first];
+    const uint64_t n = of.size();
+    memcpy(where, &a, 8), memcpy(where + 8, &n, 8);
+  };
+  auto handle = [&](uint8_t* b, size_t where, int i) { memcpy(b + where, &handles[i], 4); };
+  command(2, 0);  // the particle command, in the other list
+  parameters(command(3, 0x52065a8) + 0x98, 0, {{kReads, kA}, {kWrites, kB}});  // a simulation: B from A, and exchange them
+  uint8_t* b = command(4, 0x5206498);
+  handle(b, 0x90, kA), handle(b, 0x94, kB);
+  static uint8_t sub[0x40];
+  parameters(sub + 8, 2, {{kReads, kA}, {kWritesBuffer, kPoints}});  // points that move
+  b = command(5, 0x52065d0);
+  p = sub;
+  memcpy(b + 0x90, &p, 8), b[0x290] = 1;
+  parameters(command(6, 0x52065a8) + 0x98, 4, {{kReads, kB}, {kWrites, kPassing}});  // something for this render
+  handle(command(7, 0x5206458), 0x90, kMask);                                         // a mask, drawn anew
+  handle(command(8, 0x5206438), 0x290, kMask);
+  handle(command(9, 0x5206438), 0x290, kTrail);  // drawn on top of what was there
+  command(10, 0x52063f0);                        // in a pass of the picture
+  parameters(command(11, 0x52065f0) + 0x98, 6, {{kWritesBuffer, kShared}});  // shares its output with the next
+  parameters(command(12, 0x52065a8) + 0x98, 7, {{kWritesBuffer, kShared}, {kWrites, kPassing}});
+  parameters(command(13, 0x52065a8) + 0x98, 9, {{kWrites, kStale}});  // not in the table any more
+  const std::vector<int> all{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+  queued_commands = all;
+  calls.clear();
+  frame(world), frame(world);
+  CHECK(calls.size() == 4 && calls[0].steps == all && calls[2].steps == all);
+  CHECK((calls[1].steps == std::vector<int>{6, 7, 8, 10, 11, 12, 13}) && calls[3].steps == calls[1].steps);
+  CHECK(calls[1].particles == 1 && calls[1].passes == 1);
+  sbs('e', "effects_once = 0\n");
+  calls.clear();
+  frame(world);
+  CHECK(calls.size() == 2 && calls[1].steps == all);
+  queued_commands = {3, 4};  // nothing left for the second eye
+  sbs('e', "effects_once = 1\n");
+  calls.clear();
+  frame(world);
+  CHECK(calls.size() == 2 && calls[0].steps.size() == 2 && calls[1].steps.empty() && calls[1].particles == 1);
+  for (int i = 0; i < 16; i++) memset(&commands[i], 0, sizeof commands[i]);
+  queued_commands = {0, 1, 2};
+}
+
+// The close-up limit. There is no depth to read here (rows_test.cpp does that): a cutscene's cut assumes 0.8 m for a few
+// frames, which at 50 mm is 4.5 % of the picture's width.
+static void test_closeup() {
+  const Opt world = make_options(true, true), far_away = make_options(true, true, 120);
+  auto offset = [](size_t i) { return (calls[i + 1].x - calls[i].x) / 2; };
+  auto shot = [&](bool cut) {
+    game(0x18c5f20, (void*)cine_env, (void*)nullptr, (void*)cine_events);
+    at<uint8_t>(0x6172561) = cut;
+    calls.clear();
+    frame(world);
+    return offset(0);
+  };
+  sbs('e', "max_crossed = 3\n");
+  frame(world);
+  CHECK(fabs(shot(true) - .05) < 1e-9);  // play
+  cinematic = true;
+  CHECK(fabs(shot(true) - .05 * 3 / 4.5) < 1e-9 && calls[0].cut && calls[1].cut);
+  CHECK(fabs(shot(false) - .05 * 3 / 4.5) < 1e-9 && !calls[0].cut && !calls[1].cut);
+  for (int i = 0; i < 200; i++) shot(false), Sleep(10);  // eases back: about 1.1 s
+  CHECK(fabs(shot(false) - .05) < 1e-9 && !calls[0].cut);  // no depth came: the setting again
+  calls.clear();
+  frame(far_away);  // a cut the engine doesn't report
+  CHECK(fabs(offset(0) - .05 * 3 / 4.5) < 1e-9 && calls[0].cut && calls[1].cut);
+  Sleep(700);  // the system doesn't run any more
+  at<uint8_t>(0x6172561) = 1;
+  calls.clear();
+  frame(world);
+  CHECK(fabs(offset(0) - .05) < 1e-9);
+  sbs('e', "max_crossed = 0\n");
+  CHECK(fabs(shot(true) - .05) < 1e-9);
+  cinematic = false;
+  shot(false);
 }
 
 static void test_pair(const Opt& world) {
@@ -648,6 +806,8 @@ static void test_pair(const Opt& world) {
   shared();
   for (size_t i = 0; i < 4; i++)
     CHECK(calls[i].effects == 3 && calls[i].passes == 1 && calls[i].particles == 1 && calls[i].particle_draws == 6);
+  for (size_t i = 0; i < 4; i++) CHECK(calls[i].videos == (i % 2 ? 0 : 3));  // one step per update, for both eyes
+  test_steps(world);
   sbs('e', "swap_eyes = 1\n");
   calls.clear();
   frame(world);
@@ -810,20 +970,29 @@ int main(int argc, char** argv) {
 
   test_pair(world);
 
-  // Lens flares: 0 in both eyes, 1 only in the left eye's view, 2 only in the right one's.
+  // Lens flares: 0 in both eyes, 1 only in the left eye's view, 2 only in the right one's; 3 hidden from the left eye, 4 from
+  // the right one.
   write_ini("[stereo]\nmode = off\n"), Sleep(600), frame(world);
   sbs('e');
   frame(world);
   calls.clear();
-  flares_in[0] = {0, 1}, flares_in[1] = {0, 2};
+  flares_in[0] = {0, 1, 3, 4}, flares_in[1] = {0, 2, 3, 4};
+  hidden[0][3] = hidden[1][4] = true;
   polled_early = 0;
-  for (int i = 0; i < 12; i++) frame(world);
-  CHECK(calls.size() == 24 && light[0].size() == 24 && light[1].size() == 12 && light[2].size() == 12);
-  bool same = true;
-  for (size_t i = 0; i < 24; i += 2) same &= light[0][i] == light[0][i + 1];
-  CHECK(same && light[0][22] == 1 && light[1][11] == 1 && light[2][11] == 1);
-  CHECK(polled_early == 0 && query_draws[0] == 12 && query_draws[1] == 12 && query_draws[2] == 12);
+  for (int i = 0; i < 24; i++) frame(world);
+  CHECK(calls.size() == 48 && light[0].size() == 48 && light[1].size() == 24 && light[2].size() == 24);
+  bool same = true, steady = true;
+  for (int k : {0, 3, 4})
+    for (size_t i = 0; i < 48; i += 2) same &= light[k][i] == light[k][i + 1], steady &= i < 24 || light[k][i] == 1;
+  CHECK(same && steady && light[1][23] == 1 && light[2][23] == 1);
+  CHECK(polled_early == 0);
+  for (int n : query_draws) CHECK(n == 24);
   CHECK(flares[0].index() == flares[1].index());  // one step per update, as in 2D
+  hidden[1][3] = true;  // now from both
+  light[3].clear();
+  for (int i = 0; i < 12; i++) frame(world);
+  CHECK(light[3][22] == 0 && light[3][23] == 0 && light[0].back() == 1);
+  test_closeup();
 
   write_ini("[stereo]\nmode = off\n[trace]\nenabled = 0\n");
   Sleep(600);
