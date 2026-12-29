@@ -21,10 +21,11 @@ shots() {  # NAME COUNT SETTLE: NAME-00.png … as fast as the lab takes them, w
   local n=$1 c=$2 settle=$3 t
   [[ -z ${DRY:-} ]] || { echo "+ $c shots $n" >&2; return 0; }
   ssh -o BatchMode=yes $H "set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT
-    export QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER
+    export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER
     for i in \$(seq -w 0 $((c - 1))); do a=\$(date +%s.%N)
       quiver lab shot $I \"\$d/$n-\$i.png\" --settle $settle >/dev/null
       b=\$(date +%s.%N); echo \"$n-\$i.png \$(echo \"\$a \$b\" | awk '{printf \"%.3f\", (\$1+\$2)/2 % 100000}')\" >>\"\$d/$n.times\"; done
+    [ \"${SMALL:-}\" ] && for f in \"\$d\"/*.png; do magick \"\$f\" -quality 95 \"jpg:\$f\"; done  # 5 MB each otherwise
     tar -C \"\$d\" -c ." | tar -x -C "$DIR" || return 1
   cat "$DIR/$n.times" >>"$DIR/times.txt"
 }
@@ -90,7 +91,7 @@ walk-look)
   done
   defaults; now_ok; echo "compare the halves of $DIR/e-*.png and f-*.png by eye" ;;
 rate)
-  ready; crop=${2:?crop}; fresh rate; conf '[stereo]mode=off'; sleep 3; shots off 24 0 || exit 1
+  ready; crop=${2:?crop}; fresh rate; conf '[stereo]mode=off'; sleep 3; SMALL=1; shots off 24 0 || exit 1
   conf '[stereo]mode=sbs' '[stereo]stage=d'; sleep 3; shots d 24 0 || exit 1
   conf '[stereo]stage=e'; sleep 3; shots e 24 0 || exit 1
   now_ok; run "$here/pictures.py" rate "$DIR" "$crop" | tee "$DIR/result.txt" ;;

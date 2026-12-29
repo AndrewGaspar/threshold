@@ -193,9 +193,37 @@ geometry is right and there was no Xid.
 
 # Step 4: the ten-minute session
 
-**Status: written and dry-run, not run in the game.** Wait for the GO. The rules at the top hold.
+**Status: main session run (results next), `full`, `perf` and `hdr` not yet.** Wait for the GO. The rules at the top hold.
 `lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
 picture tests on made-up pictures.
+
+## Results of the main session (2026-12-29, 06:50 to 07:15, one launch, half side-by-side, 1920x1080, DLSS Quality, main v16 merged)
+
+No crash, stop, `effects_lost`, Xid or `NVRM` line. 3D was switched on seconds after the world appeared and stayed on for about 23
+minutes, but for the speed and flare tests.
+
+| Part | Result | How |
+|---|---|---|
+| 3D on | 678 pairs in 5 s, 0 single updates | measured |
+| floor highlight (`glint`) | VIEW: -0.032 with normal eyes, +0.032 swapped, 0 with both at one place. Not a fault | measured |
+| turning and walking, e and f | no trailing light or fog in either half; f no better than e | by eye, stills |
+| effect speed (`rate`) | **not answered**: the prop it was pointed at changes shape at random. Needs a slow, steady effect (fire, steam) | |
+| pause menu, map, loadout | both halves | by eye |
+| abilities (no enemy near) | debris, summoned helper, fire: both halves | by eye |
+| cutscene (opening of a new game) | both halves, subtitles included; the blurred background follows the outline of the head in each half. 54 single updates and one restart on the way in | measured; by eye |
+| loading another level | the loading video in both halves, then pairs again | measured; by eye |
+| 1280x720 windowed and back | both halves right, also the pause menu's frozen background (Control's was doubled) | measured; by eye |
+
+**Faults**
+
+1. **Lens flares only in the left half**, in d, e and f. With the eyes swapped they stay in the left half, so the first call gets them and
+   the second doesn't: an effect of the order. Control had the same (fixed on main: 332899a, ef0cfe5).
+2. **Extreme close-ups can't be looked at**: in one shot of the opening the face is shifted by about half a picture between the
+   eyes. Aberrant has no limit like Control's `stereo.max_crossed`.
+
+To look at again: in one cutscene picture a wall right beside the camera is smooth in the left half and shows its texture in the right one.
+
+Not covered: a real fight, a scene in the middle of the game, effect speed.
 
 **Before.** `scripts/build resonant && mods/resonant/test/run`, then `P=mods/resonant/lab/session; $P pre; $P make; $P saves; $P watch &`.
 `watch` takes the instance down on an Xid or `NVRM` line, a stall, or the person's own game.
