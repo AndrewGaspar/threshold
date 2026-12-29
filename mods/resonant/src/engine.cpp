@@ -14,6 +14,8 @@
 #include "core/lab.h"
 #include "core/log.h"
 #include "core/module.h"
+#include "game.h"
+#include "pair.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
 #include "stereo_common/view.h"
@@ -25,8 +27,7 @@ using namespace th;
 using namespace th::stereo_common;
 
 // --- the build the addresses come from --------------------------------------------------------------
-// steam:3669870, buildid 27132321, sha256 b8993da5edbc77d379a90e2c557d55b0dcf926d40a5086aaee9a9023af770180.
-// The three header fields identify it without reading 100 MB at start-up.
+// (game.h) The three header fields identify it without reading 100 MB at start-up.
 constexpr DWORD kTimestamp = 0x6b0f5932, kImageSize = 0x65c3000, kChecksum = 0x619a6e2;
 
 const IMAGE_NT_HEADERS64& nt() {
@@ -39,12 +40,7 @@ bool known_build() {
          h.OptionalHeader.CheckSum == kChecksum;
 }
 
-// --- addresses (RVAs; each function's bytes are checked before it is hooked) -------------------------
-struct Target {
-  const char* name;
-  uintptr_t rva;
-  const char* sig;
-};
+// --- hooked here --------------------------------------------------------------------------------------
 // rend::RendererInterface::renderFrame(const RenderFrameOptions&, const FrameCapture&, const DebuggerRequests&)
 constexpr Target kRenderFrame{
     "renderFrame", 0x3012a20,
@@ -57,27 +53,6 @@ constexpr Target kEnd{"end of render", 0x3012070,
 constexpr Target kPresent{"present", 0x30173e0,
                           "40 53 48 83 ec 20 48 8b d9 48 8b 49 48 e8 ?? ?? ?? ?? e8 ?? ?? ?? ?? 48 8b 4b 48 "
                           "48 83 c4 20 5b e9"};
-
-constexpr uintptr_t kViewVtable = 0x49d6460;      // m::View
-constexpr uintptr_t kCutFlag = 0x6172561;         // u8: camera cut, temporal history is reset
-constexpr uintptr_t kRenderThread = 0x5cfa230;    // u32: the engine's id of its renderer thread
-constexpr uintptr_t kOutputSize = 0x6172540, kRenderSize = 0x6172548;  // u32 x2
-constexpr uintptr_t kSlFlags = 0x5cd49f0;         // u8 x8: DLSS, Reflex, PCL, DLSS-G, ?, ?, RR, RR in use
-constexpr uintptr_t kSlViewport = 0x5cd49d0;      // u32: the one Streamline viewport
-
-// RenderFrameOptions: 0x2e8 bytes, copied by value into the renderer thread's packet.
-constexpr size_t kOptionsSize = 0x2e8;
-constexpr size_t kOptWorld = 8, kOptHud = 9, kOptView = 0x10;
-// m::View inside it.
-constexpr MViewLayout kView{0x08, 0x68, 0xc8, 0x148, 0x1c8, 0x248, 0x2d0};
-static_assert(kOptView + kView.size <= kOptionsSize);
-
-template <typename T>
-T global(uintptr_t rva) {
-  T v;
-  memcpy(&v, reinterpret_cast<const void*>(game_image().at(rva)), sizeof v);
-  return v;
-}
 
 // --- hooks -------------------------------------------------------------------------------------------
 using RenderFrame_t = uintptr_t (*)(void* self, const uint8_t* options, void* capture, void* debugger);
@@ -101,48 +76,37 @@ void refuse(const std::string& why) {
   if (fresh && said.fetch_add(1) < 20) TH_LOG("stereo: this view is left alone: %s", why.c_str());
 }
 
-// The options with the camera moved to the wanted eye, or the game's own. The engine keeps a global
-// pointer to the view it was given (0x6172600), so the copies live in static storage and take turns.
+// The options with the camera moved to the wanted eye, or the game's own.
 const uint8_t* eye_options(const uint8_t* options) {
   Options o = th::stereo_common::options();
   int eye = mode_eye(o.mode);
-  if (!eye || !options[kOptWorld]) return options;
-  const uint8_t* view = options + kOptView;
-  uintptr_t vt;
-  memcpy(&vt, view, sizeof vt);
-  if (vt != game_image().at(kViewVtable)) {
-    refuse("not an m::View");
-    return options;
-  }
-  std::string why;
-  if (!view_check(view, kView, &why)) {
-    refuse(why);
-    return options;
-  }
-  alignas(32) static uint8_t copies[4][(kOptionsSize + 31) & ~size_t(31)];
-  static std::atomic<unsigned> turn{0};
-  uint8_t* c = copies[turn.fetch_add(1) % 4];
-  memcpy(c, options, kOptionsSize);
-  view_bias(c + kOptView, kView, eye_offset_m(o, eye), o.convergence_m);
-  g_biased++;
-  return c;
+  if (!eye || !options[kOptWorld] || !eye_ready(options)) return options;
+  return eye_copy(options, eye_offset_m(o, eye), o.convergence_m);
 }
 
-uintptr_t hk_render(void* self, const uint8_t* options, void* capture, void* debugger) {
-  bool world = options[kOptWorld] != 0;
-  if (trace_active()) {
-    trace_enter('F', world, options[kOptHud] != 0);
-    trace_cut(global<uint8_t>(kCutFlag) != 0);
-    if (world) trace_view(options + kOptView, kView);  // the game's camera, before any move
-  }
-  uintptr_t r = o_render(self, eye_options(options), capture, debugger);
+// One renderFrame, as the trace sees it.
+uintptr_t render_once(const Frame& f) {
+  trace_enter('F', f.options[kOptWorld] != 0, f.options[kOptHud] != 0);
+  uintptr_t r = o_render(f.self, f.options, f.capture, f.debugger);
   trace_leave('F');
   return r;
 }
 
+uintptr_t hk_render(void* self, const uint8_t* options, void* capture, void* debugger) {
+  if (trace_active()) {
+    trace_cut(global<uint8_t>(kCutFlag) != 0);
+    if (options[kOptWorld]) trace_view(options + kOptView, kView);  // the game's camera, before any move
+  }
+  uintptr_t r;
+  Frame f{self, options, capture, debugger};
+  if (pair_render(f, render_once, &r)) return r;
+  f.options = eye_options(options);
+  return render_once(f);
+}
+
 uintptr_t hk_end(void* self) {
   trace_enter('E');
-  uintptr_t r = o_end(self);
+  uintptr_t r = pair_end(self, o_end);
   trace_leave('E');
   return r;
 }
@@ -151,6 +115,7 @@ uintptr_t hk_present(void* self) {
   trace_enter('P');
   uintptr_t r = o_present(self);
   trace_leave('P');
+  pair_presented();
   trace_update_end();
   return r;
 }
@@ -158,36 +123,41 @@ uintptr_t hk_present(void* self) {
 enum class State { idle, on, refused };
 std::atomic<State> g_state{State::idle};
 std::mutex g_install_mu;
-bool g_started = false;
+bool g_started = false, g_pair_tried = false, g_ends = false;
 
-bool install(const Target& t, void* detour, void** original) {
-  void* p = reinterpret_cast<void*>(game_image().at(t.rva));
-  if (!sig_match(p, t.sig)) {
-    TH_LOG("engine: %s at +%#llx: the bytes don't match (another mod's hook?): not hooked", t.name,
-           (unsigned long long)t.rva);
-    return false;
-  }
-  return hook_fn(p, detour, original, t.name);
-}
-
-// Install the hooks the first time something needs them.
+// Install the hooks the first time something needs them; the pair's own ones when sbs does.
 void update() {
   std::lock_guard lk(g_install_mu);
-  if (!g_started || g_state != State::idle) return;
-  if (!trace_active() && !mode_eye(options().mode)) return;
+  if (!g_started || g_state == State::refused) return;
+  Mode m = options().mode;
+  bool pair = m == Mode::sbs;
+  if (!trace_active() && !mode_eye(m) && !pair) return;
   if (!known_build()) {
     TH_LOG("engine: unknown build of the game: 3D and the trace stay off");
     g_state = State::refused;
     return;
   }
-  hook_batch_begin();
-  bool render = install(kRenderFrame, (void*)hk_render, (void**)&o_render);
-  bool end = install(kEnd, (void*)hk_end, (void**)&o_end);
-  bool present = install(kPresent, (void*)hk_present, (void**)&o_present);
-  hook_batch_end();
-  g_state = render ? State::on : State::refused;
-  TH_LOG("engine: 3D %s; trace %s", render ? "available" : "off (renderFrame)",
-         render && end && present ? "complete" : "incomplete");
+  if (g_state == State::idle) {
+    hook_batch_begin();
+    bool render = target_hook(kRenderFrame, (void*)hk_render, (void**)&o_render);
+    g_ends = target_hook(kEnd, (void*)hk_end, (void**)&o_end);
+    g_ends &= target_hook(kPresent, (void*)hk_present, (void**)&o_present);
+    hook_batch_end();
+    g_state = render ? State::on : State::refused;
+    TH_LOG("engine: 3D %s; trace %s", render ? "available" : "off (renderFrame)",
+           render && g_ends ? "complete" : "incomplete");
+  }
+  if (pair && !g_pair_tried && g_state == State::on) {
+    g_pair_tried = true;
+    bool ok = false;
+    if (g_ends) {
+      hook_batch_begin();
+      ok = pair_install();
+      hook_batch_end();
+      if (ok) pair_hooked();
+    }
+    TH_LOG("engine: both eyes per update %s", ok ? "available" : "off (a hook is missing)");
+  }
 }
 
 const char* state_name() {
@@ -215,6 +185,7 @@ void trace_lines(std::vector<std::string>& kv) {
   Options o = options();
   add("stereo=%s, moved %llu, left alone %llu", mode_name(o.mode), (unsigned long long)g_biased.load(),
       (unsigned long long)g_refused.load());
+  pair_trace(kv);
 }
 
 std::string verb_stereo(const std::vector<std::string>&, bool&) {
@@ -231,10 +202,44 @@ std::string verb_stereo(const std::vector<std::string>&, bool&) {
            state_name(), known_build() ? "true" : "false", mode_name(o.mode), o.separation_mm, o.convergence_m,
            o.swap ? "true" : "false", eye_offset_m(o, mode_eye(o.mode)), (unsigned long long)g_biased.load(),
            (unsigned long long)g_refused.load());
-  return b + json_str(why) + "}";
+  return b + json_str(why) + ",\"pair\":" + pair_json() + "}";
 }
 
 }  // namespace
+
+bool target_ok(const Target& t) {
+  if (sig_match(reinterpret_cast<const void*>(game_image().at(t.rva)), t.sig)) return true;
+  TH_LOG("engine: %s at +%#llx: the bytes don't match (another mod's hook?): not hooked", t.name,
+         (unsigned long long)t.rva);
+  return false;
+}
+bool target_hook(const Target& t, void* detour, void** original) {
+  return target_ok(t) && hook_fn(reinterpret_cast<void*>(game_image().at(t.rva)), detour, original, t.name);
+}
+
+bool eye_ready(const uint8_t* options) {
+  const uint8_t* view = options + kOptView;
+  uintptr_t vt;
+  memcpy(&vt, view, sizeof vt);
+  std::string why;
+  if (vt == game_image().at(kViewVtable) && view_check(view, kView, &why)) return true;
+  refuse(why.empty() ? "not an m::View" : why);
+  return false;
+}
+
+// The engine keeps a global pointer to the view it was given (0x6172600), so the copies live in static
+// storage and take turns.
+uint8_t* eye_copy(const uint8_t* options, double off_m, double convergence_m) {
+  alignas(32) static uint8_t copies[4][(kOptionsSize + 31) & ~size_t(31)];
+  static std::atomic<unsigned> turn{0};
+  uint8_t* c = copies[turn.fetch_add(1) % 4];
+  memcpy(c, options, kOptionsSize);
+  if (off_m) {
+    view_bias(c + kOptView, kView, off_m, convergence_m);
+    g_biased++;
+  }
+  return c;
+}
 
 void engine_report_build() {
   const auto& h = nt();
@@ -244,6 +249,7 @@ void engine_report_build() {
 }
 
 void engine_register() {
+  pair_register();
   auto changed = [](const std::string&, const std::string&) { update(); };
   cfg_listen("stereo.", changed);
   cfg_listen("trace.", changed);
@@ -257,6 +263,7 @@ void engine_start() {
     g_started = true;
   }
   update();
+  pair_start();
   if (g_state == State::idle) TH_LOG("engine: nothing is on: no hooks installed");
 }
 

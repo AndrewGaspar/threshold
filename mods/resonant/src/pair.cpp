@@ -1,0 +1,423 @@
+#include "pair.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <utility>
+
+#include "core/config.h"
+#include "core/hook.h"
+#include "core/lab.h"
+#include "core/log.h"
+#include "core/present.h"
+#include "engine.h"
+#include "game.h"
+#include "stereo_common/options.h"
+#include "stereo_common/output.h"
+
+namespace aberrant {
+namespace {
+
+using namespace th;
+using namespace th::stereo_common;
+
+// --- functions (feasibility.md section 12) -------------------------------------------------------------
+// end: its clear of the back buffer, and the three ways it draws the finished picture into it.
+constexpr Target kClear{"clear target", 0x1d714a0,
+                        "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 30 48 83 7a 68 00 49 8b f0 48 8b da 48 8b f9 74 32"};
+constexpr Target kBind{"bind targets", 0x1d70540,
+                       "48 8b c4 48 89 58 08 48 89 68 10 48 89 70 18 57 41 54 41 55 41 56 41 57 48 81 ec 90 01 00 00 "
+                       "48 8b 32"};
+constexpr Target kDrawGamma{"draw picture (SDR)", 0x3085b20,
+                            "48 89 5c 24 08 48 89 74 24 10 c5 fa 11 5c 24 20 57 41 56 41 57 48 81 ec 70 01 00 00 "
+                            "41 8b f0 4c 8b f1"};
+constexpr Target kDrawColour{"draw picture (SDR, colour settings)", 0x31e1180,
+                             "48 83 ec 38 8b 42 04 45 33 c9 89 44 24 28 45 33 c0 8b 02 89 44 24 20 e8 ?? ?? ?? ?? "
+                             "48 83 c4 38 c3"};
+constexpr Target kDrawHdr{"draw full screen", 0x3085040,
+                          "40 53 48 83 ec 30 e8 ?? ?? ?? ?? 48 8b 15 ?? ?? ?? ?? 48 8b d8 48 8b 08 e8"};
+// Called only: the engine's device context, viewport and scissor; marks of the views already culled.
+constexpr Target kContext{"device context", 0x1d9f9c0,
+                          "40 53 48 83 ec 20 65 48 8b 04 25 58 00 00 00 8b 0d ?? ?? ?? ?? 48 8b 1c c8 b8 e0 e3 03 00"};
+constexpr Target kViewport{"set viewport", 0x1d70ce0,
+                           "48 81 ec e8 00 00 00 c5 f8 57 c0 c5 f0 57 c9 c5 fa 2a c2 c4 c1 72 2a c8 c5 fa 11 81 28 09"};
+constexpr Target kScissor{"set scissor", 0x1d70c40,
+                          "48 89 5c 24 08 48 89 74 24 10 57 48 81 ec b0 00 00 00 8b 84 24 e0 00 00 00 48 8d 7c 24 40"};
+constexpr Target kCullReset{"forget culled views", 0x309e7d0,
+                            "45 33 d2 4c 8b c9 41 8b c2 39 41 20 76 2c 66 90 49 8b 49 18 8b d0 ff c0 4c 69 c2 a0 05 00"};
+// Once per update: previous object transforms (two stores), and the UI's painting of its views.
+constexpr Target kStoreObjects{"updatePreviousLocalToWorld", 0x3000100,
+                               "40 53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 68 48 8b f1 c6 84 24 b0 00 00 00 00"};
+constexpr Target kStoreOthers{"second previous-transform store", 0x321f900,
+                              "48 89 5c 24 08 44 8b 1d ?? ?? ?? ?? 33 db 44 8b d3 4d 85 db 74 4f"};
+constexpr Target kPaintUi{"paint UI views", 0x353e040,
+                          "48 89 5c 24 20 44 89 44 24 18 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 60"};
+
+// --- state ---------------------------------------------------------------------------------------------
+constexpr char kLastStage = 'e';
+std::atomic<char> g_stage{kLastStage};
+std::atomic<bool> g_ready{false};                  // hooked
+std::atomic<Output> g_layout{Output::hsbs};        // what the back buffer really allows
+std::atomic<uint64_t> g_pairs{0}, g_mono{0}, g_tripped_at{0};
+std::atomic<uint32_t> g_first_ms{0}, g_second_ms{0};  // longest calls since the mode was chosen
+std::atomic<uint32_t> g_draw_gamma{0}, g_draw_colour{0}, g_draw_hdr{0}, g_clears_skipped{0}, g_stores_skipped{0},
+    g_paints{0}, g_paints_skipped{0}, g_restarts{0};
+
+std::mutex g_why_mu;
+std::string g_why, g_trip;  // why the last update has no pair; why there will be none for the rest of the run
+
+// The call in progress: 0 = the update's only one, 1 = first eye (left), 2 = second.
+std::atomic<int> g_eye{0};
+std::atomic<bool> g_own_state{false};  // stage d: each eye keeps its own history
+
+// Used by the renderer's thread only.
+struct EyeState {
+  uint8_t previous[kViewPreviousSize];
+  uint64_t jitter;
+};
+struct Kept {  // the graph's kept textures: the list is the engine's allocation, moved but never copied
+  void* list;
+  uint32_t count, capacity;
+};
+static_assert(sizeof(Kept) == 16);
+EyeState g_state[2];
+Kept g_other{};         // the list of the eye that isn't rendering
+bool g_live = false;    // both g_state are of the update just before
+bool g_was_pair = false, g_world_seen = false;
+uint32_t g_sizes[5];    // of that update: output, render, upscaler
+DWORD g_pair_tick = 0;  // when the last pair was done, until it is presented
+
+constexpr DWORD kSlowMs = 2000, kStallMs = 5000;
+
+void trip(const std::string& why) {
+  std::lock_guard lk(g_why_mu);
+  if (!g_trip.empty()) return;
+  g_trip = why;
+  TH_LOG("stereo: %s: one picture for both eyes until stereo.mode is set again", why.c_str());
+}
+
+// Why this update can't be a pair; empty if it can. "-" = nothing worth a log line.
+std::string refusal(const Frame& f) {
+  {
+    std::lock_guard lk(g_why_mu);
+    if (!g_trip.empty()) return g_trip;
+  }
+  if (!f.options[kOptWorld]) return "-";
+  if (global<uint8_t>(kPathTracing)) return "path tracing is on: turn it off in the game's display settings";
+  if (global<uint8_t>(kRayTracing)) return "ray tracing is on: turn it off in the game's display settings";
+  if (global<uint8_t>(kSlFlags + 7)) return "Ray Reconstruction is on: turn it off in the game's display settings";
+  if (global<uint32_t>(kFgActive)) return "frame generation is on: turn it off in the game's display settings";
+  if (!g_world_seen) return "-";
+  if (!eye_ready(f.options)) return "the camera isn't one we know";
+  return {};
+}
+
+void say_why(const std::string& why) {
+  std::lock_guard lk(g_why_mu);
+  if (why == g_why) return;
+  g_why = why;
+  static int said = 0;
+  if (!why.empty() && why != "-" && why != g_trip && said++ < 30) TH_LOG("stereo: no 3D: %s", why.c_str());
+}
+
+// Side-by-side output is wanted (or the swapchain was made for it): every picture goes into halves.
+bool packed() {
+  if (!g_ready) return false;
+  return g_layout == Output::sbs || (options().mode == Mode::sbs && g_stage.load() >= 'b');
+}
+
+// --- end: each picture into its half ---------------------------------------------------------------------
+// End binds the back buffer, clears it, sets the viewport and draws once. The drawing function may bind
+// the target again, which resets viewport and scissor, so the half is set before it and after each bind.
+std::atomic<DWORD> g_end_tid{0};  // the thread inside a packed end
+bool g_end_first, g_end_second, g_drawing, g_drawn, g_cleared;
+int g_half;
+
+bool in_end() {
+  DWORD t = g_end_tid.load(std::memory_order_relaxed);
+  return t && t == GetCurrentThreadId();
+}
+
+void set_half(void* ctx) {
+  Rect r = output_half(g_layout, g_half, global<int32_t>(kBackBufferSize), global<int32_t>(kBackBufferSize + 4));
+  target_fn<void (*)(void*, int, int, int, int, float, float)>(kViewport)(ctx, r.x, r.y, r.w, r.h, 0, 1);
+  target_fn<void (*)(void*, int, int, int, int)>(kScissor)(ctx, r.x, r.y, r.x + r.w, r.y + r.h);
+}
+
+void (*o_clear)(void*, void*, const float*, bool);
+void hk_clear(void* ctx, void* target, const float* colour, bool all) {
+  if (in_end() && !g_cleared) {
+    g_cleared = true;
+    if (g_end_second) {  // the first eye is already there
+      g_clears_skipped++;
+      return;
+    }
+  }
+  o_clear(ctx, target, colour, all);
+}
+
+void (*o_bind)(void*, void*, void*);
+void hk_bind(void* ctx, void* targets, void* depth) {
+  o_bind(ctx, targets, depth);
+  if (in_end() && g_drawing) set_half(ctx);
+}
+
+// Run end's one drawing call for the half it belongs to, or for both.
+template <typename Draw>
+void draw_halves(std::atomic<uint32_t>& counter, Draw draw) {
+  if (!in_end() || g_drawing || g_drawn) return draw();
+  counter++;
+  g_drawing = true;
+  for (g_half = 0; g_half < 2; g_half++) {
+    if ((g_end_first && g_half == 1) || (g_end_second && g_half == 0)) continue;
+    set_half(*target_fn<void** (*)()>(kContext)());
+    draw();
+  }
+  g_drawing = false;
+  g_drawn = true;  // what follows is frame generation's copy, not the back buffer
+}
+
+void (*o_draw_gamma)(void*, void*, int, float, char);
+void hk_draw_gamma(void* src, void* dst, int mode, float gamma, char dither) {
+  draw_halves(g_draw_gamma, [&] { o_draw_gamma(src, dst, mode, gamma, dither); });
+}
+void (*o_draw_colour)(void*, void*);
+void hk_draw_colour(void* settings, void* src) {
+  draw_halves(g_draw_colour, [&] { o_draw_colour(settings, src); });
+}
+void (*o_draw_hdr)();
+void hk_draw_hdr() {
+  draw_halves(g_draw_hdr, [] { o_draw_hdr(); });
+}
+
+// --- once per update ---------------------------------------------------------------------------------------
+void (*o_store_objects)(void*);
+void hk_store_objects(void* self) {
+  if (g_eye == 1 && g_own_state) g_stores_skipped++;
+  else o_store_objects(self);
+}
+void (*o_store_others)();
+void hk_store_others() {
+  if (g_eye == 1 && g_own_state) g_stores_skipped++;
+  else o_store_others();
+}
+void (*o_paint_ui)(void*, int, int, int, char);
+void hk_paint_ui(void* self, int a, int b, int c, char d) {
+  if (g_eye == 2) {  // its queue is empty: the first eye's call painted, this one only composites
+    g_paints_skipped++;
+    return;
+  }
+  g_paints++;
+  o_paint_ui(self, a, b, c, d);
+}
+
+// --- the pair ------------------------------------------------------------------------------------------------
+uint8_t* view_previous(void* self) {
+  uint8_t* view;
+  memcpy(&view, static_cast<uint8_t*>(self) + kSelfView, sizeof view);
+  return view + kViewPrevious;
+}
+void save(void* self, EyeState& s) {
+  memcpy(s.previous, view_previous(self), sizeof s.previous);
+  memcpy(&s.jitter, static_cast<uint8_t*>(self) + kSelfJitter, sizeof s.jitter);
+}
+void load(void* self, const EyeState& s) {
+  memcpy(view_previous(self), s.previous, sizeof s.previous);
+  memcpy(static_cast<uint8_t*>(self) + kSelfJitter, &s.jitter, sizeof s.jitter);
+}
+void swap_kept() {
+  Kept k = global<Kept>(kGraphKept);
+  std::swap(k, g_other);
+  set_global(kGraphKept, k);
+}
+bool sizes_changed() {
+  uint32_t now[5] = {global<uint32_t>(kOutputSize), global<uint32_t>(kOutputSize + 4), global<uint32_t>(kRenderSize),
+                     global<uint32_t>(kRenderSize + 4), global<uint32_t>(kUpscaler)};
+  bool changed = memcmp(now, g_sizes, sizeof now) != 0;
+  memcpy(g_sizes, now, sizeof now);
+  return changed;
+}
+
+void raise(std::atomic<uint32_t>& longest, DWORD ms) {
+  if (ms > longest) longest = ms;
+}
+
+uintptr_t render_pair(const Frame& f, RenderCall render) {
+  const Options o = options();
+  const char stage = g_stage;
+  const uint32_t upscaler = global<uint32_t>(kUpscaler);
+  bool own = stage >= 'd';
+  if (own && upscaler > 2) {
+    static bool said = false;
+    if (!std::exchange(said, true))
+      TH_LOG("stereo: upscaler %u keeps one history for both eyes: histories are reset every frame (use DLSS or TAA)", upscaler);
+    own = false;
+  }
+  const uint8_t game_cut = global<uint8_t>(kCutFlag);
+  const uint32_t viewport = global<uint32_t>(kSlViewport);
+  bool cut = game_cut || !own || !g_live;
+  if (own && !g_live) g_restarts++;
+  bool changed = false;
+  uintptr_t r = 0;
+  g_own_state = own;
+  for (int eye : {1, 2}) {
+    Frame e = f;
+    uint8_t* copy = eye_copy(f.options, stage >= 'c' ? eye_offset_m(o, eye == 1 ? -1 : 1) : 0, o.convergence_m);
+    if (stage < 'e') copy[kOptHud] = 0;
+    e.options = copy;
+    if (own) {
+      if (g_live) load(f.self, g_state[eye - 1]);
+      swap_kept();
+      set_global(kSlViewport, eye == 1 ? viewport : viewport + 1);
+    }
+    if (eye == 2) {
+      void* culling;
+      memcpy(&culling, static_cast<uint8_t*>(f.self) + kSelfCulling, sizeof culling);
+      if (culling) target_fn<void (*)(void*)>(kCullReset)(culling);
+    }
+    // The first call's end cleared the flag; if that call also met a new size, both start over.
+    set_global<uint8_t>(kCutFlag, cut || changed ? 1 : game_cut);
+    g_eye = eye;
+    DWORD t = GetTickCount();
+    r = render(e);
+    DWORD ms = GetTickCount() - t;
+    g_eye = 0;
+    if (own) save(f.self, g_state[eye - 1]);
+    if (eye == 1) changed = sizes_changed();
+    raise(eye == 1 ? g_first_ms : g_second_ms, ms);
+    if (eye == 2 && ms > kSlowMs) trip("the second eye took " + std::to_string(ms) + " ms");
+  }
+  g_own_state = false;
+  set_global(kSlViewport, viewport);
+  g_live = own;
+  g_was_pair = true;
+  g_pair_tick = GetTickCount();
+  if (!g_pair_tick) g_pair_tick = 1;
+  g_pairs++;
+  return r;
+}
+
+}  // namespace
+
+bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
+  if (g_ready && options().mode == Mode::sbs) {
+    std::string why = refusal(f);
+    say_why(why);
+    if (why.empty()) {
+      *result = render_pair(f, render);
+      return true;
+    }
+    g_mono++;
+  }
+  g_live = false;
+  if (f.options[kOptWorld]) {
+    g_world_seen = true;
+    // The histories the engine holds are the second eye's: start over once.
+    if (std::exchange(g_was_pair, false)) set_global<uint8_t>(kCutFlag, 1);
+  }
+  return false;
+}
+
+uintptr_t pair_end(void* self, End_t original) {
+  if (!packed()) return original(self);
+  int eye = g_eye;
+  g_end_first = eye == 1, g_end_second = eye == 2;
+  g_drawing = g_drawn = g_cleared = false;
+  g_end_tid = GetCurrentThreadId();
+  uintptr_t r = original(self);
+  g_end_tid = 0;
+  return r;
+}
+
+void pair_presented() {
+  DWORD done = std::exchange(g_pair_tick, 0);
+  if (done && GetTickCount() - done > kStallMs) trip("a present after a pair took more than 5 s");
+}
+
+void pair_register() {
+  cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
+    if (id == "stereo.stage") {
+      bool ok = v.size() == 1 && v[0] >= 'a' && v[0] <= kLastStage;
+      if (!ok && !v.empty()) TH_LOG("stereo: stage \"%s\" doesn't exist: %c", v.c_str(), kLastStage);
+      g_stage = ok ? v[0] : kLastStage;
+    } else if (id == "stereo.mode") {
+      std::lock_guard lk(g_why_mu);
+      g_trip.clear(), g_why.clear();
+      g_first_ms = g_second_ms = 0;
+    }
+  });
+}
+
+bool pair_install() {
+  bool ok = true;
+  for (const Target* t : {&kClear, &kBind, &kDrawGamma, &kDrawColour, &kDrawHdr, &kContext, &kViewport, &kScissor,
+                          &kCullReset, &kStoreObjects, &kStoreOthers, &kPaintUi})
+    ok &= target_ok(*t);
+  if (!ok) return false;
+  return target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
+       target_hook(kDrawGamma, (void*)hk_draw_gamma, (void**)&o_draw_gamma) &&
+       target_hook(kDrawColour, (void*)hk_draw_colour, (void**)&o_draw_colour) &&
+       target_hook(kDrawHdr, (void*)hk_draw_hdr, (void**)&o_draw_hdr) &&
+       target_hook(kStoreObjects, (void*)hk_store_objects, (void**)&o_store_objects) &&
+       target_hook(kStoreOthers, (void*)hk_store_others, (void**)&o_store_others) &&
+       target_hook(kPaintUi, (void*)hk_paint_ui, (void**)&o_paint_ui);
+}
+
+void pair_hooked() { g_ready = true; }
+
+void pair_start() {
+  Output want = options_latch_output();
+  if (want != Output::sbs) return;
+  if (!g_ready || g_stage.load() < 'b') {
+    TH_LOG("stereo: full side-by-side needs stereo.mode = sbs at launch: half side-by-side until the next one");
+    return;
+  }
+  g_layout = Output::sbs;
+  present_set_width_scale(output_width_scale(Output::sbs));
+  TH_LOG("stereo: full side-by-side: the back buffer is twice as wide (needs a Proton with larger swapchains)");
+}
+
+void pair_trace(std::vector<std::string>& kv) {
+  if (!g_ready) return;
+  std::string why;
+  {
+    std::lock_guard lk(g_why_mu);
+    why = g_why;
+  }
+  char b[400];
+  snprintf(b, sizeof b,
+           "pair=stage %c, output %s%s, pairs %llu, single %llu, longest %u + %u ms, restarts %u, viewport now %u", g_stage.load(),
+           output_name(g_layout), packed() ? "" : " (not used)", (unsigned long long)g_pairs.load(),
+           (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(), g_restarts.load(),
+           global<uint32_t>(kSlViewport));
+  kv.push_back(b);
+  snprintf(b, sizeof b,
+           "pair.hooks=drawn gamma %u colour %u hdr %u, clears skipped %u, transform stores skipped %u, UI painted %u skipped %u",
+           g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(), g_stores_skipped.load(),
+           g_paints.load(), g_paints_skipped.load());
+  kv.push_back(b);
+  if (!why.empty() && why != "-") kv.push_back("pair.why=" + why);
+}
+
+std::string pair_json() {
+  std::string why, trip;
+  {
+    std::lock_guard lk(g_why_mu);
+    why = g_why == "-" ? "" : g_why, trip = g_trip;
+  }
+  char b[640];
+  snprintf(b, sizeof b,
+           "{\"hooked\":%s,\"stage\":\"%c\",\"output\":\"%s\",\"packed\":%s,\"pairs\":%llu,\"single\":%llu,"
+           "\"longest_ms\":[%u,%u],\"restarts\":%u,\"drawn\":{\"gamma\":%u,\"colour\":%u,\"hdr\":%u},\"clears_skipped\":%u,"
+           "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"stopped\":%s,\"why\":",
+           g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), packed() ? "true" : "false",
+           (unsigned long long)g_pairs.load(), (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(),
+           g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
+           g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), trip.empty() ? "false" : "true");
+  return b + json_str(why) + "}";
+}
+
+}  // namespace aberrant

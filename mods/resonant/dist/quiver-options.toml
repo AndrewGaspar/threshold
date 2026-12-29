@@ -15,23 +15,50 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.separation", "stereo.convergence", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.swap_eyes"]
 
 [[page]]
 id = "development"
 title = "Development"
-options = ["trace.enabled", "trace.interval_ms"]
+options = ["stereo.stage", "trace.enabled", "trace.interval_ms"]
 
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Only the one-eye test modes exist so far: every frame is drawn from the left or right eye's position, in 2D."
+help = "Side by side draws both eyes in every frame. Turn ray tracing, path tracing, Ray Reconstruction and frame generation off in the game first."
 values = [
   { value = "off", label = "Off" },
+  { value = "sbs", label = "Side by side", level = "debug" },
   { value = "left", label = "Left eye only", level = "debug" },
   { value = "right", label = "Right eye only", level = "debug" },
 ]
 default = "off"
+apply = "live"
+
+[option."stereo.output"]
+type = "enum"
+label = "Output"
+help = "Half side-by-side keeps the game's width and squeezes each eye into one half. Full side-by-side makes the picture twice as wide; it needs a Proton that allows a swapchain larger than its window, and 3D on at launch."
+values = [
+  { value = "hsbs", label = "Half side-by-side" },
+  { value = "sbs", label = "Full side-by-side" },
+]
+default = "hsbs"
+apply = "restart"
+
+[option."stereo.stage"]
+type = "enum"
+label = "Side-by-side test stage"
+help = "How much of the side-by-side mode is on. Each stage adds to the one before."
+values = [
+  { value = "a", label = "a: draw twice, show one" },
+  { value = "b", label = "b: the same picture in both halves" },
+  { value = "c", label = "c: each eye's camera" },
+  { value = "d", label = "d: each eye's history" },
+  { value = "e", label = "e: the HUD in both (all)" },
+]
+default = "e"
+level = "debug"
 apply = "live"
 
 [option."stereo.separation"]

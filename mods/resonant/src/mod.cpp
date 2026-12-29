@@ -14,7 +14,7 @@ void game_early() {}
 void game_report() { aberrant::engine_report_build(); }
 
 void features_register() {
-  options_register(mode_bit(Mode::left) | mode_bit(Mode::right));
+  options_register(mode_bit(Mode::left) | mode_bit(Mode::right) | mode_bit(Mode::sbs));
   trace_register();
   aberrant::engine_register();  // after the shared options, so it sees their new values
   // D: a Present of the native swapchain, underneath Streamline's (frame generation adds its own).
