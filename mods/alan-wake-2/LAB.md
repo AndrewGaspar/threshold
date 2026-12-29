@@ -175,17 +175,17 @@ Then 10 minutes of walking in `left` at 32.5 with one area change, a cutscene if
 
 ## Results: run 1, 2026-12-29 00:12-00:17 [live]
 
-rayblaster, GE-Proton11-12-hypxr-aw2 (DLL hash checked), 1080p, RT, PT, FG and RR off, DLSS on. Trace on from 34.6 s, stereo off throughout. **The game froze about 80 frames after the first world
-frame. No Xid or NVRM line, GPU idle.** Taken down after more than 40 s. Cause not known.
+rayblaster, GE-Proton11-12-hypxr-aw2 (DLL hash checked), 1080p, RT, PT, FG and RR off, DLSS on. Trace on from 34.6 s, stereo off throughout. **The game stopped presenting 80 frames after it
+started the world, of which only the first rendered a world. No Xid or NVRM line, GPU idle.** Taken down after more than 40 s. Cause not known.
 
 **Worked**
 
 - The proxy loads; exe 0.564.904.9, known build; with everything off, no engine hook. Live reload of the ini; 5 of 5 hooks installed while the game ran.
 - Presents reach our dxgi, one for one and inside the engine's present (`P(D)`), on the render thread. The game holds Streamline's swapchain (`sl.interposer.dll`), ours is another object below it.
-- Order: `F[-h](H() E()) P(D)` without a world, `F[wh](W() H() E()) P(D)` with one. One thread for all. No other order in 7,559 updates, 80 of them with a world.
+- Order: `F[-h](H() E()) P(D)` without a world, `F[wh](W() H() E()) P(D)` with one. One thread for all. No other order in 7,559 updates. **Only one update had a world.**
 - `view.check=ok` in the world: left-handed, projection centred and without jitter, m23 = 1, near 0.2.
 - The frame counter moves by 1 per frame. Flags as set: pt, rt, fg, rr 0; dlss 1; sl viewport 1; aa 0 in menus, 2 in the world.
-- With RT off the structure counters stay 0, in 80 world frames.
+- With RT off the structure counters stayed 0, but one world frame proves little.
 
 **Other than expected**
 
@@ -199,7 +199,14 @@ frame. No Xid or NVRM line, GPU idle.** Taken down after more than 40 s. Cause n
 
 **The freeze: what is known**
 
-- Presents stopped between 206.8 s and 210.8 s of the log. The nearest lab command before it was a screenshot about 3 s earlier; the next came about 7 s after.
+- **One world frame, not 80** (an earlier version of this note was wrong). The lab's events say `rendering-world` once, at 00:16:06, then `rendering-no-world` at :16 and :17 and `not-rendering` from :18. The camera
+  position is the same in all 11 summaries. So after the first world frame the game went back to frames without a world, then stopped. That is either a freeze or a long block in a second loading phase.
+- The last present falls between 00:16:16 and 00:16:18. The driver's shader cache was last written at 00:16:15, and no file of the game's after that, saves not looked at. Epic traffic: last at 00:16:03. No log shows a DLL load
+  or a thread start at that moment, but none of them records those.
+- Two of 100 threads were running, not waiting, 35 s later. Which ones is not known.
+- Our `DllMain` turns thread notifications off, starts one thread and waits for nothing. All other start-up work is outside the loader lock.
+
+- The nearest lab command before it was a screenshot about 3 s earlier; the next came about 7 s after.
 - Not our locks: the reporter thread took the trace's lock, ours, the log's and the lab channel's every second until the end.
 - Not the hooks' signatures, by static check: none of the five functions reads an XMM or stack argument, and no caller uses a returned value.
 - vkd3d's 14 "pending command lists" errors are not special: five of six runs of `aw2-ge1119` have 19 to 55 of them (another Proton, no Overlap).
@@ -207,5 +214,7 @@ frame. No Xid or NVRM line, GPU idle.** Taken down after more than 40 s. Cause n
   So the loader lock may have been held by a stuck thread [inference].
 - Not known: whether the render thread was inside one of our hooks, and whether the game freezes here without the mod.
 
-**Next run (about 4 minutes)**: one launch, trace and stereo off, same save, 60 s in the world. Frozen: not the engine hooks; launch once more with `--no-mod` to separate the proxy from the game and
+**Next run (about 4 minutes)**: one launch, trace and stereo off, same save, 60 s in the world, `rendering` judged by the picture.
+`lab/freeze-watch` runs beside it (from `run0`): it reads `/proc` on the host and lists every thread's state, CPU use and wait channel when presents stop for 4, 15 and 40 s. A long load shows busy threads, a deadlock none. `slot freeze`
+then asks Wine's debugger for the stacks, as the last step (untried). `gdb` can't attach there: `ptrace_scope` is 1, and that is the person's setting. Frozen: not the engine hooks; launch once more with `--no-mod` to separate the proxy from the game and
 lab. Fine: turn the trace on in the world and wait 60 s. Frozen then: the hooks or the trace. Fine again: the freeze depends on the trace being on when the world starts, or is rare; repeat run 1's order once.

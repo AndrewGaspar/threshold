@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# freeze-watch PID [THREAD]: runs on the lab machine (slot pipes it over ssh). Reads /proc only: no
+# debugger, no signal, nothing of our DLL. When THREAD (default vkd3d-swapchain, woken by every
+# present) hasn't been scheduled for 4 s, it prints every thread twice, 1 s apart: state, CPU ticks
+# and context switches in that second, wait channel, name. Again after 15 s and 40 s of the same
+# stall. Pauses while loading are captured too: harmless.
+# ptrace_scope=1 on rayblaster: syscall numbers and native backtraces aren't readable from here.
+pid=$1 name=${2:-vkd3d-swapchain}
+now() { date '+%F %T.%3N'; }
+sw() { awk '/ctxt_switches/{s+=$2} END{print s+0}' "/proc/$pid/task/$1/status" 2>/dev/null; }
+sample() {   # tid ticks switches state wchan name
+  local t s r
+  for t in /proc/$pid/task/*; do
+    s=$(<"$t/stat") || continue
+    r=${s##*) }; set -- $r
+    echo "${t##*/} $(( ${12} + ${13} )) $(sw "${t##*/}") $1 $(cat "$t/wchan" 2>/dev/null) $(tr ' ' _ <"$t/comm")"
+  done 2>/dev/null
+}
+capture() {
+  echo "== $(now) stalled for $1 s: thread, state, ticks/s, switches/s, wait channel, name (busiest first)"
+  sample >"/tmp/fw.$$.a"; sleep 1; sample >"/tmp/fw.$$.b"
+  awk 'NR==FNR{t[$1]=$2; s[$1]=$3; next} {printf "%s %s %d %d %s %s%s\n", $1,$4,$2-t[$1],$3-s[$1],$5,$6,($1 in t)?"":" NEW"}' \
+    "/tmp/fw.$$.a" "/tmp/fw.$$.b" | sort -k3,3nr -k4,4nr
+  rm -f "/tmp/fw.$$.a" "/tmp/fw.$$.b"
+}
+find_tid() { grep -lx "$name" /proc/$pid/task/*/comm 2>/dev/null | head -1 | cut -d/ -f5; }
+echo "$(now) watching pid $pid"
+tid= last= quiet=0 n0=0
+while [[ -d /proc/$pid ]]; do
+  sleep 1
+  [[ -n $tid && -d /proc/$pid/task/$tid ]] || { tid=$(find_tid); last= quiet=0; continue; }
+  c=$(sw "$tid"); n=$(ls /proc/$pid/task | wc -l)
+  (( n == n0 )) || { echo "$(now) threads: $n0 -> $n"; n0=$n; }   # threads starting or ending, to set against the stall
+  if [[ $c == "$last" ]]; then
+    quiet=$((quiet + 1)); case $quiet in 4|15|40) capture $quiet;; esac
+  else
+    (( quiet < 4 )) || echo "$(now) running again after $quiet s"
+    quiet=0; last=$c
+  fi
+done
+echo "$(now) the process is gone"
