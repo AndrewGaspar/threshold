@@ -26,7 +26,7 @@ if len(sys.argv) > 1:   # menus test: every reference must match only itself
     sys.exit()
 last, shot = time.time(), OUT + "/menu.png"
 while time.time() - last < 60:
-    if os.path.exists(OUT + "/ABORT"): sys.exit("aborted: " + open(OUT + "/ABORT").read())
+    if subprocess.run([os.path.dirname(os.path.abspath(__file__)) + "/slot", "live"], stdout=subprocess.DEVNULL).returncode: time.sleep(2); continue  # aborted, or no answer
     subprocess.run(LAB + ["shot", I, shot, "--settle", "1"], capture_output=True)
     v, n, act = min(((dist(shot, f"{OUT}/ref/{n}.png", c), n, a) for n, c, a in S), key=lambda x: x[0])
     if v > 0.08: time.sleep(1); continue

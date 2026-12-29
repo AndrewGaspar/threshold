@@ -6,6 +6,7 @@ trap 'kill "${kids[@]}" 2>/dev/null; rm -rf "$T"' EXIT
 ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); fi; }
 cat >"$T/bin/ssh" <<'S'
 #!/usr/bin/env bash
+[[ ! -e $T/nonet ]] || exit 255
 while [[ $1 == -o ]]; do shift 2; done; shift; cd "$HOME"; exec "$@"
 S
 cat >"$T/bin/journalctl" <<'S'
@@ -14,7 +15,7 @@ cat >"$T/bin/journalctl" <<'S'
 S
 cat >"$T/bin/quiver" <<'S'
 #!/usr/bin/env bash
-shift 2; echo "$*" >>"$T/calls"
+[[ $1 != --machine ]] || { [[ ! -e $T/nonet ]] || exit 1; shift 2; }; echo "$*" >>"$T/calls"
 case "$*" in
   "playing --json") [[ -e $T/noplay ]] && exit 1; cat "$T/playing";;
   "lab host") echo "GPU idle";;
@@ -28,23 +29,32 @@ case "$*" in
   "lab logs"*) echo "$T/rayblaster/log";;
 esac
 S
-printf '#!/bin/sh\nexit 0\n' >"$T/bin/scp"   # scp would use the real ssh, not the stand-in
+cat >"$T/bin/scp" <<'S'
+#!/usr/bin/env bash
+f() { [[ $1 == *:* ]] && echo "$HOME/${1#*:}" || echo "$1"; }
+[[ $1 == -q ]] && shift; mkdir -p "$(dirname "$(f "$2")")"; cp "$(f "$1")" "$(f "$2")"
+S
 chmod +x "$T"/bin/*; export T PATH=$T/bin:$PATH OUT=$T/out HOME=$T/home
 mkdir -p "$HOME/Games/quiver-lab/instances/overlap" "$T/mod"; echo x >"$T/mod/dxgi.dll"
 mkdir -p "$T/rayblaster/log"; echo 'stereo.mode = left' >"$T/rayblaster/log/overlap.log"
 magick -size 200x100 gradient:gray20-white "$T/normal.png"; magick -size 200x100 xc:gray2 "$T/dark.png"
-reset() { rm -rf "$T/out" "$T/noplay"; mkdir "$T/out"; : >"$T/journal"; : >"$T/calls"; echo '{"playing":[]}' >"$T/playing"; cp "$T/normal.png" "$T/screen.png"; : >"$T/out/looking"; }
-guard() { HANG_S=5 BLACK_S=${BLACK_S:-3} timeout "$1" "$L/slot" guard >"$T/guard.log" 2>&1; }
+G=$HOME/.cache/threshold/guard-overlap/out; sleep 600 & alive=$!; kids+=($alive)
+reset() { rm -rf "$T/out" "$G" "$T/noplay" "$T/nonet"; mkdir -p "$T/out" "$G"; echo $alive >"$G/guard.pid"; : >"$T/journal"; : >"$T/calls"; echo '{"playing":[]}' >"$T/playing"; cp "$T/normal.png" "$T/screen.png"; : >"$G/looking"; }
+guard() { HOST=local OUT=$G HANG_S=5 BLACK_S=${BLACK_S:-3} timeout "$1" "$L/slot" guard >"$T/guard.log" 2>&1; }
 
-reset; guard 14; ok "a clean run goes on" '[[ ! -e $OUT/ABORT ]] && grep -q "lab shot" "$T/calls"'
+reset; guard 14; ok "a clean run goes on" '[[ ! -e $G/ABORT ]] && grep -q "lab shot" "$T/calls"'
 reset; (sleep 2; "$L/slot" tape t1 >"$T/tape.log" 2>&1; ok "tape: fetched, and removed there" 'grep -q "tape t1: ok 30" "$T/tape.log" && [[ -s $OUT/t1.txt && ! -e $HOME/Games/quiver-lab/instances/overlap/lab/runs/log/t1.raw ]]'
 echo "2026 rayblaster kernel: NVRM: Xid (PCI:0000:01:00): 109, test" >>"$T/journal") & guard 10
-ok "an Xid stops at once and is kept" 'grep -q Xid "$OUT/ABORT" && grep -q "109, test" "$OUT/gpu-faults.log" && grep -q "lab down" "$T/calls" && ! ls -d "$OUT"/hang-* 2>/dev/null'
-reset; echo '{"playing":[{"name":"Some Game"}]}' >"$T/playing"; guard 10; ok "the person's game stops it" 'grep -q "Some Game" "$OUT/ABORT"'
-reset; touch "$T/noplay"; guard 25; ok "no answer about the person stops it" 'grep -q "tell whether" "$OUT/ABORT"'
-reset; echo "HANG now nothing presented" >"$OUT/freeze.log"; guard 40
-ok "a hang: evidence, then down" 'grep -q "nothing presented" "$OUT/ABORT" && ls "$OUT"/hang-*/hang.png "$OUT"/hang-*/overlap.log >/dev/null && grep -q "lab down" "$T/calls"'
-reset; cp "$T/dark.png" "$T/screen.png"; guard 60; ok "a black screen stops it" 'grep -q "black screen" "$OUT/ABORT"'
+ok "an Xid stops at once and is kept" 'grep -q Xid "$G/ABORT" && grep -q "109, test" "$G/gpu-faults.log" && grep -q "lab down" "$T/calls" && ! ls -d "$G"/hang-* 2>/dev/null'
+reset; echo '{"playing":[{"name":"Some Game"}]}' >"$T/playing"; guard 10; ok "the person's game stops it" 'grep -q "Some Game" "$G/ABORT"'
+reset; touch "$T/noplay"; guard 25; ok "no answer about the person stops it" 'grep -q "tell whether" "$G/ABORT"'
+reset; echo "HANG now nothing presented" >"$G/freeze.log"; guard 40
+ok "a hang: evidence, then down" 'grep -q "nothing presented" "$G/ABORT" && ls "$G"/hang-*/hang.png >/dev/null && grep -q "lab down" "$T/calls"'
+reset; cp "$T/dark.png" "$T/screen.png"; guard 60; ok "a black screen stops it" 'grep -q "black screen" "$G/ABORT"'
+reset; LIFE=4 guard 20; ok "its time is limited" 'grep -q "4 s are over" "$G/ABORT" && grep -q "lab down" "$T/calls"'
+echo x >"$G/ABORT"; ok "a step after that refuses" '! "$L/slot" live >"$T/l.log" && grep -q "ABORTED: x" "$T/l.log"'
+reset; touch "$T/nonet"; ok "a step without the network refuses" '! "$L/slot" key Return >"$T/l.log" && grep -q "no answer" "$T/l.log"'; rm "$T/nonet"
+ok "and goes on when it is back" '"$L/slot" live >/dev/null'
 
 mkdir -p "$T/dev"; : >"$T/dev/ntsync"; e=$HOME/Games/quiver-lab/instances/overlap/events.jsonl
 sleep 60 <"$T/dev/ntsync" & kids+=($!); echo "process up (pid $!)" >>"$e"; "$L/slot" sync ntsync >"$T/sync.log" 2>&1; r=$?
@@ -74,8 +84,11 @@ watch 0 4 18; ok "watch: presents that stop" 'grep -q "^HANG.*nothing presented"
 watch 1 0 10; ok "watch: no picture at all" 'grep -q "^HANG.*no vkd3d-swapchain" "$T/w.log" && grep -q "fake" "$T/w.log"'
 
 reset; echo old >"$HOME/Games/quiver-lab/instances/overlap/events.jsonl"; export MOD=$T/mod
-setsid "$L/slot" guard >"$T/guard.log" 2>&1 & echo $! >"$OUT/guard.pid"; kids+=($!); echo "2026-12-29 00:00:00" >"$OUT/up-since"
-"$L/slot" run0 >"$T/run0.log" 2>&1; r=$?; sleep 5; ok "run0: launches the named build, watches from the start" '((r == 0)) && grep -q -- "--mod $T/mod" "$T/calls" && grep -q "vkd3d-swapchain after" "$OUT/freeze.log"'
+mkdir -p "$HOME/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2"
+echo '"m_eDLSSFGMode": 0,' >"$HOME/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini"
+(cd "$L/../../.." && "$L/slot" up >"$T/up.log" 2>&1); ok "up: the guard runs in its own folder over there" 'grep -q "watching" "$T/up.log" && [[ -s $HOME/.cache/threshold/guard-overlap/mods/alan-wake-2/lab/stacks ]] && kill -0 $(cat "$G/guard.pid")'
+gp=$(cat "$G/guard.pid")
+"$L/slot" run0 >"$T/run0.log" 2>&1; r=$?; sleep 5; ok "run0: launches the named build, watches from the start" '((r == 0)) && grep -q -- "--mod $T/mod" "$T/calls" && grep -q "vkd3d-swapchain after" "$G/freeze.log" && [[ -e $G/looking ]]'
 echo "stereo: pair 1, stage a
 stereo:   both done" >>"$T/rayblaster/log/overlap.log"
 "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: clean" '(($? == 0)) && grep -q "clean so far" "$T/stage.log" && grep -q "stage=a --wait" "$T/calls"'
@@ -87,7 +100,8 @@ touch "$T/dead"; "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a game tha
 echo "[ 1.0 8] fault: 0xc0000005" >>"$T/rayblaster/log/overlap.log"
 "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a fault in the log stops the walk" 'grep -q "STOP: a fault" "$T/stage.log"'; sed -i '/fault:/d' "$T/rayblaster/log/overlap.log"
 echo "2026 rayblaster kernel: NVRM: Xid 31 late" >"$T/journal"
-"$L/slot" stop >"$T/stop.log" 2>&1; ok "stop: a late GPU fault is still reported" 'grep -q "Xid 31 late" "$T/stop.log" && [[ ! -e $OUT/looking ]]'
+"$L/slot" stop >"$T/stop.log" 2>&1; ok "stop: a late GPU fault is still reported" 'grep -q "Xid 31 late" "$T/stop.log" && [[ ! -e $G/looking ]]'
+ok "stop: the guard is gone, its log is here" '! kill -0 $gp 2>/dev/null && grep -q watching "$OUT/guard/guard.log"'
 : >"$T/journal"; "$L/slot" stop >"$T/stop.log" 2>&1; ok "stop: none" 'grep -q "no GPU fault" "$T/stop.log"'
 kill "$(cat "$T/game")" 2>/dev/null
-((fails)) && { cat "$T/run0.log" "$OUT/freeze.log" "$T/calls" 2>/dev/null | head -40; echo "$fails FAILED"; exit 1; }; echo PASSED
+((fails)) && { cat "$T/run0.log" "$T/up.log" "$G/freeze.log" "$T/calls" 2>/dev/null | head -40; echo "$fails FAILED"; exit 1; }; echo PASSED
