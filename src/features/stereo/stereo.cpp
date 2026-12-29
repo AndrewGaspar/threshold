@@ -1676,6 +1676,15 @@ std::string g_shot_tag, g_shot_dir;
 std::vector<std::string> g_shot_files;
 std::string g_grab_kind, g_grab_tag;  // a pending `stereo grab`
 int g_grab_i = 0;
+// `stereo pan`: the synthetic pan from yaw 0, the side-by-side texture of images FIRST .. FIRST+N-1 (image k is
+// turned by k * rate), then the last yaw held and captured once more when history has settled. It starts on a
+// multiple of 32 presents, so two runs see the same jitter phases.
+struct PanSeq {
+  int left = 0;  // images still to come, 0 = idle; < 0 = waiting for the start
+  int k = 0, first = 0, n = 0;
+  double rate = 0;
+} g_seq;
+constexpr int kSeqHold = 96;
 
 LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep);
 void on_present(IDXGISwapChain* sc, uint64_t frame) {
@@ -1715,6 +1724,16 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
       else TH_LOG("stereo grab %s %d: no texture", g_grab_kind.c_str(), g_grab_i);
       g_grab_kind.clear();
     }
+    if (g_seq.left > 0 && gpu_ready()) {
+      bool moving = g_seq.k >= g_seq.first && g_seq.k < g_seq.first + g_seq.n, held = g_seq.left == 1;
+      if (moving || held) {
+        char name[512];
+        if (held) snprintf(name, sizeof name, "%s\\pan_%s_held.raw", g_shot_dir.c_str(), g_grab_tag.c_str());
+        else snprintf(name, sizeof name, "%s\\pan_%s_%02d.raw", g_shot_dir.c_str(), g_grab_tag.c_str(), g_seq.k - g_seq.first);
+        if (g_end_composed && g_sbs && gpu_capture(gpu_native(g_sbs), name)) g_shot_files.push_back(name);
+        else TH_LOG("stereo pan: image %d is not a pair", g_seq.k);
+      }
+    }
     if (g_shot_skip > 0) {
       g_shot_skip--;
     } else if (g_shots_left > 0 && bb && gpu_ready()) {
@@ -1734,6 +1753,14 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
     g_pan_frame = frame;
     double rate = g_pan_rate.load();
     g_pan_rad = rate != 0 ? g_pan_rad + rate * M_PI / 180.0 : 0;
+    std::lock_guard lk(g_cmu);
+    if (g_seq.left < 0 && frame % 32 == 0) g_seq.left = g_seq.first + g_seq.n + kSeqHold, g_seq.k = -1;
+    if (g_seq.left > 0) {
+      if (g_seq.k >= 0) g_seq.left--;
+      g_seq.k++;
+      g_pan_rad = g_seq.left > 0 ? std::min(g_seq.k, g_seq.first + g_seq.n - 1) * g_seq.rate * M_PI / 180.0 : 0;
+      if (g_seq.left == 0) TH_LOG("stereo pan: done (%s)", g_grab_tag.c_str());
+    }
   }
 }
 
@@ -2071,6 +2098,19 @@ void stereo_register() {
       g_shot_dir = d ? d : ".";
       g_shot_files.clear();
       return json_str("grabbing " + g_grab_kind + " " + a[2] + " at the next Present");
+    }
+    if (sub == "pan" && a.size() > 4) {  // pan RATE FIRST N TAG (degrees per image)
+      std::lock_guard lk(g_cmu);
+      g_seq = {};
+      g_seq.rate = atof(a[1].c_str());
+      g_seq.first = std::clamp(atoi(a[2].c_str()), 0, 600);
+      g_seq.n = std::clamp(atoi(a[3].c_str()), 1, 64);
+      g_seq.left = -1;
+      g_grab_tag = a[4];
+      const char* d = getenv("QUIVER_LAB_RUN_DIR");
+      g_shot_dir = d ? d : ".";
+      g_shot_files.clear();
+      return json_str("panning; `stereo files` lists the captures");
     }
     if (sub == "flares") {
       g_flare_log = a.size() > 1 ? atoi(a[1].c_str()) : 100;

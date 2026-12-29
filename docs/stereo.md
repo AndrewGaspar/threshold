@@ -799,9 +799,14 @@ the right eye's left edge are black, 5 whole columns of the squeezed 960 (`w1.pn
   (`g_vSSAAJitterOffset`, `g_vSSAATopLeftOffsetInSourcePixels`) and stores it in the history ring (static): it now gets
   the view without the eye's convergence term, as the depth upscale does. If the resolve isn't matched or the
   tweakable is 0, the image shift stays.
-- **To run**: `tools/lab/edge-band` (one launch, about 6 minutes, `[fg]` off, DLSS on and then off). It measures the band
-  and compares the new picture with main's way (`convergence_shift = 1`, the same code as before) and with itself;
-  `depth_dejitter = 0` is the control that must show the TAA fault. `status` `dejitter.taa` counts corrected resolves.
+- **To run**: `tools/lab/edge-band` (one launch, about 15 minutes, `[fg]` off, DLSS on and then off, both ways in the same
+  run; main's way is `convergence_shift = 1`, the same code as before). In the lobby, frozen in Photo Mode with the
+  shift set to exactly 16 px so both ways put everything in the same place: the band; the whole picture tile by tile
+  against a repeat (depth-of-field cutout, shadows, reflections); 8 consecutive images of a synthetic pan and the held
+  picture after it (ghosting, shimmer); near depth and limited separation. Live in the lobby and the quarry: each
+  eye's outer 24 columns against the same content after a real turn of 8 degrees (culling: both eyes use the centre
+  camera's, and the projection shows up to the band's width beyond its frustum at the inner edges).
+  `depth_dejitter = 0` is the control that must stand out. `status` `dejitter.taa` counts corrected resolves.
 
 ### The close-up limit (`max_crossed`, `comfort.h`)
 
@@ -1541,4 +1546,4 @@ The 3840x1080 display tests used `quiver lab create gog:2049187585 --name contro
 --display 3840x1080@60 --exe Control_DX12.exe` (renderer.ini `m_eWindowMode` 0 windowed, 1
 borderless, 2 exclusive; output 1920x1080).
 
-Lab verbs: `stereo status | hyprland | census N | shots N TAG [SKIP] | files | probe N | graph | grab KIND I [TAG] | fences N | ui [status|dump N|shot TAG]` (`ui shot`: a HUD dump and the two presented frames around it).
+Lab verbs: `stereo status | hyprland | census N | shots N TAG [SKIP] | files | probe N | graph | grab KIND I [TAG] | pan RATE FIRST N TAG | fences N | ui [status|dump N|shot TAG]` (`ui shot`: a HUD dump and the two presented frames around it).
