@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "core/module.h"
+#include "stereo_common/rows.h"
 #include "stereo_common/view.h"
 
 namespace aberrant {
@@ -118,9 +119,8 @@ constexpr uintptr_t kCmdDispatch = 0x52065a8, kCmdDispatches = 0x52065d0, kCmdIn
 // first pointer is the d3d one.
 constexpr size_t kKeptSize = 0x68, kKeptName = 0x00, kKeptType = 0x4c, kKeptTexture = 0x58;
 constexpr uint64_t kLinearDepthName = 0xca970354dafdca24;  // FNV-1a of "lineardepthcopy"
-struct D3dTexture {
-  static constexpr size_t width = 0x00, height = 0x04, flags = 0x2c, state = 0x30, untracked = 0x40, resource = 0x58, size = 0x60;
-};
+constexpr th::stereo_common::RowsTexture kD3dTexture{.width = 0x00, .height = 0x04, .flags = 0x2c, .untracked = 0x40, .resource = 0x58,
+                                                     .holder = 0x30, .in_place = 0x30, .value = 8};
 
 // RenderFrameOptions: 0x2e8 bytes, copied by value into the renderer thread's packet.
 constexpr size_t kOptionsSize = 0x2e8;

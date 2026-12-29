@@ -8,9 +8,7 @@
 #include <cmath>
 #include <cstring>
 
-#include "game.h"
-
-namespace aberrant {
+namespace th::stereo_common {
 namespace {
 
 constexpr int kSlots = 6, kMaxRows = 32;
@@ -110,23 +108,24 @@ float half(uint16_t h) {
 
 const char* rows_why() { return g_why; }
 
-bool rows_request(const void* texture, uint32_t width, uint32_t height, ID3D12CommandQueue* queue, int rows, uint64_t tag) {
-  using T = D3dTexture;
-  uint8_t t[T::size];
+bool rows_request(const RowsTexture& l, const void* texture, uint32_t width, uint32_t height, ID3D12CommandQueue* queue, int rows,
+                  uint64_t tag) {
+  uint8_t t[0x100];
+  const size_t size = std::max({l.width + 4, l.height + 4, l.flags + 4, l.untracked + 1, l.resource + 8, l.holder + 8, l.in_place + l.value + 4});
   uint32_t w, h, flags;
   const void* holder;
   ID3D12Resource* r;
   if (!queue || rows < 1 || rows > kMaxRows) return no("no queue");
-  if (!peek(texture, t, sizeof t)) return no("no texture");
-  memcpy(&w, t + T::width, 4), memcpy(&h, t + T::height, 4), memcpy(&flags, t + T::flags, 4);
-  memcpy(&holder, t + T::state, 8), memcpy(&r, t + T::resource, 8);
+  if (size > sizeof t || !peek(texture, t, size)) return no("no texture");
+  memcpy(&w, t + l.width, 4), memcpy(&h, t + l.height, 4), memcpy(&flags, t + l.flags, 4);
+  memcpy(&holder, t + l.holder, 8), memcpy(&r, t + l.resource, 8);
   if (w != width || h != height || !w || !h) return no("another size");
   if (!is_object(r)) return no("no resource");
   // The state it was left in, in a block of its own or in place, if the engine tracks it.
-  const bool tracked = !(flags & 0x30) && !t[T::untracked];
+  const bool tracked = !(flags & 0x30) && !t[l.untracked];
   uint32_t state;
-  if (!holder) memcpy(&state, t + T::state + 8, 4);
-  else if (!peek(static_cast<const uint8_t*>(holder) + 8, &state, 4)) return no("no state");
+  if (!holder) memcpy(&state, t + l.in_place + l.value, 4);
+  else if (!peek(static_cast<const uint8_t*>(holder) + l.value, &state, 4)) return no("no state");
   const D3D12_RESOURCE_DESC d = r->GetDesc();
   const uint32_t texel = d.Format == DXGI_FORMAT_R16_FLOAT ? 2 : d.Format == DXGI_FORMAT_R32_FLOAT ? 4 : 0;
   if (!texel || d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count != 1 || d.Width != w || d.Height != h)
@@ -159,8 +158,8 @@ bool rows_request(const void* texture, uint32_t width, uint32_t height, ID3D12Co
   }
   barrier(D3D12_RESOURCE_STATE_COPY_SOURCE, state);
   if (FAILED(s.list->Close())) return no("no command list");
-  ID3D12CommandList* l = s.list;
-  queue->ExecuteCommandLists(1, &l);
+  ID3D12CommandList* list = s.list;
+  queue->ExecuteCommandLists(1, &list);
   queue->Signal(g_fence, ++g_last);
   s.fence = g_last, s.tag = tag, s.width = w, s.texel = texel, s.rows = rows;
   g_pos = (g_pos + 1) % kSlots;
@@ -192,4 +191,4 @@ bool rows_result(std::vector<float>& out, int step, uint64_t* tag) {
   return true;
 }
 
-}  // namespace aberrant
+}  // namespace th::stereo_common

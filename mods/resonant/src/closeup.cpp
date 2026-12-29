@@ -11,8 +11,8 @@
 #include "core/log.h"
 #include "core/present.h"
 #include "game.h"
-#include "rows.h"
 #include "stereo_common/comfort.h"
+#include "stereo_common/rows.h"
 
 namespace aberrant {
 namespace {
@@ -104,7 +104,7 @@ double closeup_separation(const stereo_common::Options& o, const uint8_t* view, 
   if (on) {
     static std::vector<float> z;
     uint64_t tag = 0;
-    if (rows_result(z, kStep, &tag)) {
+    if (stereo_common::rows_result(z, kStep, &tag)) {
       g_limit.measured(tag, stereo_comfort::near_depth(z, kNearFraction));
       g_read++;
       g_lag = uint32_t(f.id - tag);
@@ -128,10 +128,10 @@ void closeup_present(IDXGISwapChain* sc) {
   if (!want) return;
   g_want = 0;
   const void* d = linear_depth();
-  if (d && rows_request(d, global<uint32_t>(kRenderSize), global<uint32_t>(kRenderSize + 4),
+  if (d && stereo_common::rows_request(kD3dTexture, d, global<uint32_t>(kRenderSize), global<uint32_t>(kRenderSize + 4),
                         static_cast<ID3D12CommandQueue*>(present_queue(sc)), kRows, want))
     return;
-  g_miss_why = d ? rows_why() : "no linear depth";
+  g_miss_why = d ? stereo_common::rows_why() : "no linear depth";
   if (!g_missed++) TH_LOG("stereo: the close-up limit has no depth reading: %s", g_miss_why.load());
 }
 
