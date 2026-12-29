@@ -106,12 +106,25 @@ bool picture_prepare() {
   static std::once_flag once;
   std::call_once(once, [] {
     g_ready = find(rva::kScissor, g_scissor) && find(rva::kBindTargets, g_bind) && find(rva::kCopy, g_copy) &&
-              find(rva::kPoolGet, g_get) && find(rva::kPoolRelease, g_release) &&
-              install(rva::kUiCompose, reinterpret_cast<void*>(ui_hook), reinterpret_cast<void**>(&o_ui)) &&
-              install(rva::kViewport, reinterpret_cast<void*>(viewport_hook), reinterpret_cast<void**>(&o_viewport));
+              find(rva::kPoolGet, g_get) && find(rva::kPoolRelease, g_release) && find(rva::kViewport, o_viewport) &&
+              install(rva::kUiCompose, reinterpret_cast<void*>(ui_hook), reinterpret_cast<void**>(&o_ui));
     TH_LOG("overlap: both eyes in one picture: %s", g_ready ? "ready" : "not possible with this game");
   });
   return g_ready;
+}
+
+bool picture_prepare_wide() {
+  static std::once_flag once;
+  static bool ready = false;
+  if (!picture_prepare()) return false;
+  std::call_once(once, [] {
+    // MinHook refuses it so far: the function starts with VEX instructions, which its decoder doesn't know
+    // (run r15: MH_ERROR_UNSUPPORTED_FUNCTION).
+    void* original = nullptr;
+    ready = install(rva::kViewport, reinterpret_cast<void*>(viewport_hook), &original);
+    if (ready) o_viewport = reinterpret_cast<decltype(o_viewport)>(original);
+  });
+  return ready;
 }
 
 std::string picture_refusal(void* ri) {

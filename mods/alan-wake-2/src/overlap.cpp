@@ -455,8 +455,8 @@ void hook_if_wanted() {
 void widen_if_wanted() {
   g_layout = options_latch_output();
   if (g_layout != Output::sbs) return;
-  if (!g_pair_wanted || g_stage < 'e' || options().mode == Mode::off || !o_frame || !o_hud || !o_end || !picture_prepare()) {
-    TH_LOG("stereo: output = sbs needs mode, pair and stage = e when the game starts: hsbs until then");
+  if (!g_pair_wanted || g_stage < 'e' || options().mode == Mode::off || !o_frame || !o_hud || !o_end || !picture_prepare_wide()) {
+    TH_LOG("stereo: output = sbs needs mode, pair and stage = e when the game starts, and its hook: hsbs until then");
     g_layout = Output::hsbs;
     return;
   }

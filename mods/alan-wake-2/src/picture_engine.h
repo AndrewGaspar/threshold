@@ -8,6 +8,8 @@ namespace overlap {
 
 // Recognise the functions and install the hooks, once. False = stage e isn't possible.
 bool picture_prepare();
+// The same, and the hook that only a back buffer twice as wide needs. At the start, before any picture.
+bool picture_prepare_wide();
 // The pool of the renderer `ri` (nothing is called yet).
 PictureEngine picture_engine(void* ri, th::stereo_common::Output layout);
 // Why the renderer can't compose now; empty = it can.
