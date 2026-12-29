@@ -3,6 +3,7 @@
 #include "core/present.h"
 #include "closeup.h"
 #include "engine.h"
+#include "live.h"
 #include "probe.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
@@ -22,6 +23,7 @@ void features_register() {
   // D: a Present of the native swapchain, underneath Streamline's (frame generation adds its own).
   present_on([](IDXGISwapChain* sc, uint64_t) {
     trace_mark('D');
+    aberrant::live_native_present();
     aberrant::closeup_present(sc);
     aberrant::probe_present(sc);
   });

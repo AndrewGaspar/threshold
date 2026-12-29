@@ -502,6 +502,21 @@ whole picture [L]. Not known: whether the display's 3D mode takes HDR.
 buffer, end skips its draw (`0x3012220`). There would be no halves. Not seen; if it happens ten times running, 3D stops
 and says so in the log.
 
+## 16. The game's settings, changed live
+
+[S], tried on the stand-in only. The game sends its picture settings to the renderer's thread as a packet (handler `0x3247850`), like begin, render and
+present. The handler calls `0x30174f0(renderer, settings, force output mode)`, which copies 0xdc bytes to `renderer+0x5b0`, writes the
+switches of the passes, corrects what doesn't go together, and calls `0x3018de0`. `src/live.cpp` calls it right after present, on the same thread.
+
+| `renderer+` | renderer.ini | read from |
+|---|---|---|
+| `0x5f8` `0x5fc` `0x600` `0x604` | RT reflections, transparent, indirect diffuse, ReSTIR (direct light) | the switches they set; transparent 3 needs Ray Reconstruction |
+| `0x608` `0x60c` | direct light denoising, debris | the same |
+| `0x610` `0x614` | path tracing, its denoising | with path tracing on, reflections and indirect diffuse are switched off, whatever they say |
+| `0x618` `0x61c` `0x620` | upscaler (2 DLSS), DLSS frame generation (N generated per rendered frame, 6 dynamic), FSR's | section 15 |
+| `0x634` | Ray Reconstruction (u8); needs path tracing, transparent or direct light | |
+| `0x654` `0x65c` `0x664` | output, back buffer and render size | passed on to `0x3018de0` in this order |
+
 ## Not established
 
 Whether 3D holds in cutscenes, combat, other levels and long play; any cost figure; the complete per-eye state; the camera-relative

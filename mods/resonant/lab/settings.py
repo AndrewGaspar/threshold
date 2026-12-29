@@ -1,5 +1,6 @@
 """On rayblaster: gives the lab instance the person's renderer.ini, but for what 3D and the lab need. Theirs is only read.
-  settings.py INSTANCE [WIDTHxHEIGHT [hdr]]     default 1920x1080, SDR; hdr: HDR as they have it"""
+  settings.py INSTANCE [WIDTHxHEIGHT [hdr] [rays]]   default 1920x1080, SDR; hdr: HDR as they have it; rays: ray tracing, path
+                                                    tracing and Ray Reconstruction too (3D stays off then)"""
 import glob, json, os, sys
 
 os.chdir(os.path.expanduser("~"))
@@ -9,13 +10,13 @@ theirs = json.load(open(f".local/share/Steam/steamapps/compatdata/3669870/pfx/{a
 new = dict(theirs)
 # 3D doesn't work with these.
 for k in theirs:
-    if k.startswith(("m_eRT", "m_ePT")) or k in ("m_DLSSRR", "m_eFSRFGMode", "m_eDLSSFGMode"):
+    if k in ("m_eFSRFGMode", "m_eDLSSFGMode") or "rays" not in sys.argv and (k.startswith(("m_eRT", "m_ePT")) or k == "m_DLSSRR"):
         new[k] = type(theirs[k])(0)
 # The lab's display. DLSS renders at two thirds, as theirs does.
 w, h = map(int, (sys.argv[2] if len(sys.argv) > 2 else "1920x1080").split("x"))
 new.update(m_iOutputResolutionX=w, m_iOutputResolutionY=h, m_iRenderResolutionX=w * 2 // 3, m_iRenderResolutionY=h * 2 // 3,
            m_iLastWindowSizeX=1280, m_iLastWindowSizeY=720, m_eVSync=0)
-if sys.argv[3:] != ["hdr"]:
+if "hdr" not in sys.argv[3:]:
     new["m_eHdrQuality"] = 0
 elif not theirs.get("m_eHdrQuality"):
     sys.exit("the person has HDR off")

@@ -6,4 +6,5 @@ northlight_mod(aberrant SOURCES ${TH_STEREO_SOURCES}
   src/flares.cpp
   src/effects.cpp
   src/closeup.cpp
-  src/probe.cpp)
+  src/probe.cpp
+  src/live.cpp)
