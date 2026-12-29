@@ -38,7 +38,7 @@ apply = "live"
 [option."stereo.output"]
 type = "enum"
 label = "Output"
-help = "Half side-by-side keeps the game's width and squeezes each eye into one half. Full (not tested yet) makes the picture twice as wide and needs 3D on at launch and a Proton that allows a swapchain larger than its window."
+help = "Half side-by-side keeps the game's width and squeezes each eye into one half. Full (not tested yet) makes the picture twice as wide, keeps the game's frame generation off, and needs 3D on at launch and a Proton that allows a swapchain larger than its window."
 values = [
   { value = "hsbs", label = "Half side-by-side" },
   { value = "sbs", label = "Full side-by-side (untested)" },

@@ -59,6 +59,11 @@ constexpr Target kStoreOthers{"second previous-transform store", 0x321f900,
                               "48 89 5c 24 08 44 8b 1d ?? ?? ?? ?? 33 db 44 8b d3 4d 85 db 74 4f"};
 constexpr Target kPaintUi{"paint UI views", 0x353e040,
                           "48 89 5c 24 20 44 89 44 24 18 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 60"};
+// (self, output w, h, back buffer w, h, window mode, DLSS FG count, FSR FG). Runs when settings are applied
+// and in every renderFrame before anything reads them; makes the swapchain for the frame generation asked for.
+constexpr Target kSwapchainMode{"swapchain mode", 0x3018de0,
+                                "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 60 "
+                                "41 8b f1 45 8b e0 44 8b ea 48 8b d9"};
 // Checked only: the code whose data the pair keeps for the second call.
 constexpr Target kKeepBuffer{"begin's per-frame constants", 0x300f020,
                              "49 8b 85 90 04 00 00 c5 f8 11 00 49 8b 85 90 04 00 00 48 89 05 df 35 16 03"};
@@ -90,6 +95,8 @@ std::atomic<uint32_t> g_first_ms{0}, g_second_ms{0};  // longest calls since the
 std::atomic<uint32_t> g_draw_gamma{0}, g_draw_colour{0}, g_draw_hdr{0}, g_clears_skipped{0}, g_stores_skipped{0},
     g_paints{0}, g_paints_skipped{0}, g_restarts{0}, g_fences_dropped{0}, g_resets_repeated{0}, g_effects_repeated{0},
     g_effects_lost{0}, g_undrawn{0};
+std::atomic<bool> g_frame_gen{false};  // DLSS or FSR frame generation is on, as of this update
+std::atomic<uint32_t> g_fg_refused{0};
 std::atomic<bool> g_no_halves{false};  // end doesn't draw the way we know: the game's own picture
 
 std::mutex g_why_mu;
@@ -145,8 +152,9 @@ Now now_from_config() {
   if (!g_ready) return n;
   n.pair = n.o.mode == Mode::sbs;
   // Frame generation takes its depth, motion and HUD-less picture from one full-width frame, so it gets
-  // the game's own picture. A swapchain made twice as wide has no such picture: both halves, always.
-  bool halves = n.pair && n.stage >= 'b' && !g_no_halves && !global<uint32_t>(kFgActive);
+  // the game's own picture. A swapchain made twice as wide has no such picture: both halves, always, and
+  // no frame generation (hk_swapchain_mode).
+  bool halves = n.pair && n.stage >= 'b' && !g_no_halves && !g_frame_gen;
   n.packed = g_layout == Output::sbs || halves;
   return n;
 }
@@ -173,7 +181,7 @@ std::string refusal(const Frame& f) {
   if (global<uint8_t>(kPathTracing)) return "path tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (global<uint8_t>(kRayTracing)) return "ray tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (global<uint8_t>(kSlFlags + 7)) return "Ray Reconstruction is on: 3D doesn't work with it yet, turn it off in the game's display settings";
-  if (global<uint32_t>(kFgActive)) return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  if (g_frame_gen) return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (!g_world_seen) return "-";
   if (!global<void*>(kFrameBuffer)) return "this update has no per-frame constants";
   if (!eye_ready(f.options)) return "the camera isn't one we know";
@@ -186,6 +194,30 @@ void say_why(const std::string& why) {
   g_why = why;
   static int said = 0;
   if (!why.empty() && why != "-" && why != g_trip && said++ < 30) TH_LOG("stereo: no 3D: %s", why.c_str());
+}
+
+// --- frame generation ------------------------------------------------------------------------------------
+uint32_t& field(void* self, size_t at) { return *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(self) + at); }
+
+// The settings are known before the frame, Streamline's own switch only follows during it.
+bool frame_gen_on(void* self) {
+  return field(self, kSelfDlssFg) || field(self, kSelfFsrFg) || global<uint32_t>(kFgActive);
+}
+
+// While the back buffer is twice as wide, frame generation stays off, whatever the settings say: at launch
+// and when it is switched on later. The game does the same itself when DLSS isn't in use.
+void (*o_swapchain_mode)(void*, int, int, int, int, int, int, int);
+void hk_swapchain_mode(void* self, int w, int h, int bw, int bh, int window, int dlss, int fsr) {
+  if (g_layout == Output::sbs && (dlss || fsr || field(self, kSelfDlssFg) || field(self, kSelfFsrFg) || global<uint32_t>(kFgCount))) {
+    dlss = fsr = 0;
+    field(self, kSelfDlssFg) = field(self, kSelfFsrFg) = 0;
+    set_global<uint32_t>(kFgCount, 0);
+    set_global<uint8_t>(kFgDynamic, 0);
+    if (!g_fg_refused++)
+      TH_LOG("stereo: frame generation is on in the game's settings, but doesn't work with full side-by-side: it is kept "
+             "off (for frame generation, use half side-by-side with 3D off, and restart)");
+  }
+  o_swapchain_mode(self, w, h, bw, bh, window, dlss, fsr);
 }
 
 // --- end: each picture into its half ---------------------------------------------------------------------
@@ -438,6 +470,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
 }  // namespace
 
 bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
+  g_frame_gen = frame_gen_on(f.self) && g_layout != Output::sbs;
   g_now = now_from_config();
   announce(g_now.packed);
   if (g_now.pair) {
@@ -508,10 +541,11 @@ bool pair_install() {
   bool ok = true;
   for (const Target* t : {&kClear, &kBind, &kDrawGamma, &kDrawColour, &kDrawHdr, &kContext, &kViewport, &kScissor,
                           &kCullReset, &kStoreObjects, &kStoreOthers, &kPaintUi, &kKeepBuffer, &kPushFence, &kFreeFrames,
-                          &kEffectsDeclare, &kEffectsRecord, &kTaa, &kVolumeMake, &kVolumeFilter, &kLightBlur})
+                          &kEffectsDeclare, &kEffectsRecord, &kTaa, &kVolumeMake, &kVolumeFilter, &kLightBlur, &kSwapchainMode})
     ok &= target_ok(*t);
   if (!ok) return false;
-  return target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
+  return target_hook(kSwapchainMode, (void*)hk_swapchain_mode, (void**)&o_swapchain_mode) &&
+       target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
        target_hook(kDrawGamma, (void*)hk_draw_gamma, (void**)&o_draw_gamma) &&
        target_hook(kDrawColour, (void*)hk_draw_colour, (void**)&o_draw_colour) &&
        target_hook(kDrawHdr, (void*)hk_draw_hdr, (void**)&o_draw_hdr) &&
@@ -560,8 +594,10 @@ void pair_trace(std::vector<std::string>& kv) {
            g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(), g_stores_skipped.load(),
            g_paints.load(), g_paints_skipped.load());
   kv.push_back(b);
-  snprintf(b, sizeof b, "pair.once=frame fences held %u, resets repeated %u, effects repeated %u (not possible %u), ends without a draw %u",
-           g_fences_dropped.load(), g_resets_repeated.load(), g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load());
+  snprintf(b, sizeof b, "pair.once=frame fences held %u, resets repeated %u, effects repeated %u (not possible %u), ends without a draw %u, "
+           "frame generation %s, kept off %u times",
+           g_fences_dropped.load(), g_resets_repeated.load(), g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load(),
+           g_frame_gen ? "on" : "off", g_fg_refused.load());
   kv.push_back(b);
   if (!why.empty() && why != "-") kv.push_back("pair.why=" + why);
 }
@@ -577,12 +613,12 @@ std::string pair_json() {
            "{\"hooked\":%s,\"stage\":\"%c\",\"output\":\"%s\",\"packed\":%s,\"pairs\":%llu,\"single\":%llu,"
            "\"longest_ms\":[%u,%u],\"restarts\":%u,\"drawn\":{\"gamma\":%u,\"colour\":%u,\"hdr\":%u},\"clears_skipped\":%u,"
            "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"fences_held\":%u,\"resets_repeated\":%u,"
-           "\"effects_repeated\":%u,\"effects_lost\":%u,\"undrawn\":%u,\"stopped\":%s,\"why\":",
+           "\"effects_repeated\":%u,\"effects_lost\":%u,\"undrawn\":%u,\"frame_generation\":%s,\"fg_kept_off\":%u,\"stopped\":%s,\"why\":",
            g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), now_from_config().packed ? "true" : "false",
            (unsigned long long)g_pairs.load(), (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(),
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
-           g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load(), trip.empty() ? "false" : "true");
+           g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
   return b + json_str(why) + ",\"display\":" + hypr_status() + "}";
 }
 

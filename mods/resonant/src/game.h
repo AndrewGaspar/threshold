@@ -43,6 +43,8 @@ constexpr uintptr_t kUpscaler = 0x6117cd4;      // i32: 0 none, 1 TAA, 2 DLSS, 3
 constexpr uintptr_t kSlFlags = 0x5cd49f0;       // u8 x8: DLSS, Reflex, PCL, DLSS-G, ?, ?, RR, RR in use
 constexpr uintptr_t kSlViewport = 0x5cd49d0;    // u32: value of the one Streamline viewport handle
 constexpr uintptr_t kFgActive = 0x5cd4a24;      // u32: frame generation on when not 0
+constexpr uintptr_t kFgCount = 0x611a228;       // u32: DLSS frames per rendered one the settings ask for, 0 = off
+constexpr uintptr_t kFgDynamic = 0x611975a;     // u8: that count is "dynamic" (6)
 constexpr uintptr_t kRayTracing = 0x61190f3;    // u8: any ray tracing this frame (set by begin)
 constexpr uintptr_t kPathTracing = 0x6119109;   // u8: path tracing this frame (set by begin)
 constexpr uintptr_t kGraphKept = 0x6119610;     // {pointer, u32 count, u32 capacity}: textures the graph keeps
@@ -63,6 +65,8 @@ constexpr size_t kSelfEffects = 0xe8;    // GfxGraphEngine*
 constexpr size_t kSelfSsao = 0x108;      // rend::SSAO*
 constexpr size_t kSelfJitter = 0x498;    // f32 x2: the last jitter, the next frame's previous one
 constexpr size_t kSelfView = 0x580;      // rend::View*
+constexpr size_t kSelfDlssFg = 0x61c;    // u32: DLSS frame generation of the applied settings, 0 = off
+constexpr size_t kSelfFsrFg = 0x620;     // u32: the same for FSR's
 constexpr size_t kSelfCulling = 0xc8;    // per-view culling results
 constexpr size_t kViewPrevious = 0x3b0;  // in rend::View: two matrices and, at +0x490, a valid byte
 constexpr size_t kViewPreviousSize = 0x491 - kViewPrevious;

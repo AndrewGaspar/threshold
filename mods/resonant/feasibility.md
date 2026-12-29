@@ -411,7 +411,7 @@ All [S]. Neither has been run with the mod.
 
 | | in this version | what happens |
 |---|---|---|
-| frame generation (any multiplier, ours or not) | **refused in 3D** | half side-by-side: one call, the game's own full picture, no halves, no window tag, one log line. Full side-by-side: the swapchain is twice as wide from launch, so there is no "own picture": one picture in both halves, and frame generation **would get wrong inputs**. Don't launch with both on |
+| the game's frame generation: DLSS (any multiplier, dynamic) and FSR | **refused in 3D** | half side-by-side: one call, the game's own full picture, no halves, no window tag, one log line. Full side-by-side: the swapchain is twice as wide from launch, so there is no "own picture": **the mod keeps frame generation off** (below), at launch and when it is switched on later, and 3D goes on. One log line |
 | Ray Reconstruction, ray tracing, path tracing | **refused in 3D** | one call, its picture in both halves |
 | HDR output | **passed through, not tested** | the pair is drawn into its halves by the game's own HDR drawing (`0x3085040`) |
 | Reflex, DLSS Super Resolution, DLAA | passed through | DLSS with one viewport per eye |
@@ -420,7 +420,21 @@ All [S]. Neither has been run with the mod.
 the picture without HUD and the UI for that handle with the whole picture as their extent (`0x1d9d240`, `0x1d9cad0`), and sets the options
 at each present (`0x1d9d5f0`). A back buffer with two halves doesn't match them: depth and motion would be the right eye's,
 stretched over both. End also copies the HUD-less picture for it after drawing the back buffer; our hooks leave that copy alone.
+FSR's (`0x2fdcdd0` prepare, `0x2fdcb90` configure) takes one depth, one motion and one HUD-less picture in the same way.
 It would take either tags and options per half, or inserting generated frames ourselves as Threshold does in Control.
+
+**Where it is switched, and how the mod keeps it off** [S; the mod's part on the stand-in, `test/run` cases `wide` and `wide-fg`]:
+- `0x30174f0` applies the settings: the renderer's `+0x61c` = DLSS frame generation (0 off, 6 dynamic), `+0x620` = FSR's. It zeroes the first
+  itself when DLSS isn't the upscaler, then copies it to `0x611a228` (and "is 6" to `0x611975a`).
+- `0x3018de0(self, output w, h, back buffer w, h, window mode, DLSS count, FSR)` follows, and also runs in every renderFrame before anything
+  reads those values. It gives the swapchain its kind (`0x1d84580`: 0 plain, 1 DLSS, 2 FSR; another kind means a new swapchain).
+- In the frame, `0x30329a0` passes `0x611a228` to `0x1d9b450`, which writes Streamline's switch `0x5cd4a24`; present sends it (`0x1d9d5f0`).
+- With a wide back buffer the mod hooks `0x3018de0` and zeroes the two arguments, the two fields and the two globals, as the game does
+  itself. The swapchain stays plain, the switch stays 0, nothing is tagged. The game's menu may go on showing the setting as on.
+- Half side-by-side looks at the two fields and the switch, so FSR's is refused too (the first package only knew DLSS's), and from the
+  first frame. After switching DLSS's off, 3D returns one update later.
+- Not covered: the engine's own developer override for dynamic frame generation (`0x5ed7a58`, -1 unless set), and what a driver
+  or tool adds after present (such as NVIDIA Smooth Motion), which sees two halves as one picture.
 
 **HDR.** End takes the HDR path when the output's flag is on (`0x1d85070`). It binds the back buffer, sets the viewport and draws one full-screen
 pass; the pair hooks that call as they do the two SDR ones, and the HUD was drawn earlier, in the same graph. Not known: whether that
