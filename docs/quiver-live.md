@@ -1,6 +1,6 @@
 # Quiver: live options and the stereo tag
 
-> **Status:** the SDK half is tested outside the game (`test/quiver_set/run`, 2026-12-29); nothing here has run in the game. "SDK"
+> **Status:** the SDK half is tested outside the game (`test/quiver_set/run`, 2026-12-29); the announcement, the layout and our window tag are checked in the game in the lab (runs r82 to r84, 2026-12-29). An option change coming from Quiver itself has not reached a running game yet (part 3). "SDK"
 > is read in `third_party/quiver_mod.h` (3.1), "code" in this repository. What quiverd and the lab do is the Quiver session's
 > description (2026-12-29), not checked in its source.
 
@@ -60,7 +60,7 @@ and runs it under Wine. Passed: the ids are announced, and again after a reconne
 listeners and are acknowledged with nothing refused; an unchanged value isn't applied twice. The SDK's own `quiver_mod_test.c` is a
 stand-in mod for testing Quiver's side, so it doesn't reach our handler.
 
-### 2. In the lab (not run)
+### 2. In the lab (passed 2026-12-29: `sbs` r82, `plain` r83, `tag` r84; Quiver r2774, laptop)
 
 `GO=1 tools/lab/quiver-check ARM`, one start per arm, on a prepared `control` that is down and yours. It needs a Quiver whose
 `runs/r<N>/sdk.json` lists each connection's `options`, `caps`, `stereo` and `refused`. It puts manifest, settings and saves back at the end.

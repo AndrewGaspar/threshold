@@ -20,6 +20,8 @@ bad() { echo "FAIL  $*"; failed=1; }
 q() { timeout 120 quiver lab "$@"; }
 run() { ls -d "$INST"/lab/runs/r* | sort -V | tail -1; }
 opt() { q call "$I" option "$1" "$2" >/dev/null || bad "option $1 $2"; }
+# grep without -q: with pipefail, a pipe closed early counts as a failure.
+is_down() { timeout 60 quiver lab status "$I" 2>/dev/null | grep -E "^$I .*container down" >/dev/null; }
 logs() { tr -d '\r' <"$(run)/threshold.log"; }
 
 # sdk FIELD: `options` (sorted), `stereo` or `refused` of our connection in the run's sdk.json, written while it is connected.
@@ -55,7 +57,7 @@ both() { until_is "$1: layout" "$2" 5 sdk stereo; until_is "$1: tag" "$([[ $2 ==
 
 restore() { trap - EXIT
   q down "$I" | tail -1
-  timeout 60 quiver lab status "$I" | head -1 | grep -q 'container down' || { echo "FAIL  $I is not down: nothing put back, the backup is in $B"; exit 1; }
+  is_down || { echo "FAIL  $I is not down: nothing put back, the backup is in $B"; exit 1; }
   cp "$B/lab.toml" "$INST/lab.toml"
   for f in renderer.ini dxgi.dll threshold.ini; do if [[ -e $B/$f ]]; then cp "$B/$f" "$INST/install/$f"; else rm -f "$INST/install/$f"; fi; done
   rm -f "$INST/install/threshold-render-scale.ini"; rm -rf "$SV"/savegame-slot-00_*; cp -r "$B/Saves/." "$SV/"
@@ -71,8 +73,8 @@ case $arm in
   *) sed -n '2,9s/^# \?//p' "$0"; exit 2 ;;
 esac
 [[ ${GO:-} == 1 ]] || { echo "no slot given (GO=1): hold"; exit 3; }
-quiver sessions | grep -q 'nothing running' || { echo "a game is running: hold"; exit 3; }
-timeout 60 quiver lab status "$I" | head -1 | grep -q 'container down' || { echo "$I is not down (or doesn't exist): hold"; exit 3; }
+quiver sessions | grep 'nothing running' >/dev/null || { echo "a game is running: hold"; exit 3; }
+is_down || { echo "$I is not down (or doesn't exist): hold"; exit 3; }
 [[ -e $B ]] && { echo "$B exists: an earlier run didn't end; look first"; exit 3; }
 [[ -f $root/build/mod/dxgi.dll && -f $INST/install/renderer.ini && -d $SV ]] || { echo "build the mod and prepare $I first"; exit 3; }
 rm -rf "$O"; mkdir -p "$O" "$B"
@@ -87,7 +89,7 @@ quiver lab edit "$I" display="$display" >/dev/null && quiver lab up "$I" >/dev/n
 
 if [[ $arm == sbs ]]; then
   # shellcheck disable=SC2086
-  timeout 500 "$root/tools/lab/continue" "$I" --mod "$O/mod" | tail -1 | grep -q '^in-world' || { bad "not in the world"; exit; }
+  timeout 500 "$root/tools/lab/continue" "$I" --mod "$O/mod" | tail -1 | grep '^in-world' >/dev/null || { bad "not in the world"; exit; }
   sleep 6; cp "$(run)/sdk.json" "$O/"
   announced dlss.render_scale $FG $STEREO
   until_is "layout" hsbs 5 sdk stereo
@@ -106,7 +108,7 @@ else
   if [[ $arm == plain ]]; then
     announced dlss.render_scale; both "start" mono
     opt stereo.mode sbs; sleep 4; both "3D on" mono
-    if logs | grep -q 'stereo: output full takes effect at the next launch: none until then'; then ok "log says from the next launch"; else bad "log line for the refused output"; fi
+    if logs | grep 'stereo: output full takes effect at the next launch: none until then' >/dev/null; then ok "log says from the next launch"; else bad "log line for the refused output"; fi
     opt stereo.output hsbs; sleep 4; both "output hsbs" mono
   else
     announced dlss.render_scale $STEREO; both "start" hsbs
