@@ -173,9 +173,9 @@ apply = "restart"
 [option."dlss.render_scale"]
 type = "enum"
 label = "DLSS render resolution"
-help = "The DLSS mode: how much of the output resolution the game renders before DLSS upscales it (per eye in 3D). Game keeps what Control's menu chose."
+help = "The DLSS mode: how much of the output resolution the game renders before DLSS upscales it (per eye in 3D; needs the game's DLSS on). Set at every launch, over a choice in Control's menu; back on Game, the last size stays until you change it in that menu."
 values = [
-  { value = "game", label = "Game (Control's menu)" },
+  { value = "game", label = "Game (leave as is)" },
   { value = "dlaa", label = "DLAA (100%)" },
   { value = "quality", label = "Quality (66.7%)" },
   { value = "balanced", label = "Balanced (58%)" },

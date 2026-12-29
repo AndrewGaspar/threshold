@@ -75,7 +75,7 @@ renderer.ini; `d3d::DLSS::resetDLSSFeature` derives the mode from the pair each 
 `DLSSOptimalSettingsCallback` returns for each mode (static, `populateListsOfGoodRenderResolutions`
 d3d 0x1ef40, read back by `getRenderResolutionForOutputResolution` 0x1f340).
 
-`render_scale` = `game` (default: leave the game's value, so a choice made in Control's menu
+`render_scale` = `game` (default: leave the file's value, so a choice made in Control's menu
 survives) | `dlaa` | `quality` | `balanced` | `performance` | `ultra_performance`. At launch, in the
 same DllMain pass as the clamp (and before it), `rsettings.cpp` writes render = output x ratio,
 rounded to the nearest pixel, with NGX's ratios 1, 2/3, 0.58, 1/2, 1/3. It logs
@@ -83,6 +83,21 @@ rounded to the nearest pixel, with NGX's ratios 1, 2/3, 0.58, 1/2, 1/3. It logs
 alone when `m_eDLSSQuality` is 0 (DLSS off: a lower render resolution would then be plain upscaling).
 Nearest-pixel rounding, not even numbers, because that is what NGX returns (3840x2160 Balanced is
 2227x1253), and an exact match is what makes `resetDLSSFeature` pick the mode directly.
+
+What it does not do:
+- **It wins over Control's menu at every launch.** A render resolution picked in the menu lasts for
+  that session only while `render_scale` is a mode.
+- **Going back to `game` does not restore the earlier choice.** The size of the last mode stays (r22 ->
+  r23 below) until it is changed in Control's menu; the earlier value isn't kept.
+- **Borderless on another output size than the file's: no effect on that launch** (static, not yet
+  seen live). `coregame::GameWindow`'s constructor (coregame 0xab880) loads renderer.ini, and with
+  `m_eWindowMode` 1 and a monitor size that differs from `m_iOutputResolution` sets both output and
+  render to the monitor's size, i.e. DLAA. This happens after a monitor or streaming-resolution
+  change, or when stereo's `full` output starts or stops halving the monitor. The constructor itself
+  doesn't save the file, so the next launch works only if the game saved its new output meanwhile.
+- **Output size changed while running** (`WindowResizeEvent`, `DisplayChangedEvent`): the game keeps the
+  render / output ratio, clamped to 0.25-2, rounded to the best aspect (static, coregame 0xab670).
+- **First run** (no renderer.ini yet): nothing to edit; it applies from the next launch.
 
 Verified live, laptop lab `control` at 1920x1080 (`m_eDLSSQuality: 2`, RR refused), feature created
 at the main menu; the game picked the intended NGX mode by exact match each time:

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -45,7 +46,9 @@ bool write_file(const std::wstring& path, const std::string& data) {
   DWORD n = 0;
   bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &n, nullptr) && n == data.size();
   CloseHandle(h);
-  return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+  ok = ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+  if (!ok) DeleteFileW(tmp.c_str());  // e.g. a read-only renderer.ini: it stays as it was
+  return ok;
 }
 
 // Sets `"key": <bool>` in the JSON text; returns false if the key isn't there.
@@ -80,6 +83,14 @@ bool find_int(const std::string& json, const char* key, size_t& v, size_t& e, lo
   return end && end != s.c_str();
 }
 
+// Replaces the render resolution's two values (spans from find_int), the later one first, so the
+// earlier one's offsets stay valid whatever the keys' order.
+void set_render(std::string& json, const size_t v[4], const size_t e[4], long w, long h) {
+  int last = v[3] > v[2] ? 3 : 2, first = 5 - last;
+  json.replace(v[last], e[last] - v[last], std::to_string(last == 3 ? h : w));
+  json.replace(v[first], e[first] - v[first], std::to_string(first == 3 ? h : w));
+}
+
 // The game has been seen writing a render resolution larger than its output resolution (2.2x on a
 // 1920x1080 laptop, 3x on a 5120x1440 desktop; the trigger isn't known). The game then renders that
 // size: DLSS refuses it (0xbad00005), VRAM fills (black world, multi-second presents) or system RAM
@@ -97,9 +108,7 @@ void clamp_render_resolution(std::string& json) {
   snprintf(line, sizeof line, "renderer.ini: render resolution %ldx%ld is larger than the output %ldx%ld; set to %ldx%ld",
            n[2], n[3], n[0], n[1], n[0], n[1]);
   g_report.push_back(line);
-  // Y first: its span comes after X's, so X's offsets stay valid.
-  json.replace(v[3], e[3] - v[3], std::to_string(n[1]));
-  json.replace(v[2], e[2] - v[2], std::to_string(n[0]));
+  set_render(json, v, e, n[0], n[1]);
 }
 
 // [dlss] render_scale: the DLSS mode, which Control stores only as m_iRenderResolution next to
@@ -107,7 +116,12 @@ void clamp_render_resolution(std::string& json) {
 // The ratios are NGX's (DLSSOptimalSettingsCallback); Control's menu lists exactly what that callback
 // returns (d3d::DLSS::populateListsOfGoodRenderResolutions), so rounding to the nearest pixel, as the
 // DLSS DLL does, makes resetDLSSFeature find the mode by an exact match. "game" (or unset/unknown)
-// leaves the game's own choice alone, so a choice made in Control's menu survives.
+// leaves the file's value alone: a choice made in Control's menu survives, and so does the size a
+// render_scale of an earlier launch wrote (the game's earlier choice isn't kept anywhere).
+//
+// In borderless the engine drops the file's pair when its output isn't the monitor's size: the
+// GameWindow constructor (coregame+0xab880, static) then sets output and render to the monitor's
+// size, so render_scale has no effect on that launch (docs/dlss.md).
 struct Scale { const wchar_t* name; double ratio; };
 constexpr Scale kScales[] = {
     {L"dlaa", 1.0}, {L"quality", 2.0 / 3.0}, {L"balanced", 0.58}, {L"performance", 0.5}, {L"ultra_performance", 1.0 / 3.0},
@@ -118,10 +132,13 @@ const Scale* render_scale() {
   wchar_t buf[64];
   GetPrivateProfileStringW(L"dlss", L"render_scale", L"", buf, 64, path.c_str());
   std::wstring v(buf);
+  v.resize(std::min(v.find_first_of(L";#"), v.size()));  // trailing comment, as core/config reads the file
   while (!v.empty() && (v.back() == L' ' || v.back() == L'\t' || v.back() == L'"')) v.pop_back();
   while (!v.empty() && v.front() == L'"') v.erase(0, 1);
   for (const Scale& s : kScales)
     if (v == s.name) return &s;
+  if (!v.empty() && v != L"game")
+    g_report.push_back("threshold.ini: [dlss] render_scale is not a known mode; renderer.ini's render resolution left alone");
   return nullptr;
 }
 
@@ -148,9 +165,7 @@ void apply_render_scale(std::string& json) {
            n[2], n[3], w, h, n[0], n[1], dlss_off ? "; m_eDLSSQuality is 0 (DLSS off): left alone" : "");
   g_report.push_back(line);
   if (dlss_off || (w == n[2] && h == n[3])) return;
-  // Y first: its span comes after X's, so X's offsets stay valid.
-  json.replace(v[3], e[3] - v[3], std::to_string(h));
-  json.replace(v[2], e[2] - v[2], std::to_string(w));
+  set_render(json, v, e, w, h);
 }
 
 }  // namespace
