@@ -287,6 +287,30 @@ be off: refuse the mode otherwise until each has been tested.
 accepted; moving the camera alone upsets nothing (culling at the screen edges, shadows, exposure, TAA/DLSS).
 **Only step 3 itself can show** whether once-per-update work survives a second call.
 
+## 12. First live run and what it settled
+
+Details in [LAB.md](LAB.md). [L] = live, 2026-12-29.
+
+- One `renderFrame`, its end inside it, then one present, on one thread, in the world and the pause menu [L].
+- The `m::View` layout and the moved camera are accepted: culling, shadows and DLSS show nothing wrong, by eye [L].
+- The shift between the eyes is what the formula says, and one world unit is one metre (inferred from object sizes) [L].
+- Read from the binary for step 3 [S]:
+  - The blit helper `0x3085b20` has **no viewport argument**. End sets the viewport once (`0x3012442`, through
+    `0x1d70ce0`, whole output) and then draws by one of three paths: `0x3085b20` (SDR; it binds its target itself, which
+    resets viewport and scissor), `0x31e1180` (SDR, when `renderer+0x130` is set) or `0x3085040` (HDR). End clears the back
+    buffer every time (`0x30123c6`), so a second end wipes the first eye unless that clear is skipped.
+  - Binding a target (`0x1d70540`) sets viewport and scissor to its whole size. `0x1d70c40` sets the scissor.
+  - The frame number `0x6172590` is written only at `0x300b7ec`, once per update: both calls get the same jitter and noise.
+  - Begin (`0x300b8c0`), once per update, clears "already culled" marks per view (`0x309e7d0` on `renderer+0xc8`).
+    A second call needs them cleared again.
+  - `0x61190f3` = any ray tracing this frame, `0x6119109` = path tracing, both set by begin; `0x5cd49f7` = RR in use;
+    `0x5cd4a24` = frame generation on.
+  - The graph's kept textures are one list, `0x6119610` {pointer, count, capacity}, matched by name and size at the start of
+    the graph and rebuilt at its end. Unmatched textures go back to the pool.
+  - A second store of previous transforms, `0x321f900`, runs beside `0x3000100` in the Cleanup pass.
+  - The UI (`ui::UIRenderer`) paints its views in `0x353e040` (drains a queue) and composites them in `0x353e3c0`.
+  - DLSS options and constants are sent on every render, for the handle at `0x5cd49b0`.
+
 ## Not established
 
 Whether a second call survives; any cost figure; the complete per-eye state; the camera-relative

@@ -1,7 +1,45 @@
 # Aberrant: the first live run
 
-**Status: not run yet.** The hooks were tested only against a stand-in program (`test/run`). This run decides
-whether they fit the real game. Don't start it until the coordinator clears rayblaster.
+**Status: run once, A, B and C passed** (rayblaster, instance `aberrant`, one launch of about four minutes, 1920x1080@60,
+GE-Proton11-12-hypxr-aw2, build 27132321, no network but Quiver's). No Xid, no `NVRM` line, no stall report, no legal
+prompt. The world was reached with a copy of the person's saves in the instance's own prefix (the originals were only read).
+Results come first, the procedure below is the one that was followed. Step 3 is the last section.
+
+## Results
+
+*Measured* = read from the log, the lab verbs or computed from the screenshots' pixels. *By eye* = someone looked at the
+screenshots. No speed was measured: the update rates below were not taken under the GPU lock.
+
+| Step | Result | How |
+|---|---|---|
+| A | known build; `engine: nothing is on: no hooks installed`; the game uses `CreateSwapChain` (not `ForHwnd`): 1920x1080, format 24, 2 buffers, flip-discard, flags 0x842; no factory or swapchain of another class; first frame about 12 s after launch | measured |
+| B | `a:F[wh](E()) P(D)` in 10951 of 10952 updates, all on one thread, trace switched on in the world. The pause menu, for a few seconds, keeps the world flag | measured |
+| B | `view.check=ok`, left-handed, ordinary depth (near 0.2, infinite far: m22 1.00004, m32 -0.2); m00 1.455, later 1.256 and 1.061 (the game changes its field of view) | measured |
+| B | render 1280x720, output 1920x1080; DLSS, Reflex, PCL, DLSS-G and RR *available*, RR not in use, Streamline viewport 1; one camera cut in the whole run | measured |
+| C | 16214 views moved, none left alone; the shift between the eyes grows with separation as it should, and by the predicted amount (below) | measured |
+| C | near things shift one way and far things the other, the HUD doesn't move, no missing objects, no detached shadows, `off` afterwards looks like `off` before | by eye |
+
+**Pixel shift and world scale.** From left to right eye, `shift = 960 * m00 * 2 * separation * (1/4 - 1/depth)`. Solving the
+300 mm pair (m00 1.45501) for depth and predicting the 32.5 mm pair from it, patches matched by correlation:
+
+| Feature | shift at 300 mm | depth it implies | predicted at 32.5 mm | measured at 32.5 mm |
+|---|---|---|---|---|
+| lamp in the far corner | 124.8 px | 9.9 | 13.5 px | 13.5 px |
+| picture frame beside it | 124.8 px | 9.9 | 13.5 px | 13.5 px |
+| large picture on the wall | 88.8 px | 6.9 | 9.6 px | 9.6 px |
+| armchair | 83.8 px | 6.7 | 9.1 px | 8.4 px |
+
+That proves the geometry, not the unit. The unit follows from sizes (`pixels * depth / (960 * m00)`): the lampshade is 0.32
+units wide, its table 0.68 high, the armchair's back 0.86 high, the emblem on the player's jacket (depth 3.8) 0.28 wide.
+**One unit is one metre**, as in Control: an inference from what such things usually measure, good to perhaps 20 %, not a
+reading from the engine.
+
+**Getting into the world:** photosensitivity warning, `Return`; note about the save icon, `Return`; title, `Return`; main
+menu with Continue selected, `Return`; about 30 s of loading.
+
+**Not covered:** the order at the title, main menu, loading, videos and cutscenes; the trace or an eye mode from launch on;
+ray tracing, path tracing, RR and frame generation; ten minutes of play. Walking blind for 2 s moved the view about 24 m down
+into a black frame and back to the start, most likely a fall and respawn, and probably the one cut.
 
 Steps: A, the inert proxy. B, the trace. C, one eye's camera. Each needs the one before it. About 30 minutes.
 Nothing here measures speed.
@@ -25,13 +63,13 @@ export QUIVER_SOURCE=agent:aberrant
 scripts/build resonant && mods/resonant/test/run        # must print PASSED for main, no FAIL anywhere
 L="quiver --machine rayblaster lab"
 $L host                                                 # free VRAM, nobody playing
-$L list                                                 # is there already a `resonant`? whose?
-$L create steam:3669870 --name resonant --display 1920x1080@60 --exe CONTROLResonant.exe \
+$L list                                                 # is there already an `aberrant`? whose?
+$L create steam:3669870 --name aberrant --display 1920x1080@60 --exe CONTROLResonant.exe \
   --proton GE-Proton11-12-hypxr-aw2
-$L edit resonant mod_dir=$PWD/build/resonant/mod log_file=run:aberrant.log \
+$L edit aberrant mod_dir=$PWD/build/resonant/mod log_file=run:aberrant.log \
   'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b \
   env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1
-$L up resonant
+$L up aberrant
 ```
 
 That Proton is the one the other instance uses. It carries a fix for GPU hangs (Xid 13 and 109) seen in Alan
@@ -50,9 +88,9 @@ If the kernel log isn't readable without a password, say so in the report. Don't
 ## A. The inert proxy (everything off)
 
 ```sh
-$L launch resonant --wait frame
-$L shot resonant --settle 2
-$L logs resonant                    # prints the run folder: aberrant.log, game.log
+$L launch aberrant --wait frame
+$L shot aberrant --settle 2
+$L logs aberrant                    # prints the run folder: aberrant.log, game.log
 ```
 
 Expected in `aberrant.log`:
@@ -73,21 +111,21 @@ first present
 | `UNKNOWN` build | the game was updated: stop, the addresses need redoing |
 | no `swapchain` line, but the game draws | Streamline opened the system dxgi before anyone used our exports. Not a blocker for B or C (the letter D will be missing) |
 | `is of another class ... not hooked` | expected if Streamline's wrapper reaches us; note it, go on |
-| the game doesn't start | `$L launch resonant --no-mod --wait frame`. If that works, it is the proxy: stop and report |
+| the game doesn't start | `$L launch aberrant --no-mod --wait frame`. If that works, it is the proxy: stop and report |
 
 ## B. The trace
 
-Getting into the world: wait for the title (`$L wait resonant frame --stable`), take a screenshot, and press
+Getting into the world: wait for the title (`$L wait aberrant frame --stable`), take a screenshot, and press
 `Return` or `Escape` only on a screen you recognise as splash, title or menu. Choose Continue if there is a save. If there
 is none, stop at the main menu: B still gives an answer for menus, and the person decides whether a new game may
-be started or a save copied in as a fixture. The menu keys aren't known yet: write them down here.
+be started or a save copied in as a fixture. The keys are listed under Results.
 
 In the game's display options choose: DLSS Super Resolution or TAA; ray tracing, path tracing, Ray
 Reconstruction and frame generation off; no motion blur. Then:
 
 ```sh
-$L set resonant 'install:aberrant.ini:[trace]enabled=1' --wait
-sleep 3; $L call resonant calls; $L call resonant view; $L call resonant stereo; $L status resonant
+$L set aberrant 'install:aberrant.ini:[trace]enabled=1' --wait
+sleep 3; $L call aberrant calls; $L call aberrant view; $L call aberrant stereo; $L status aberrant
 ```
 
 Expected in the log (values will differ):
@@ -121,13 +159,13 @@ report if the game stutters or stalls at the moment the hooks go in.
 Stand still in a room with something 1 to 2 m away and a wall far behind it.
 
 ```sh
-$L shot resonant $PWD/build/c-off.png --settle 3
-$L set resonant 'install:aberrant.ini:[stereo]mode=left'  --wait; $L shot resonant $PWD/build/c-left.png  --settle 3
-$L set resonant 'install:aberrant.ini:[stereo]mode=right' --wait; $L shot resonant $PWD/build/c-right.png --settle 3
-$L call resonant stereo                    # "moved" rises, "left_alone" stays 0
-$L set resonant 'install:aberrant.ini:[stereo]separation=100' --wait; $L shot resonant $PWD/build/c-right-wide.png --settle 3
-$L set resonant 'install:aberrant.ini:[stereo]mode=off' 'install:aberrant.ini:[stereo]separation=32.5' --wait
-$L shot resonant $PWD/build/c-off2.png --settle 3
+$L shot aberrant $PWD/build/c-off.png --settle 3
+$L set aberrant 'install:aberrant.ini:[stereo]mode=left'  --wait; $L shot aberrant $PWD/build/c-left.png  --settle 3
+$L set aberrant 'install:aberrant.ini:[stereo]mode=right' --wait; $L shot aberrant $PWD/build/c-right.png --settle 3
+$L call aberrant stereo                    # "moved" rises, "left_alone" stays 0
+$L set aberrant 'install:aberrant.ini:[stereo]separation=100' --wait; $L shot aberrant $PWD/build/c-right-wide.png --settle 3
+$L set aberrant 'install:aberrant.ini:[stereo]mode=off' 'install:aberrant.ini:[stereo]separation=32.5' --wait
+$L shot aberrant $PWD/build/c-off2.png --settle 3
 ```
 
 | Look at | It decides |
@@ -144,8 +182,8 @@ $L shot resonant $PWD/build/c-off2.png --settle 3
 ## Afterwards
 
 ```sh
-$L set resonant 'install:aberrant.ini:[stereo]mode=off' 'install:aberrant.ini:[trace]enabled=0' --wait
-$L logs resonant; $L kill resonant; $L down resonant
+$L set aberrant 'install:aberrant.ini:[stereo]mode=off' 'install:aberrant.ini:[trace]enabled=0' --wait
+$L logs aberrant; $L kill aberrant; $L down aberrant
 ```
 
 Report the order strings per screen, the thread names, `view`, what the screenshots show and any Xid. Correct
