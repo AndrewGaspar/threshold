@@ -250,8 +250,7 @@ If the save has no scene or fight near, that row is **not covered**, and the rep
 
 `src/stereo_common` and `mods/` aren't in Control's build. `src/core/hyprland` is unchanged.
 
-**The check is a script**, `tools/lab/core-check`, for the laptop's `control` instance at 1920x1080 (not run on it yet; its flow and
-its stops were tried against a stand-in for `quiver`). About ten minutes, two launches:
+**The check is a script**, `tools/lab/core-check`, for the laptop's `control` instance at 1920x1080. About fifteen minutes, two launches:
 
 ```sh
 tools/lab/core-check prepare       # no game: builds main and main + this branch into build/core-check/{before,after}
@@ -275,6 +274,28 @@ interrupted. `result.txt` in `build/core-check/out` has one line per point:
 6. The options lint.
 
 By eye, afterwards: the screenshots (two whole pictures), and that the save has ray tracing on, which the script can't tell.
+
+## Result (2026-12-29, laptop, 1920x1080, ray tracing on, main 566059f against 566059f + this branch): all six points pass
+
+The script itself printed FAIL for points 1, 2 and 5. Those were its own bugs (an early closed pipe, CRLF line ends), fixed since; the
+verdict on those three comes from reading the run's log, and the fixed script hasn't been run again as a whole.
+
+Frame rates, rendered / shown, one run each under the GPU lock:
+
+| Frame generation | main | merged |
+|---|---|---|
+| 2x | 66.8 / 133.6 | 66.4 / 132.8 |
+| 6x | 49.4 / 296.5 | 49.2 / 295.0 |
+| off | 80.8 | 80.3 |
+| 2x again | 66.7 / 133.5 | 66.3 / 132.7 |
+
+Resolution 1680x1050 windowed, full screen, and back to borderless: every `ResizeBuffers` returned 0 and the presents went on.
+
+Two faults in 3D that **main has as well** (seen in both builds):
+
+- The lens flare of the lamp in the quarry is only in the left eye.
+- After a change of resolution from the pause menu, the menu's frozen background shows both eyes in each half (four pictures), until the
+  game is resumed (resuming was tried in the merged build only).
 
 # Step 3: both eyes in one update
 

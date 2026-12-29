@@ -28,16 +28,17 @@ say() { echo "$*" | tee -a "$OUT/result.txt" >&3; }
 ok() { say "ok    $*"; }
 bad() { say "FAIL  $*"; touch "$OUT/failed"; }
 look() { say "LOOK  $*"; }
-log() { cat "$(cat "$OUT/run")/threshold.log" 2>/dev/null; }
-has() { log | grep -aqE "$1"; }
+log() { tr -d "\r" <"$(cat "$OUT/run")/threshold.log" 2>/dev/null; } # the log has CRLF line ends
+has() { log | grep -aE "$1" >/dev/null; }  # not -q: it would close the pipe early, which pipefail counts as failing
 count() { log | grep -acE "$1"; }
 # Whose it is now: ours, other, down, or unknown when the lab doesn't answer.
 whose() { timeout 20 quiver lab status $I --json 2>/dev/null | python3 -I -c '
 import json,sys
 try: s=json.load(sys.stdin)
 except ValueError: print("unknown"); sys.exit()
+# The name is the label we gave, then "/" and the source.
 o=(s.get("owner") or {}).get("name")
-print("down" if not s["state"].get("container_up") else "unknown" if not o else "ours" if o==sys.argv[1] else "other")' "$ME"; }
+print("down" if not s["state"].get("container_up") else "unknown" if not o else "ours" if o.split("/")[0]==sys.argv[1] else "other")' "$ME"; }
 is_up() { timeout 20 quiver lab status $I --json 2>/dev/null | python3 -I -c '
 import json,sys
 sys.exit(not json.load(sys.stdin)["state"].get("container_up"))'; }
@@ -74,14 +75,17 @@ watch() {
         (($(date +%s) - seen > $([[ -f $OUT/playing ]] && echo "$STALL_S" || echo $((2 * STALL_S))))) && why="the game stopped presenting: $last"
       else seen=0; fi
       has 'DEVICE_(REMOVED|HUNG|RESET)|0x887a000[567]|device (lost|removed)' && why="the graphics device was lost"
-      [[ -f $OUT/playing ]] && timeout 10 quiver lab wait $I exited --timeout 1 >/dev/null 2>&1 && why="the game exited"
+      [[ -f $OUT/playing ]] && timeout 10 quiver lab wait $I exited --timeout 1 >/dev/null 2>&1 &&
+        [[ -f $OUT/playing ]] && why="the game exited"  # still there: not the check's own next launch
     fi
     [[ -n $why ]] || continue
     say "STOP  $(date +%T) $why"; touch "$OUT/failed"
-    down
+    # The check acts on this once the command it waits for is over, so that goes too, and first: a launch
+    # under way would bring the instance up again. Its own exit takes the instance down.
     kill -TERM "$main" 2>/dev/null
-    # It acts on that once the command it waits for is over.
     children "$main" "$BASHPID" | xargs -r kill -TERM 2>/dev/null
+    sleep 8
+    down
     return
   done
 }
@@ -255,7 +259,7 @@ PY
     dry || for _ in $(seq "$MENU_S"); do [[ -f $OUT/menu-done ]] && break; sleep 1; done
     if ! dry; then
       if [[ ! -f $OUT/menu-done ]]; then bad "5 menu part: nobody finished it"
-      elif (($(count 'ResizeBuffers\(') > before)) && ! log | grep -aE 'ResizeBuffers\(' | grep -vq '= 0x0$'; then ok "5 resolution and full screen: the buffers were resized"
+      elif (($(count 'ResizeBuffers\(') > before)) && ! log | grep -aE 'ResizeBuffers\(' | grep -v '= 0x0$' >/dev/null; then ok "5 resolution and full screen: the buffers were resized"
       else bad "5 resolution and full screen: no resize, or one failed"; fi
       stereo_ok "after the menu part"; shot after-menu
     fi
