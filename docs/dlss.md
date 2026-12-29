@@ -32,9 +32,13 @@ dlssd driver fallback snippet"), RR is created, and the first in-world evaluatio
 | r12 | 2 | false | RR guard | alive, preset K |
 
 The user's real install has `m_eDLSSQuality: 2` (the menu's DLSS on with RT effects on), so a real
-session would hit this too. **Threshold refuses RR feature creation** (`src/features/dlss.cpp`, a hook
-on the game's exported `NVSDK_NGX_D3D12_CreateFeature`, feature 13) unless `[dlss]
-ray_reconstruction = 1`, which puts the game on its own Windows fallback path.
+session would hit this too. **Threshold tells the game RR is unavailable** (`src/features/dlss.cpp`, a hook on the
+game's exported `NVSDK_NGX_D3D12_GetFeatureRequirements`, feature 13, asked once at start) unless `[dlss]
+ray_reconstruction = 1`, which puts the game on its own Windows fallback path. If that hook can't be made, or RR is
+tried anyway, its creation is refused (`NVSDK_NGX_D3D12_CreateFeature`). Until this fix only that refusal existed. It
+keeps the game alive, but the game then moves DLSS after post-processing and gives it the tone-mapped picture (LDR)
+instead of the scene (HDR); re/dlss.md 1.6. threshold.log's `CreateFeature(SuperSampling=1)` lines say which input
+DLSS gets.
 
 **Without the mod:** the Wine DLL override `nvngx_dlssd=d` also stops it. The disabled load order
 covers NGX's full-path load of `/usr/lib/nvidia/wine/nvngx_dlssd.dll`, and NGX then reports
@@ -42,7 +46,7 @@ covers NGX's full-path load of `/usr/lib/nvidia/wine/nvngx_dlssd.dll`, and NGX t
 same SR fallback, and the vanilla game with `m_eDLSSQuality: 2` stays up in-world (live, run r15,
 `--no-mod`). Quiver ships it as the built-in fix `control-no-ray-reconstruction` (quiver
 0.1.0.r696, `[launch] dll = { nvngx_dlssd = "d" }`), installed for the user's Control on 2026-11-22.
-Threshold's own refusal stays in place for installs without that fix.
+Threshold does the same itself for installs without that fix.
 
 ## Render resolution larger than the output (game writes it; Threshold clamps it)
 
