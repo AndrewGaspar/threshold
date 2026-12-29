@@ -10,6 +10,7 @@
 #include <optional>
 #include <utility>
 
+#include "closeup.h"
 #include "core/config.h"
 #include "core/hook.h"
 #include "core/hyprland.h"
@@ -17,7 +18,9 @@
 #include "core/log.h"
 #include "core/present.h"
 #include "core/quiver.h"
+#include "effects.h"
 #include "engine.h"
+#include "flares.h"
 #include "game.h"
 #include "stereo_common/options.h"
 #include "stereo_common/output.h"
@@ -84,6 +87,12 @@ constexpr Target kEffectsDeclare{"declare effects", 0x31b0eb0,
 constexpr Target kEffectsRecord{"record effects", 0x31b1380,
                                 "48 8b c4 48 89 58 10 48 89 68 18 48 89 70 20 57 41 54 41 55 41 56 41 57 48 81 ec 50 01 00 "
                                 "00 4c 8b fa 4c 8b e9"};
+// Decode and show the next picture of the videos on things in the world, and of those in the HUD: (self, seconds of
+// game time, of real time, which ones).
+constexpr Target kVideosWorld{"world videos", 0x2f2cc70,
+                              "40 53 48 81 ec 80 00 00 00 80 3d ?? ?? ?? ?? 00 48 8b d9 c5 f8 29 74 24 70 c5 f8 29 7c 24 60"};
+constexpr Target kVideosHud{"HUD videos", 0x2f2cd90,
+                            "80 3d ?? ?? ?? ?? 00 74 21 4c 8b 41 10 8b 41 18 49 8d 14 c0 4c 3b c2 74 11"};
 
 // --- state ---------------------------------------------------------------------------------------------
 constexpr char kLastStage = 'f', kDefaultStage = 'e';  // f hasn't run in the game yet
@@ -93,8 +102,8 @@ std::atomic<Output> g_layout{Output::hsbs};        // what the back buffer reall
 std::atomic<uint64_t> g_pairs{0}, g_mono{0}, g_tripped_at{0};
 std::atomic<uint32_t> g_first_ms{0}, g_second_ms{0};  // longest calls since the mode was chosen
 std::atomic<uint32_t> g_draw_gamma{0}, g_draw_colour{0}, g_draw_hdr{0}, g_clears_skipped{0}, g_stores_skipped{0},
-    g_paints{0}, g_paints_skipped{0}, g_restarts{0}, g_fences_dropped{0}, g_resets_repeated{0}, g_effects_repeated{0},
-    g_effects_lost{0}, g_undrawn{0};
+    g_paints{0}, g_paints_skipped{0}, g_restarts{0}, g_fences_dropped{0}, g_resets_repeated{0}, g_undrawn{0},
+    g_videos_skipped{0};
 std::atomic<bool> g_frame_gen{false};  // DLSS or FSR frame generation is on, as of this update
 std::atomic<uint32_t> g_fg_refused{0};
 std::atomic<bool> g_no_halves{false};  // end doesn't draw the way we know: the game's own picture
@@ -111,13 +120,8 @@ struct EyeState {
   uint8_t previous[kViewPreviousSize];
   uint64_t jitter;
 };
-struct Kept {  // an engine list; the graph's kept textures are moved between eyes, never copied
-  void* list;
-  uint32_t count, capacity;
-};
-static_assert(sizeof(Kept) == 16);
 EyeState g_state[2];
-Kept g_other{};         // the list of the eye that isn't rendering
+EngineList g_other{};   // the graph's kept textures of the eye that isn't rendering: moved between eyes, never copied
 void* g_other_ssao[4]{};  // and its ambient occlusion histories
 constexpr size_t history_bytes() {
   size_t n = 0;
@@ -194,6 +198,13 @@ void say_why(const std::string& why) {
   g_why = why;
   static int said = 0;
   if (!why.empty() && why != "-" && why != g_trip && said++ < 30) TH_LOG("stereo: no 3D: %s", why.c_str());
+}
+
+template <typename T>
+T field(const void* object, size_t offset) {
+  T v;
+  memcpy(&v, static_cast<const uint8_t*>(object) + offset, sizeof v);
+  return v;
 }
 
 // --- frame generation ------------------------------------------------------------------------------------
@@ -305,6 +316,18 @@ void hk_paint_ui(void* self, int a, int b, int c, char d) {
   o_paint_ui(self, a, b, c, d);
 }
 
+// Both eyes show the same picture of a video; two steps per update would also play it at double speed.
+void (*o_videos_world)(void*, float, float, uint8_t);
+void hk_videos_world(void* self, float dt, float real_dt, uint8_t which) {
+  if (g_eye == 2) g_videos_skipped++;
+  else o_videos_world(self, dt, real_dt, which);
+}
+void (*o_videos_hud)(void*, float, float, uint8_t);
+void hk_videos_hud(void* self, float dt, float real_dt, uint8_t which) {
+  if (g_eye == 2) g_videos_skipped++;
+  else o_videos_hud(self, dt, real_dt, which);
+}
+
 // --- the pair ------------------------------------------------------------------------------------------------
 uint8_t* view_previous(void* self) {
   uint8_t* view;
@@ -319,14 +342,8 @@ void load(void* self, const EyeState& s) {
   memcpy(view_previous(self), s.previous, sizeof s.previous);
   memcpy(static_cast<uint8_t*>(self) + kSelfJitter, &s.jitter, sizeof s.jitter);
 }
-template <typename T>
-T field(const void* object, size_t offset) {
-  T v;
-  memcpy(&v, static_cast<const uint8_t*>(object) + offset, sizeof v);
-  return v;
-}
 void swap_kept(void* self) {
-  Kept k = global<Kept>(kGraphKept);
+  EngineList k = global<EngineList>(kGraphKept);
   std::swap(k, g_other);
   set_global(kGraphKept, k);
   // Ambient occlusion keeps this frame's textures and frees the last one's itself, by the frame number,
@@ -352,40 +369,13 @@ void swap_histories(void* self, bool fresh) {
 // The first call's end queued "this frame is done when the fence is"; the second call still uses the
 // frame's memory. Only the second call's entry may free it.
 void drop_frame_fence() {
-  Kept list = global<Kept>(kFrameFences);
+  EngineList list = global<EngineList>(kFrameFences);
   if (!list.list || !list.count) return;
   if (static_cast<FrameFence*>(list.list)[list.count - 1].frame != global<uint32_t>(kFrameNumber)) return;
   set_global<uint32_t>(kFrameFences + 8, list.count - 1);
   g_fences_dropped++;
 }
 
-// The effect commands of the update, as they were before the first call. The commands live as long as
-// the frame's memory. The batch at +0x58 (particles into textures) is once per update by design.
-struct Effects {
-  uint8_t* engine = nullptr;
-  Kept lists[3];
-  std::vector<uint32_t> particles;  // counts the first call adds to
-
-  explicit Effects(void* self) : engine(field<uint8_t*>(self, kSelfEffects)) {
-    if (!engine) return;
-    for (int i = 0; i < 3; i++) lists[i] = field<Kept>(engine, kEffectLists[i]);
-    for (uint32_t i = 0; i < lists[2].count; i++) particles.push_back(field<uint32_t>(particle(i), kParticleCount));
-  }
-  uint8_t* particle(uint32_t i) const { return static_cast<uint8_t**>(lists[2].list)[i]; }
-  void again() const {
-    if (!engine || !(lists[0].count | lists[1].count | lists[2].count)) return;
-    for (int i = 0; i < 3; i++) {
-      Kept now = field<Kept>(engine, kEffectLists[i]);
-      if (now.count || now.list != lists[i].list) {  // not emptied, or moved: not what we know
-        g_effects_lost++;
-        return;
-      }
-    }
-    for (uint32_t i = 0; i < lists[2].count; i++) memcpy(particle(i) + kParticleCount, &particles[i], 4);
-    for (int i = 0; i < 3; i++) memcpy(engine + kEffectLists[i] + 8, &lists[i].count, 4);
-    g_effects_repeated++;
-  }
-};
 bool sizes_changed() {
   uint32_t now[5] = {global<uint32_t>(kOutputSize), global<uint32_t>(kOutputSize + 4), global<uint32_t>(kRenderSize),
                      global<uint32_t>(kRenderSize + 4), global<uint32_t>(kUpscaler)};
@@ -399,7 +389,7 @@ void raise(std::atomic<uint32_t>& longest, DWORD ms) {
 }
 
 uintptr_t render_pair(const Frame& f, RenderCall render) {
-  const Options& o = g_now.o;
+  Options o = g_now.o;
   const char stage = g_now.stage;
   const uint32_t upscaler = global<uint32_t>(kUpscaler);
   bool own = stage >= 'd';
@@ -415,7 +405,9 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   if (std::exchange(was_split, split) != split) g_live = false;
   const uint8_t game_cut = global<uint8_t>(kCutFlag);
   const uint32_t viewport = global<uint32_t>(kSlViewport);
-  bool cut = game_cut || !own || !g_live;
+  bool step = false;
+  if (stage >= 'c') o.separation_mm = closeup_separation(o, f.options + kOptView, game_cut != 0, &step);
+  bool cut = game_cut || !own || !g_live || step;
   if (own && !g_live) g_restarts++;
   bool changed = false;
   uintptr_t r = 0;
@@ -424,6 +416,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   std::optional<Effects> effects;
   if (stage >= 'e') effects.emplace(f.self);
   g_history_reset = false;
+  flares_begin();
   g_own_state = own;
   for (int eye : {1, 2}) {
     Frame e = f;
@@ -468,6 +461,8 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
 }
 
 }  // namespace
+
+int pair_eye() { return g_eye; }
 
 bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
   g_frame_gen = frame_gen_on(f.self) && g_layout != Output::sbs;
@@ -523,6 +518,7 @@ void pair_presented() {
 }
 
 void pair_register() {
+  effects_register();
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
     if (id == "stereo.stage") {
       bool ok = v.size() == 1 && (v[0] == '0' || (v[0] >= 'a' && v[0] <= kLastStage));
@@ -541,9 +537,12 @@ bool pair_install() {
   bool ok = true;
   for (const Target* t : {&kClear, &kBind, &kDrawGamma, &kDrawColour, &kDrawHdr, &kContext, &kViewport, &kScissor,
                           &kCullReset, &kStoreObjects, &kStoreOthers, &kPaintUi, &kKeepBuffer, &kPushFence, &kFreeFrames,
-                          &kEffectsDeclare, &kEffectsRecord, &kTaa, &kVolumeMake, &kVolumeFilter, &kLightBlur, &kSwapchainMode})
+                          &kEffectsDeclare, &kEffectsRecord, &kTaa, &kVolumeMake, &kVolumeFilter, &kLightBlur, &kSwapchainMode,
+                          &kVideosWorld, &kVideosHud})
     ok &= target_ok(*t);
+  ok &= flares_ok();
   if (!ok) return false;
+  closeup_install();
   return target_hook(kSwapchainMode, (void*)hk_swapchain_mode, (void**)&o_swapchain_mode) &&
        target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
        target_hook(kDrawGamma, (void*)hk_draw_gamma, (void**)&o_draw_gamma) &&
@@ -551,7 +550,9 @@ bool pair_install() {
        target_hook(kDrawHdr, (void*)hk_draw_hdr, (void**)&o_draw_hdr) &&
        target_hook(kStoreObjects, (void*)hk_store_objects, (void**)&o_store_objects) &&
        target_hook(kStoreOthers, (void*)hk_store_others, (void**)&o_store_others) &&
-       target_hook(kPaintUi, (void*)hk_paint_ui, (void**)&o_paint_ui);
+       target_hook(kPaintUi, (void*)hk_paint_ui, (void**)&o_paint_ui) &&
+       target_hook(kVideosWorld, (void*)hk_videos_world, (void**)&o_videos_world) &&
+       target_hook(kVideosHud, (void*)hk_videos_hud, (void**)&o_videos_hud) && flares_install();
 }
 
 void pair_hooked() {
@@ -594,11 +595,14 @@ void pair_trace(std::vector<std::string>& kv) {
            g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(), g_stores_skipped.load(),
            g_paints.load(), g_paints_skipped.load());
   kv.push_back(b);
-  snprintf(b, sizeof b, "pair.once=frame fences held %u, resets repeated %u, effects repeated %u (not possible %u), ends without a draw %u, "
+  snprintf(b, sizeof b, "pair.once=frame fences held %u, resets repeated %u, video steps skipped %u, ends without a draw %u, "
            "frame generation %s, kept off %u times",
-           g_fences_dropped.load(), g_resets_repeated.load(), g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load(),
+           g_fences_dropped.load(), g_resets_repeated.load(), g_videos_skipped.load(), g_undrawn.load(),
            g_frame_gen ? "on" : "off", g_fg_refused.load());
   kv.push_back(b);
+  kv.push_back("pair.flares=" + flares_json());
+  kv.push_back("pair.effects=" + effects_json());
+  kv.push_back("pair.closeup=" + closeup_json());
   if (!why.empty() && why != "-") kv.push_back("pair.why=" + why);
 }
 
@@ -613,13 +617,14 @@ std::string pair_json() {
            "{\"hooked\":%s,\"stage\":\"%c\",\"output\":\"%s\",\"packed\":%s,\"pairs\":%llu,\"single\":%llu,"
            "\"longest_ms\":[%u,%u],\"restarts\":%u,\"drawn\":{\"gamma\":%u,\"colour\":%u,\"hdr\":%u},\"clears_skipped\":%u,"
            "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"fences_held\":%u,\"resets_repeated\":%u,"
-           "\"effects_repeated\":%u,\"effects_lost\":%u,\"undrawn\":%u,\"frame_generation\":%s,\"fg_kept_off\":%u,\"stopped\":%s,\"why\":",
+           "\"videos_skipped\":%u,\"undrawn\":%u,\"frame_generation\":%s,\"fg_kept_off\":%u,\"stopped\":%s,\"why\":",
            g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), now_from_config().packed ? "true" : "false",
            (unsigned long long)g_pairs.load(), (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(),
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
-           g_effects_repeated.load(), g_effects_lost.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
-  return b + json_str(why) + ",\"display\":" + hypr_status() + "}";
+           g_videos_skipped.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
+  return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"closeup\":" + closeup_json() +
+         ",\"display\":" + hypr_status() + "}";
 }
 
 }  // namespace aberrant

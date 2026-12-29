@@ -122,9 +122,9 @@ Candidates here in section 9.
 | SSAO | `rend::SSAO` (`renderer+0x108`) `+0x148[2]`, `+0x158[2]`, by the frame number's last bit | swapped per eye [S]; section 13 |
 | direct-light denoiser histories | section 14; ray tracing only | [S] |
 | meshlet visibility and occlusion from the last frame | `g_bMeshletVisibilityPrevious`, `main_camera_occlusion` | shared use may cull objects in one eye [Str][G] |
-| auto exposure | `this+0x180` | should be *shared*: take the left eye's [S][G] |
+| auto exposure | `this+0x180` | takes one step per update by itself: section 14 [S] |
 | jitter index, frame number, random seed | `0x617258c`, `0x6172590` | same for both eyes [S][G] |
-| simulation in the graph (particles, vector blur) | uses dt at `0x617259c` | runs twice; dt = 0 for the second eye is a candidate [S][G] |
+| simulation in the graph (effect graphs, vector blur) | commands queued once per update | section 14: the second eye leaves the steps out [S] |
 
 Completeness is not established. The list comes from names and the functions read so far.
 
@@ -282,7 +282,7 @@ isn't the whole target is the first thing stage b shows. The rectangles, the ful
 **Guards.** A second call longer than 2 s, or a present longer than 5 s after a pair, ends 3D until `stereo.mode` is set
 again. With an upscaler other than DLSS or TAA the histories are reset every frame (their context isn't split).
 
-**Known gaps.** Auto exposure, particles, clouds and other simulation inside the graph step twice per update. After 3D is
+**Known gaps.** What takes a step twice per update, and what doesn't: section 14. After 3D is
 switched off, the left eye's kept textures stay allocated until it is on again. Streamline's second viewport is never freed.
 Histories that both eyes still share: section 14.
 
@@ -339,7 +339,7 @@ on engine objects aren't followed**, so a consumption behind one can be missing 
 
 Stage e runs those commands twice. They draw, dispatch, clear, resize or swap textures (vtables `0x52063f0` to `0x5206960`),
 so an effect that swaps its textures takes two whole steps per update: right in form, twice as fast. That is why e is the
-last stage. Not seen as wrong in stills [L]; speed wasn't looked at. The list at `+0x58` (particles into textures) is left at once per update.
+last stage. Not seen as wrong in stills [L]; speed wasn't looked at. **Since then the second eye leaves the steps out:** section 14. The list at `+0x58` (particles into textures) is left at once per update.
 
 **The reverse trap: work that must be taken once per update.** The game queues a UI frame per update, and `0x353e040` paints
 all that are queued. Each takes the next slot of a small ring of upload buffers and waits for the fence of its last use
@@ -354,7 +354,7 @@ the tree is on a job made in the same call or checks a generation number; GPU wa
 the options and capture handle are read or counted, never moved out; object uploads are mapped and unmapped within a call;
 building the graph twice is something the engine does itself (loop at `0x3016f2d`).
 
-**Still different in the picture:** exposure, particles, clouds and shadow statistics step twice. In stages a to c both calls
+**Still different in the picture:** clouds and shadow statistics may step twice (not looked into). In stages a to c both calls
 send Streamline constants for the same viewport and frame.
 
 The stand-in program plays all of these, and `test/run` was seen to fail with each fix taken out in turn (the UI one with the old DLL).
@@ -378,7 +378,7 @@ what `pair.cpp` does, by stage; what the other column says happens without a spl
 | **volumetric light blur** | `renderer+0x110`: texture `+0x10`, camera `+0x38` | **f** | the camera seems to jump by the eye distance twice an update, so the blur is weakened |
 | **TAA**, three frames by frame number | `rend::SSAA` (`renderer+0x168`): from `+0x18`, stride 0x2d8, a view and a texture | **f** | the second eye overwrites the first's picture, so both blend with the second eye's |
 | smoothed screen-space reflections ("SSR:Filter SSRC") | global `0x6112088` | no | off by default and nothing found that turns it on |
-| exposure | `renderer+0x180` | shared on purpose | steps twice per update |
+| exposure | `renderer+0x180` | shared | both eyes start from the last update's value, so it takes one step; the second eye's result is kept |
 | meshlets seen last frame | mesh engine | no | not looked into: it should cost time only, as what was missed is tested again [G] |
 
 **With ray tracing on** (refused): all shared, except the reservoirs, which are in the graph's list. See raytracing.md.
@@ -387,6 +387,53 @@ Threshold needed the same three splits in Control (ambient occlusion, volumetric
 `history_mask` option). Here they are **stage f**, which has only met the stand-in program; the default stays e, the last
 stage that ran in the game. Null textures are safe there: the engine makes the missing ones at the start of its lighting
 (`0x2f20e00`), as in its own first frame, before the filter (`0x2f232d0`) that reads them.
+
+### What takes a step per render
+
+All [S], checked against the stand-in program, **not run in the game yet**. World and real time advance once per update, in begin
+(`0x300b820`, `0x300b8c0`); particles are simulated by the game on the CPU, also once per update. Inside the part called twice:
+
+| What | Twice per update? | What the mod does |
+|---|---|---|
+| auto exposure | **no**: `0x323eb90` reads slot N&1 and writes the other, N the update number, so both eyes step from the same old value. An earlier version of these notes had this wrong | nothing |
+| videos (`0x2f2cc70` in the world, `0x2f2cd90` in the HUD) | yes, those with manual timing: `0x2f2f120` adds the frame's time at each call. Others follow Bink's clock, but could change picture between the eyes | the second eye skips the call and shows the first one's picture |
+| effect graphs (the first list of `GfxGraphEngine`) | yes: dispatches, swaps, and drawing on top of the last frame's picture | the second eye's list leaves out the steps (below) |
+| lens flares and their occlusion queries | yes | below |
+
+**Effect steps** (`effects.cpp`, `effects_once`). A command is judged by the resources it writes, found through its handles in the resource table
+(`0x61727f8`): *lasting* ones keep their contents, *passing* ones are of this render. Commands that share a lasting output form a
+group. A group with a dispatch, a swap, or a draw onto a lasting texture nobody clears is a simulation: the second eye leaves
+it out and uses the first one's result. If the group also writes something passing, it stays whole, since the second eye needs that output:
+such an effect still runs twice as fast (`steps_mixed` counts them). Anything not recognised stays.
+
+**Lens flares** (`flares.cpp`). Each flare keeps four samples and empties them unless it was seen at the update before; both eyes share that
+number, so the second eye found all of them "new" and dark. It now starts from the first one's state. The samples come from occlusion
+queries with four results in flight. **A stale result is possible, as in Control:** the fence a poll waits for is set only by the next update's begin
+(`0x1d674f0`), so a poll after a draw in the same update returns what an older query left. Hence one poll and one draw per
+update for each query. Where both eyes have the light they take turns drawing it, and both use the result of the eye that saw
+more, up to 16 updates old: a light that only one eye sees has its flare in both.
+
+### The close-up limit
+
+Control's (`src/stereo_common/comfort.h`, `max_crossed`, 3 % of the width in cutscenes, 2.5 times that in play). [S], **not run in the game yet**; the
+reading back was tested on a real Direct3D 12 device (vkd3d-proton, AMD) with `test/rows_test.cpp`.
+
+- **Near depth:** the linear depth the graph keeps for the next frame (name hash `0xca970354dafdca24`, R16 or R32 float, render size). At
+  Present, 18 rows are copied without waiting, ten times a second, and at every pair while a new shot has no reading. The nearest 5 % count. That it holds
+  metres is assumed; `near_m` in the lab's `stereo` answer shows it.
+- **Cutscene signal:** the game's `timeline_cinematics_control` (`0x18c5f20`), run at every update, leaves whether a timeline controls the camera and
+  whether it takes the controls away. Either counts as a cutscene. Without word from it for 0.5 s, or on another build, it is play. Whether
+  conversations set it isn't known. The renderer's own `g_bCinematicActive` is never written, so it is no use.
+- A cut, the engine's or a jump of the camera, assumes 0.8 m until the first reading; after six pairs without one the setting returns.
+
+### Detail for one eye only?
+
+In one cutscene picture a wall beside the camera was smooth in the left half and textured in the right. **Nothing found that decides for one eye
+[S]:** textures are shared; levels of detail and textures are chosen in each render from the same per-object lists (`0x2fff1c0`, `0x30044e0`,
+`0x2fff370`, `0x313cad0`); the streaming estimates (`0x2f8dc90`, `0x2f8c230`) run in a job of their own. Where an object's level is first
+chosen wasn't traced, so a difference for one frame at a change of level isn't excluded. Enlarged, the left half does have the texture [L, by eye],
+at a flatter angle and blurred by depth of field: the wall is only about 0.1 to 0.2 m from the camera, where 65 mm give a really different view. Most
+likely no fault [G]. The check is in LAB.md.
 
 ### Open suspect: the floor highlight
 

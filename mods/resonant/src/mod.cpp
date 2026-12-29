@@ -1,6 +1,7 @@
 // Aberrant: stereoscopic 3D for CONTROL Resonant. What the shared proxy calls (core/product.h).
 #include "core/product.h"
 #include "core/present.h"
+#include "closeup.h"
 #include "engine.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
@@ -18,7 +19,10 @@ void features_register() {
   trace_register();
   aberrant::engine_register();  // after the shared options, so it sees their new values
   // D: a Present of the native swapchain, underneath Streamline's (frame generation adds its own).
-  present_on([](IDXGISwapChain*, uint64_t) { trace_mark('D'); });
+  present_on([](IDXGISwapChain* sc, uint64_t) {
+    trace_mark('D');
+    aberrant::closeup_present(sc);
+  });
 }
 
 void features_start() { aberrant::engine_start(); }

@@ -7,6 +7,7 @@
 #   glint [WxH+X+Y]      camera still, HUD off if possible: does a difference between the eyes follow the view or the order?
 #   walk-look            pictures while turning and walking, in e and in f: shared histories show in motion
 #   rate WxH+X+Y         camera still, a looping effect in the crop: its speed with 3D off, in stage d and in e
+#   closeup [SECONDS]    once a second: near depth, cutscene or play, and the separation the close-up limit leaves (default 60)
 #   full                 a launch of its own: full side-by-side, in a nested Hyprland (also shows the window tag)
 #   hdr                  a launch of its own: the same with an HDR display (switch HDR on in the game's menu)
 #   perf-launch, perf    a launch of its own; in the world, camera still: frame times under the GPU lock
@@ -29,7 +30,7 @@ shots() {  # NAME COUNT SETTLE: NAME-00.png … as fast as the lab takes them, w
     tar -C \"\$d\" -c ." | tar -x -C "$DIR" || return 1
   cat "$DIR/$n.times" >>"$DIR/times.txt"
 }
-defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5' '[stereo]convergence=4' '[stereo]swap_eyes=0' '[trace]enabled=0'; }
+defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5' '[stereo]convergence=4' '[stereo]swap_eyes=0' '[stereo]max_crossed=3' '[stereo]effects_once=1' '[trace]enabled=0'; }
 fresh() { DIR=$OUT/$1; rm -rf "${OUT:?}/$1"; mkdir -p "$DIR"; }
 relaunch() {  # instance settings…: down, set, up, launch
   ready; person_plays && exit 1
@@ -61,7 +62,11 @@ n, bad = d("pairs"), []
 if a["stopped"]: bad.append("3D stopped itself")
 if a["why"]: bad.append("no 3D: " + a["why"])
 if n <= 0: bad.append("no pairs")
-if d("effects_lost"): bad.append(f"effect lists not as expected {d('effects_lost')} times")
+sub = lambda part, k: a[part][k] - b[part][k]
+if sub("effects", "lost"): bad.append(f"effect lists not as expected {sub('effects', 'lost')} times")
+c = a["closeup"]
+if n > 0 and not sub("closeup", "readings"): bad.append("no depth readings for the close-up limit: " + (c["missed_why"] or "no reason given"))
+if n > 0 and not c["signal_alive"]: bad.append("no word from the cinematics system")
 if d("undrawn"): bad.append(f"{d('undrawn')} pictures not drawn the known way")
 if moved: bad.append(f"{moved} views left alone")
 if abs(d("fences_held") - n) > max(4, n * .02): bad.append(f"{d('fences_held')} fences held for {n} pairs")
@@ -69,12 +74,17 @@ if max(a["longest_ms"]) > 1000: bad.append(f"a call took {max(a['longest_ms'])} 
 drawn = {k: a["drawn"][k] - b["drawn"][k] for k in a["drawn"]}
 print(f"{secs} s: {n} pairs, {d('single')} single updates (menus, videos, loading), {d('restarts')} restarts of the histories,"
       f" drawn {drawn}, longest calls {a['longest_ms']} ms, window tag \"{a['display']['applied']}\"")
+two = lambda part, k: [y - x for x, y in zip(b[part][k], a[part][k])]
+print(f"flares seen {two('flares', 'seen')}, taken over {sub('flares', 'again')}, queries drawn {two('flares', 'queries_drawn')}, in one eye only {sub('flares', 'one_eye')};"
+      f" effect steps held {sub('effects', 'steps_held')}, mixed {sub('effects', 'steps_mixed')}; video steps skipped {d('videos_skipped')}")
+print(f"close-up limit: readings {sub('closeup', 'readings')} ({c['lag']} pairs old), missed {sub('closeup', 'missed')}, near {c['near_m']} m,"
+      f" cutscene signals seen {c['signals_seen']}, limited in {sub('closeup', 'limited')} pairs, {sub('closeup', 'cuts')} cuts")
 print("BAD: " + "; ".join(bad) if bad else "ok by the numbers: look at the picture too")
 sys.exit(bool(bad))
 PY
   ;;
 glint)
-  ready; fresh glint; defaults; sleep 6; shots normal 4 .3 || exit 1
+  ready; fresh glint; defaults; conf '[stereo]max_crossed=0'; sleep 6; shots normal 4 .3 || exit 1
   conf '[stereo]swap_eyes=1'; sleep 6; shots swap 4 .3 || exit 1      # the first call still draws the left half
   conf '[stereo]swap_eyes=0' '[stereo]separation=0'; sleep 6; shots zero 4 .3 || exit 1
   conf '[stereo]stage=f'; sleep 6; now_ok; shots fzero 4 .3 || exit 1
@@ -95,6 +105,15 @@ rate)
   conf '[stereo]mode=sbs' '[stereo]stage=d'; sleep 3; shots d 24 0 || exit 1
   conf '[stereo]stage=e'; sleep 3; shots e 24 0 || exit 1
   now_ok; run "$here/pictures.py" rate "$DIR" "$crop" | tee "$DIR/result.txt" ;;
+closeup)
+  ready; [[ -z ${DRY:-} ]] || { state; exit 0; }
+  echo "  s  near m  asked %  separation mm  scene"
+  for ((s = 0; s < ${2:-60}; s++)); do
+    state | python3 -I -c 'import json, sys
+c = json.load(sys.stdin)["pair"]["closeup"]
+print("%3s  %6.2f  %7.2f  %13.2f  %s (signal %d)" % (sys.argv[1], c["near_m"], c["asked_percent"], c["separation_mm"], "cutscene" if c["cinematic"] else "play", c["signal"]))' $s
+    sleep 1
+  done | tee "$OUT/closeup.txt" ;;
 full)
   modcopy "$OUT/mod-full" mode=sbs output=sbs
   relaunch display=1920x1080@60+hyprland env.PROTON_ENABLE_WAYLAND=1 env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN=1
@@ -122,5 +141,5 @@ perf-launch)
   echo "vertical sync and frame limit off in the game's menu, go into the world, stand still, then: $0 perf" ;;
 restore)
   L down $I; L edit $I display=1920x1080@60 display.hdr=off sight=off env.PROTON_ENABLE_WAYLAND= env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN= ;;
-*) sed -n 2,13p "$0"; exit 2 ;;
+*) sed -n 2,14p "$0"; exit 2 ;;
 esac
