@@ -290,7 +290,7 @@ Tested offline: the decision logic against 12 simulated causes, the verdict on r
 |---|---|---|
 | mod, fsync | r1, r2, r4, mod1 | 4 of 4 frozen |
 | mod, `PROTON_NO_FSYNC=1` | fix1, fix2 | 2 of 2 clean, 75 s in the world, no wrong close by an ending thread |
-| no mod, fsync | nomod1, nomod2 | 2 of 2 clean, but ending threads still closed wrong numbers (nothing open there) |
+| no mod, fsync | nomod1, nomod2 | 2 of 2 clean, but ending threads still closed wrong numbers; none was a Wine reply pipe |
 
 **Why with the mod**: the bug is there without it. Which descriptor is hit depends on how many descriptors and slots exist, and our DLL's files and threads shift those numbers; with it, slot 131 meets a live pipe [inference: the no-mod
 log can't show what had number 131]. Another mod, driver or game version could hit or miss just the same.
@@ -298,4 +298,4 @@ log can't show what had number 131]. Another mod, driver or game version could h
 **Consequence**: `lab/slot run0` now sets `PROTON_NO_FSYNC=1`. The bisect isn't needed. GE-Proton11-19-hypxr-aw2 should do without the switch; not run with the game here.
 
 Pharos held rayblaster's GPU lock for a moment at about 01:36. r4 froze at 01:36:57.3, so close to it, but the other three froze without it.
-A second double close, once per launch in `crypt32.so`, is unrelated to these freezes: it hit no open number in any run.
+A second double close, in `crypt32.so` at start-up, showed in most runs, clean ones too. The watcher logs it only when the number isn't open, so whether it ever hit something isn't known.
