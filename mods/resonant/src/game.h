@@ -47,6 +47,7 @@ constexpr uintptr_t kFgActive = 0x5cd4a24;      // u32: frame generation on when
 constexpr uintptr_t kFgCount = 0x611a228;       // u32: DLSS frames per rendered one the settings ask for, 0 = off
 constexpr uintptr_t kFgDynamic = 0x611975a;     // u8: that count is "dynamic" (6)
 constexpr uintptr_t kRayTracing = 0x61190f3;    // u8: any ray tracing this frame (set by begin)
+constexpr uintptr_t kNrd = 0x61190ff;           // u8: NRD denoises this frame (set by begin; never with Ray Reconstruction)
 constexpr uintptr_t kPathTracing = 0x6119109;   // u8: path tracing this frame (set by begin)
 constexpr uintptr_t kGraphKept = 0x6119610;     // {pointer, u32 count, u32 capacity}: textures the graph keeps
 

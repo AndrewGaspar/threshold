@@ -214,6 +214,8 @@ std::string refusal(const Frame& f, bool* refused) {
   if (global<uint8_t>(kPathTracing) && !may.pt) return "path tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (global<uint8_t>(kRayTracing) && !may.rt) return "ray tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (global<uint8_t>(kSlFlags + 7) && !may.rr) return "Ray Reconstruction is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  // One instance for the whole engine (raytracing.md section 4).
+  if (global<uint8_t>(kNrd)) return "the NRD denoiser is on: 3D doesn't work with it, use Ray Reconstruction or the other denoiser";
   if (g_frame_gen) return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   *refused = false;
   if (!f.options[kOptWorld] || g_now.stage == '0' || !g_world_seen) return "-";
@@ -476,6 +478,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   g_parts = probe_parts();
   g_painted = false;
   shapes_begin(f.self);
+  if (own) rays_pair_begin();
   static int was_cinematic = 0;
   const int cinematic = closeup_signal();
   probe_begin(g_pairs, game_cut || std::exchange(was_cinematic, cinematic) != cinematic);
@@ -487,6 +490,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
     if (own) {
       if (g_live && g_parts.own_view) load(f.self, g_state[eye - 1]);
       swap_kept(f.self);
+      rays_swap();
       if (split) swap_histories(f.self, !g_live);
       set_global(kSlViewport, eye == 1 || !g_parts.own_viewport ? viewport : viewport + 1);
     }
@@ -514,6 +518,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
     if (eye == 2 && ms > kSlowMs) trip("the second eye took " + std::to_string(ms) + " ms");
   }
   probe_eye(f.self, 0);
+  if (own) rays_pair_end();
   g_own_state = false;
   set_global(kSlViewport, viewport);
   g_live = own;

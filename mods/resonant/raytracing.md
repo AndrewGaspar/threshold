@@ -57,38 +57,40 @@ no visible difference [C]. Hit counts would come from one eye only, or from both
 
 ## 3. Histories
 
-Everything of ray tracing below is shared today, except where noted [S]. The pattern of `pair.cpp` fits: swap a pointer per eye. A null
-history is created by the pass itself where the table says so.
-
-| history | where | null is fine |
+| history | where | per eye |
 |---|---|---|
-| ReSTIR reservoirs 0 to 2 and two visibility buffers (`0x304f2d0`) | graph's kept list: **already per eye** from stage d | yes |
-| transparent reflections' colour (`rtprevioustransparentcolortmp`, `0x3064510`) | graph's kept list: **already per eye** | yes |
-| direct light: diffuse, specular, moments (`0x31ecf30`) | globals `0x611fcc0`, `0x611fd00`, `0x611fd58` | to check |
-| direct light: gradients (`0x31a01e0`) | global `0x6120240` | yes |
-| reflections (`0x3211920`) | global `0x61196e0`, and its output beside it | yes |
-| diffuse GI (`0x3077770`) | global `0x6119b10` | yes |
-| SVGF and the other direct light variants, second specular history | near the first row | to check |
-| previous camera **position** | globals `0x6172600` to `0x6172610`, beside the view's own | not a pointer: find out who reads it |
-| light grids and cells (ReGIR and others) | not found yet | if they are centred on the camera, share the first eye's |
+| ReSTIR reservoirs, visibility (`0x304f2d0`) | graph's kept list | since stage d |
+| transparent reflections' colour (`0x3064510`) | graph's kept list | since stage d |
+| direct light, in-house denoiser (`0x31ecf30`, `0x31a01e0`): diffuse x2, specular x2, moments, gradients | globals `0x611fcc0` `0x611fcc8` `0x611fd00` `0x611fd08` `0x611fd58` `0x6120240` | `rays.cpp`, stand-in only |
+| reflections (`0x3211920`): input, output | `0x61196e0` `0x61196e8` | the same |
+| diffuse GI (`0x32102c0`) | `0x6119b10` | the same |
 
-In Control the matching histories were four globals and one more that stayed hidden until a ghost showed it [C]. Expect one like it.
+**The globals are complete** [S]: each one that holds a texture of the engine's pool has an exit function that gives it back (`0x2ff9600`). There are ten:
+these nine and `0x6112088`, whose pass is off (feasibility.md section 14). Histories inside objects can't be listed that way; none was found in the ray passes.
+Each pass makes the texture it misses and a new one when the size changed, so null is fine for all nine [S]. The engine drops them
+when settings change (`0x304f210`, `0x300a2e2`); the mod then gives back the other eye's.
 
-Two more traps: a wrong previous camera position gives motion at rest. And both eyes draw the same random numbers, so noise sits still on the
-screen: at screen depth, not on the surfaces. Control gives both eyes the same numbers [C]; try both here [G].
+What turned out not to be a history [S]:
+
+- `0x6172600` to `0x6172610`: the pointer to the view and **this** render's camera position, set anew by each `renderFrame` (`0x3013520`).
+- the ReSTIR object `*(renderer+0x350)`: its 16 bytes at `+0x10` are the last render's `shared_restir_constants`: settings and a frame number, no camera.
+- light cells (`*(renderer+0x328)`, `0x3073820`): filled anew by every render. No ReGIR grid is built in this exe; only a shader's name is left.
+
+Still open: noise. Both eyes draw the same random numbers, so it sits still on the screen: at screen depth, not on the surfaces. Control gives
+both eyes the same numbers [C]; try both here [G].
 
 ## 4. NRD
 
 One instance, made by begin when the size changes (`0x1d57c20`, kept at `0x5ed7438`), run by `0x3071b10` through `0x1d58330` [S]. Its histories
-are inside it. A second one needs a second creation with the same settings and a swap of that global with its neighbours (`0x5ed7428` to
-`0x5ed744c`). Its reset follows the cut flag [G]. Not needed at all with Ray Reconstruction: it can be left refused.
+are inside it, so two eyes would mix. `0x61190ff` says that it is in use this frame; begin never sets it with Ray Reconstruction on. **Refused in 3D.**
+A second one needs a second creation with the same settings and a swap of that global with its neighbours (`0x5ed7428` to `0x5ed744c`).
 
 ## 5. Ray Reconstruction
 
-It runs on Streamline's viewport, which the pair already changes per eye (1 and 2), so a second history should come by itself, as it did
-for DLSS [G]. To check: that options and all inputs (colour, depth, motion, albedos, normals, specular motion) are tagged for the viewport in use within each
-call; that `0x3025770` doesn't keep a copy of the handle; that the memory for two fits. All inputs must be of the same eye, so sharing denoised
-colour between the eyes is out.
+Read through, and nothing in the way [S]: options (`0x5ed7948`), constants, all tags (`0x1d9cee0`: colour, depth, motion, output, exposure, albedos, normals, hit
+distance and the rest) and the evaluation name the one handle at `0x5cd49b0`, in every call, whose number the pair swaps (1 and 2). Nothing is remembered as
+"already set". The matrices come from the view of that render. (`0x3025770`, suspected here before, only forwards to a pass.) To see in the game: memory for two, and that
+the second history really is one.
 
 ## 6 and 7. Path tracing and the price
 

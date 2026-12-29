@@ -279,6 +279,11 @@ static RayScene ray_scene;
 static int ray_begins, ray_updates, ray_faults;
 static bool ray_ready, ray_traced_old;  // built in this update; some eye traced without that
 static uint64_t mesh_count, mesh_update;
+// The histories in globals, one of the pool's textures each: made when missing, and it holds the call that drew it last.
+constexpr uintptr_t kRayKept[] = {0x611fcc0, 0x611fcc8, 0x611fd00, 0x611fd08, 0x611fd58, 0x6120240, 0x61196e0, 0x61196e8, 0x6119b10};
+static int pool_used;
+static std::vector<size_t> ray_history[9];  // per call: the call that made what it found, + 1
+static void t_give_back(size_t* t) { delete t, pool_used--; }
 static void t_ray_begin() { ray_begins++; }
 static void t_ray_update() {
   ray_updates++;
@@ -295,6 +300,11 @@ static void ray_passes() {
   game(0x30411a0, (void*)&ray_scene);
   game(0x3042820, (void*)&ray_scene, (void*)camera, camera);
   ray_traced_old |= !ray_ready;
+  for (int i = 0; i < 9; i++) {
+    size_t*& t = at<size_t*>(kRayKept[i]);
+    if (!t) t = new size_t(0), pool_used++;
+    ray_history[i].push_back(std::exchange(*t, calls.size() + 1));
+  }
 }
 
 static DWORD slow_ms;
@@ -444,6 +454,8 @@ static void build_code() {
     q += 4;
     put(q, tail);
   };
+  fn(0x2ff9600, "48 85 c9 0f 84 7f 00 00 00 48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 48 8b f1 4c 8b 3d 85 e0 11 03", (void*)t_give_back,
+     "48 8b 5c 24 48 48 8b 6c 24 50 48 8b 74 24 58 48 83 c4 20 41 5f 41 5e 5f c3");
   fn(0x3040040, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 48 89 7c 24 20 41 56 48 83 ec 20 48 8b f1 48 8b 99 00 03 00 00", (void*)t_ray_begin,
      "48 8b 5c 24 30 48 8b 6c 24 38 48 8b 74 24 40 48 8b 7c 24 48 48 83 c4 20 41 5e c3");
   fn(0x30411a0, "48 8b c4 53 56 57 41 54 41 55 41 56 41 57 48 81 ec 00 01 00 00 c5 f8 29 70 b8 c5 f8 29 78 a8 4c 8b f1", (void*)t_ray_update,
@@ -1191,6 +1203,7 @@ int main(int argc, char** argv) {
     auto begin_bytes = [] { return base[0x3040040] == 0x48 && base[0x30411a0] == 0x48 && base[0x3042820] == 0x48; };
     auto run = [&](int n) {
       calls.clear(), ray_begins = ray_updates = ray_faults = 0, ray_traced_old = false;
+      for (auto& h : ray_history) h.clear();
       const uint64_t from = ray_scene.count();
       const Opt w = make_options(true, true);
       for (int i = 0; i < n; i++) frame(w);
@@ -1204,6 +1217,22 @@ int main(int argc, char** argv) {
     write_ini((on + key + "rt\n").c_str()), Sleep(600);
     CHECK(run(12) && calls.size() == 24 && !begin_bytes() && halves(22, 23));
     CHECK(fabs(calls[22].x - 99.95) < 1e-9 && fabs(calls[23].x - 100.05) < 1e-9);
+    // Each eye finds what it drew itself. When the engine drops its histories, the other eye's go too.
+    auto own = [&](size_t from) {
+      bool ok = true;
+      for (auto& h : ray_history)
+        for (size_t i = 0; i < h.size(); i++) ok &= h[i] == (i < from ? 0 : i - 1);
+      return ok;
+    };
+    auto drop = [&] {
+      for (uintptr_t k : kRayKept) game(0x2ff9600, std::exchange(at<void*>(k), nullptr));
+    };
+    CHECK(pool_used == 18);
+    drop();
+    CHECK(run(4) && own(2) && pool_used == 18);
+    at<uint8_t>(0x61190ff) = 1;  // NRD has one history for both
+    CHECK(run(4) && calls.size() == 4);
+    at<uint8_t>(0x61190ff) = 0;
     pt = 1;
     CHECK(run(8) && calls.size() == 8);  // each on its own word
     write_ini((on + key + "pt\n").c_str()), Sleep(600);
@@ -1220,6 +1249,9 @@ int main(int argc, char** argv) {
       rt = i % 2;
       CHECK(run(3) == bool(i % 2) && calls.size() == 6);
     }
+    write_ini((on + key + "\n").c_str()), Sleep(600);  // emptied: a line that is taken out isn't noticed
+    rt = 0, frame(make_options(true, true)), rt = 1;  // the switch is gone: so are the second set's textures
+    CHECK(pool_used == 9);
     write_ini(off.c_str()), Sleep(600);
     CHECK(run(8) && calls.size() == 8);
     puts(fails ? "FAILED" : "PASSED");

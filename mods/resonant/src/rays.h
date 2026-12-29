@@ -13,6 +13,10 @@ struct RaysAllowed {
 
 void rays_register();
 void rays_install();      // once both eyes are possible and something is allowed; hooks nothing before
+// The histories that aren't in the graph's kept list. Each eye has its own; the renderer's thread only.
+void rays_pair_begin();  // before the first eye
+void rays_swap();        // before each eye: the other eye's go in
+void rays_pair_end();    // after the second
 RaysAllowed rays_allowed();  // nothing unless every hook is in; the pair asks once per update
 std::string rays_json();
 

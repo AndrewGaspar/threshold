@@ -6,6 +6,8 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
+#include <utility>
 
 #include "core/config.h"
 #include "core/hook.h"
@@ -31,6 +33,24 @@ constexpr Target kSceneUpdate{"ray scene: update", 0x30411a0,
 constexpr Target kSceneBuild{"ray scene: build", 0x3042820,
                              "48 89 5c 24 20 4c 89 44 24 18 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 81 ec 80 00 00 00 48 8b e9 48 8b 81 50 05 00 00"};
 constexpr size_t kRenderCount = 0x550;  // u64, in the builder
+
+// Textures of the engine's pool, kept in globals from one frame to the next: every such global there is (each has an exit
+// function that gives it back to the pool), but the one of a pass that is off (0x6112088). A pass makes the one it misses, and a
+// new one when the size changed; the engine drops them with the passes' objects (0x304f210, 0x300a2e2).
+constexpr uintptr_t kKept[] = {
+    0x611fcc0, 0x611fcc8,  // direct light, in-house denoiser: diffuse, and its second one
+    0x611fd00, 0x611fd08,  //   specular
+    0x611fd58, 0x6120240,  //   moments, gradients
+    0x61196e0, 0x61196e8,  // reflections: input, output
+    0x6119b10,             // indirect diffuse
+};
+//   (texture): back to the pool
+constexpr Target kGiveBack{"give back a texture", 0x2ff9600,
+                           "48 85 c9 0f 84 7f 00 00 00 48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 48 8b f1 4c 8b 3d"};
+void* g_other[std::size(kKept)]{};  // the eye's that isn't rendering
+void* g_left[std::size(kKept)]{};   // what the last pair left in the globals
+bool g_own = false;                 // in this pair
+std::atomic<uint32_t> g_given_back{0};
 
 enum { kBegin, kUpdate, kBuild, kSteps };
 std::atomic<bool> g_rt{false}, g_pt{false}, g_rr{false}, g_hooked{false};
@@ -99,7 +119,7 @@ void rays_install() {
   if (tried || !(g_rt || g_pt || g_rr)) return;
   tried = true;
   bool ok = true;
-  for (const Target* t : {&kSceneBegin, &kSceneUpdate, &kSceneBuild}) ok &= target_ok(*t);
+  for (const Target* t : {&kSceneBegin, &kSceneUpdate, &kSceneBuild, &kGiveBack}) ok &= target_ok(*t);
   if (ok) {
     hook_batch_begin();
     ok = target_hook(kSceneBegin, (void*)hk_begin, (void**)&o_begin);
@@ -111,6 +131,30 @@ void rays_install() {
   TH_LOG("rays: one scene build for both eyes %s", ok ? "available" : "off (a hook is missing): ray tracing stays refused in 3D");
 }
 
+// The engine dropped its own (settings changed): the other eye's are of the same old kind.
+void rays_pair_begin() {
+  g_own = g_hooked && (g_rt || g_pt || g_rr);
+  for (size_t i = 0; i < std::size(kKept); i++) {
+    if (g_other[i] && (!g_own || (g_left[i] && !global<void*>(kKept[i])))) {
+      target_fn<void (*)(void*)>(kGiveBack)(std::exchange(g_other[i], nullptr));
+      g_given_back++;
+    }
+    g_left[i] = nullptr;
+  }
+}
+void rays_swap() {
+  if (!g_own) return;
+  for (size_t i = 0; i < std::size(kKept); i++) {
+    void* mine = global<void*>(kKept[i]);
+    set_global(kKept[i], g_other[i]);
+    g_other[i] = mine;
+  }
+}
+void rays_pair_end() {
+  if (!g_own) return;
+  for (size_t i = 0; i < std::size(kKept); i++) g_left[i] = global<void*>(kKept[i]);
+}
+
 RaysAllowed rays_allowed() {
   if (!g_hooked) return {};
   // Path tracing sets the engine's ray tracing switch too.
@@ -120,9 +164,9 @@ RaysAllowed rays_allowed() {
 std::string rays_json() {
   char b[320];
   snprintf(b, sizeof b,
-           "{\"hooked\":%s,\"rt\":%s,\"pt\":%s,\"rr\":%s,\"done\":[%u,%u,%u],\"skipped\":[%u,%u,%u],\"second_alone\":%u,\"count\":%llu}",
+           "{\"hooked\":%s,\"rt\":%s,\"pt\":%s,\"rr\":%s,\"done\":[%u,%u,%u],\"skipped\":[%u,%u,%u],\"second_alone\":%u,\"given_back\":%u,\"count\":%llu}",
            g_hooked ? "true" : "false", g_rt ? "true" : "false", g_pt ? "true" : "false", g_rr ? "true" : "false", g_first[0].load(),
-           g_first[1].load(), g_first[2].load(), g_skipped[0].load(), g_skipped[1].load(), g_skipped[2].load(), g_alone.load(),
+           g_first[1].load(), g_first[2].load(), g_skipped[0].load(), g_skipped[1].load(), g_skipped[2].load(), g_alone.load(), g_given_back.load(),
            (unsigned long long)g_count.load());
   return b;
 }

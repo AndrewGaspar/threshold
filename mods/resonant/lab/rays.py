@@ -29,6 +29,13 @@ def variants():
     return v
 
 
+# What matters most first: each group is prepared and measured before the next one starts.
+def groups(v):
+    first = [n for n in v if n.startswith("pt-") and "fg" not in n] + ["none-P"]
+    second = [n for n in v if "fg" in n]
+    return [first, second, [n for n in v if n not in first + second]]
+
+
 def lab(*a, t=60):
     r = subprocess.run(["quiver", "lab", *a], capture_output=True, text=True, timeout=t)
     return r.stdout if r.returncode == 0 else ""
@@ -58,8 +65,15 @@ def measure(inst, rounds):
                 time.sleep(1)
 
     threading.Thread(target=card, daemon=True).start()
+    codes = [group(inst, rounds, {n: V[n] for n in names_}, k, gone) for k, names_ in enumerate(groups(V))]
+    done.set()
+    lab("set", inst, "install:aberrant.ini:[debug]renderer=", "--wait")
+    print("end: " + ("measured" if not any(codes) else f"bench said {codes}"), flush=True)
+
+
+def group(inst, rounds, V, k, gone):
     good = {}
-    with open("rays/state.txt", "w") as f:  # once through all of them: shaders get compiled, and each is what it says
+    with open("rays/state.txt", "a") as f:  # once through all of them: shaders get compiled, and each is what it says
         for n, what in V.items():
             if gone():
                 sys.exit("end: stopped")
@@ -78,20 +92,17 @@ def measure(inst, rounds):
             f.write(f"{'BAD' if not good[n] else 'odd' if odd else 'ok '} {n}: {state} | {s.get('settings', '')}\n")
             f.flush()
             print(n, "ok" if not odd else "NOT AS ASKED: " + " ".join(odd), flush=True)
-    a = ["bench", inst, "--gpu", "--frames", "--power", "--rounds", str(rounds), "--settle", "5", "--window", "8", "--samples", "0", "--out", "rays/bench"]
+    a = ["bench", inst, "--gpu", "--frames", "--power", "--rounds", str(rounds), "--settle", "5", "--window", "8", "--samples", "0", "--out", f"rays/bench{k}"]
     for n, what in V.items():
         if good[n]:
             a += ["--variant", f"{n}=install:aberrant.ini:[debug]renderer={what}"]
     r = subprocess.run(["quiver", "lab", *a], capture_output=True, text=True)
-    done.set()
     print(r.stdout[-6000:], r.stderr[-2000:], sep="\n", flush=True)
-    lab("set", inst, "install:aberrant.ini:[debug]renderer=", "--wait")
-    print("end: " + ("measured" if r.returncode == 0 else f"bench said {r.returncode}"), flush=True)
+    return r.returncode
 
 
 def report(d):
-    f = next(iter(glob.glob(d + "/**/bench.json", recursive=True)))
-    res = {r["label"]: r["samples"] for r in json.load(open(f))["results"]}
+    res = {r["label"]: r["samples"] for f in sorted(glob.glob(d + "/**/bench.json", recursive=True)) for r in json.load(open(f))["results"]}
     mem = {}
     for row in csv.reader(open(d + "/card.csv")):
         if row[1]:
