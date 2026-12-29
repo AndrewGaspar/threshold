@@ -2,7 +2,9 @@
 
 #include <windows.h>
 #include <dxgi1_4.h>
+#include <psapi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -104,30 +106,54 @@ std::atomic<DWORD> g_present_tick{0};
 std::atomic<DWORD> g_present_tid{0};
 std::atomic<DWORD> g_test_stall_ms{0};  // lab verb `stall MS`: sleep in the next Present (tests the watchdog)
 
+// The loaded modules, listed every 10 s by a thread of its own. The report uses only this list: a thread
+// stuck while it holds the loader lock would block GetModuleHandleEx and GetModuleFileName, and with
+// them the report about that very thread.
+struct LoadedModule {
+  uintptr_t base, size;
+  std::string name;
+};
+std::mutex g_modules_mu;
+std::vector<LoadedModule> g_modules;
+
+void list_modules() {
+  std::vector<HMODULE> h(1024);
+  DWORD bytes = 0;
+  HANDLE self = GetCurrentProcess();
+  if (!K32EnumProcessModules(self, h.data(), DWORD(h.size() * sizeof(HMODULE)), &bytes)) return;
+  h.resize(std::min(h.size(), size_t(bytes / sizeof(HMODULE))));
+  std::vector<LoadedModule> v;
+  for (HMODULE m : h) {
+    MODULEINFO mi{};
+    wchar_t w[MAX_PATH] = L"";
+    if (!K32GetModuleInformation(self, m, &mi, sizeof mi)) continue;
+    K32GetModuleBaseNameW(self, m, w, MAX_PATH);
+    char n[128];
+    snprintf(n, sizeof n, "%ls", m == reinterpret_cast<HMODULE>(&__ImageBase) ? TH_ID_W : w);
+    v.push_back({reinterpret_cast<uintptr_t>(mi.lpBaseOfDll), mi.SizeOfImage, n});
+  }
+  std::lock_guard lk(g_modules_mu);
+  g_modules.swap(v);
+}
+
 std::string where(uintptr_t a) {
-  if (a < 0x100000) return {};  // small integers, not code
-  HMODULE m = nullptr;
-  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                          reinterpret_cast<LPCWSTR>(a), &m) ||
-      !m)
-    return {};
-  wchar_t path[MAX_PATH];
-  DWORD n = GetModuleFileNameW(m, path, MAX_PATH);
-  std::wstring w(path, n);
-  size_t slash = w.find_last_of(L"\\/");
-  std::wstring base = slash == std::wstring::npos ? w : w.substr(slash + 1);
-  uintptr_t off = a - reinterpret_cast<uintptr_t>(m);
-  if (off < 0x1000) return {};  // the module base / headers: data, not a return address
-  if (m == reinterpret_cast<HMODULE>(&__ImageBase)) base = TH_ID_W;
-  char b[160];
-  snprintf(b, sizeof b, "%ls+%#llx", base.c_str(), (unsigned long long)off);
-  return b;
+  std::lock_guard lk(g_modules_mu);
+  for (const auto& m : g_modules)
+    if (a - m.base < m.size) {
+      if (a - m.base < 0x1000) return {};  // the module base / headers: data, not a return address
+      char b[160];
+      snprintf(b, sizeof b, "%s+%#llx", m.name.c_str(), (unsigned long long)(a - m.base));
+      return b;
+    }
+  return {};
 }
 
 void report_stall(DWORD tid, DWORD since_ms) {
+  // First, before anything that could block.
+  TH_LOG("stall: no present for %lu ms (thread %lu)", since_ms, tid);
   HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
   if (!t) {
-    TH_LOG("stall: no present for %lu ms; presenting thread %lu not accessible", since_ms, tid);
+    TH_LOG("stall: thread %lu not accessible", tid);
     return;
   }
   CONTEXT c{};
@@ -146,10 +172,10 @@ void report_stall(DWORD tid, DWORD since_ms) {
   }
   CloseHandle(t);
   if (!ok) {
-    TH_LOG("stall: no present for %lu ms; could not read thread %lu", since_ms, tid);
+    TH_LOG("stall: could not read thread %lu", tid);
     return;
   }
-  TH_LOG("stall: no present for %lu ms; presenting thread %lu at rip %s (%#llx), rsp %#llx", since_ms, tid,
+  TH_LOG("stall: presenting thread %lu at rip %s (%#llx), rsp %#llx", tid,
          where(c.Rip).c_str(), (unsigned long long)c.Rip, (unsigned long long)c.Rsp);
   int shown = 0;
   for (size_t i = 0; i < got && shown < 24; i++) {
@@ -186,6 +212,9 @@ bool on_present(IDXGISwapChain* sc) {
     lab_state("running", {"frame=1"});
     g_present_tid = GetCurrentThreadId();
     CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { watchdog(); return 0; }, nullptr, 0, nullptr));
+    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD {
+      for (;; Sleep(10000)) list_modules();
+    }, nullptr, 0, nullptr));
     lab_verb("stall", [](const std::vector<std::string>& a, bool& ok) -> std::string {
       g_test_stall_ms = a.empty() ? 7000 : DWORD(atoi(a[0].c_str()));
       return json_str("the next Present sleeps " + std::to_string(g_test_stall_ms.load()) + " ms");
