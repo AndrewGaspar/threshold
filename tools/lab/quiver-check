@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# tools/lab/quiver-check ARM: what Threshold tells Quiver about live options and the stereo layout (docs/quiver-live.md).
+#   sbs    side-by-side with frame generation, into the world: all 22 ids announced, values applied live
+#   plain  no frame generation, normal-width output, nested Hyprland: only dlss.render_scale; 3D on changes neither layout nor tag
+#   tag    hsbs, nested Hyprland: our window tag equals the layout in sdk.json, also after none, hsbs and quick changes
+# One start each. ONLY when the instance is yours to use: GO=1. I=control by default; it must be down, prepared (fixture
+# game-start) and on a Quiver whose run folder has sdk.json. Its manifest, settings and saves are put back at the end.
+# The lab can't send an option over the SDK: `option` calls the same function (the SDK half: test/quiver_set/run).
+set -uo pipefail
+root=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+arm=${1:-}; I=${I:-control}; INST=$HOME/Games/quiver-lab/instances/$I
+SV="$INST/prefix/drive_c/users/steamuser/Documents/My Games/Control/Saves"
+X=$HOME/.cache/threshold/scratch/quiver-check; O=$X/$arm; B=$X/backup-$I
+export QUIVER_SOURCE=${QUIVER_SOURCE:-agent:quiver-check}; unset QUIVER_MACHINE
+STEREO="stereo.mode stereo.separation stereo.convergence stereo.max_crossed stereo.swap_eyes stereo.ui_markers stereo.ui_reticle stereo.ui_pause stereo.per_eye stereo.dlss_per_eye"
+FG="fg.active fg.count fg.count_min fg.count_max fg.target_hz fg.fps_limit fg.auto_cap fg.reflex fg.hudless fg.pace fg.camera"
+failed=0
+ok() { echo "ok    $*"; }
+bad() { echo "FAIL  $*"; failed=1; }
+q() { timeout 120 quiver lab "$@"; }
+run() { ls -d "$INST"/lab/runs/r* | sort -V | tail -1; }
+opt() { q call "$I" option "$1" "$2" >/dev/null || bad "option $1 $2"; }
+logs() { tr -d '\r' <"$(run)/threshold.log"; }
+
+# sdk FIELD: `options` (sorted), `stereo` or `refused` of our connection in the run's sdk.json, written while it is connected.
+sdk() { python3 -I - "$(run)/sdk.json" "$1" <<'PY'
+import json, sys
+def find(x):
+    if isinstance(x, dict):
+        if 'options' in x: yield x
+        for v in x.values(): yield from find(v)
+    elif isinstance(x, list):
+        for v in x: yield from find(v)
+try: c = [d for d in find(json.load(open(sys.argv[1]))) if 'threshold' in json.dumps(d)]
+except (OSError, ValueError) as e: sys.exit(print('unreadable:', e))
+if len(c) != 1: sys.exit(print(f'{len(c)} connections'))
+v = c[0].get(sys.argv[2])
+if sys.argv[2] == 'options': v = ' '.join(sorted(v))
+elif isinstance(v, dict): v = v.get('layout')
+print(v)
+PY
+}
+# until_is WHAT WANT SECONDS CMD...: the command's output becomes WANT
+until_is() { local what=$1 want=$2 end=$((SECONDS + $3)) got; shift 3
+  while got=$("$@"); [[ $got != "$want" ]] && ((SECONDS < end)); do sleep 0.5; done
+  if [[ $got == "$want" ]]; then ok "$what: ${got:-(none)}"; else bad "$what: \"$got\", not \"$want\""; fi; }
+announced() { until_is "announced" "$(tr ' ' '\n' <<<"$*" | sort | tr '\n' ' ' | sed 's/ $//')" 20 sdk options; until_is "refused" 0 2 sdk refused; }
+metric() { timeout 20 quiver lab metrics "$I" | grep -E "(^|[ .])$1 " | grep -oE "$2" | head -1; }
+# The stereo-* tags of every window in the nested Hyprland (the game is the only one).
+tags() { q exec "$I" -- hyprctl -i 0 clients -j 2>/dev/null | python3 -I -c '
+import json, sys
+try: print(" ".join(sorted(t for c in json.load(sys.stdin) for t in c.get("tags", []) if t.startswith("stereo-"))))
+except ValueError: print("no answer from hyprctl")'; }
+both() { until_is "$1: layout" "$2" 5 sdk stereo; until_is "$1: tag" "$([[ $2 == mono ]] || echo "stereo-$2")" 5 tags; }
+
+restore() { trap - EXIT
+  q down "$I" | tail -1
+  timeout 60 quiver lab status "$I" | head -1 | grep -q 'container down' || { echo "FAIL  $I is not down: nothing put back, the backup is in $B"; exit 1; }
+  cp "$B/lab.toml" "$INST/lab.toml"
+  for f in renderer.ini dxgi.dll threshold.ini; do if [[ -e $B/$f ]]; then cp "$B/$f" "$INST/install/$f"; else rm -f "$INST/install/$f"; fi; done
+  rm -f "$INST/install/threshold-render-scale.ini"; rm -rf "$SV"/savegame-slot-00_*; cp -r "$B/Saves/." "$SV/"
+  if cmp "$B/lab.toml" "$INST/lab.toml" && cmp "$B/renderer.ini" "$INST/install/renderer.ini" && diff -r "$B/Saves" "$SV"; then
+    echo "put back"; rm -rf "$B"; else echo "FAIL  not all put back: $B"; failed=1; fi
+  ((failed)) && echo "== $arm: FAILED" || echo "== $arm: passed"
+  exit $failed; }
+
+case $arm in
+  sbs) set_="fg.enabled=1 stereo.mode=sbs stereo.output=hsbs" display=1920x1080@60 ;;
+  plain) set_="fg.enabled=0 stereo.mode=off stereo.output=auto" display=1920x1080@60+hyprland ;;
+  tag) set_="fg.enabled=0 stereo.mode=sbs stereo.output=hsbs" display=1920x1080@60+hyprland ;;
+  *) sed -n '2,9s/^# \?//p' "$0"; exit 2 ;;
+esac
+[[ ${GO:-} == 1 ]] || { echo "no slot given (GO=1): hold"; exit 3; }
+quiver sessions | grep -q 'nothing running' || { echo "a game is running: hold"; exit 3; }
+timeout 60 quiver lab status "$I" | head -1 | grep -q 'container down' || { echo "$I is not down (or doesn't exist): hold"; exit 3; }
+[[ -e $B ]] && { echo "$B exists: an earlier run didn't end; look first"; exit 3; }
+[[ -f $root/build/mod/dxgi.dll && -f $INST/install/renderer.ini && -d $SV ]] || { echo "build the mod and prepare $I first"; exit 3; }
+rm -rf "$O"; mkdir -p "$O" "$B"
+cp "$INST/lab.toml" "$INST/install/renderer.ini" "$B/" && cp -r "$SV" "$B/Saves" || exit 1
+for f in dxgi.dll threshold.ini; do [[ -e $INST/install/$f ]] && cp "$INST/install/$f" "$B/"; done
+trap restore EXIT
+date; sha256sum "$root/build/mod/dxgi.dll"
+# shellcheck disable=SC2086
+"$root/tools/lab/moddir" "$O/mod" $set_ >/dev/null || { bad "mod folder"; exit; }
+sed -i 's/\("m_iRenderResolutionX"\): [0-9]*/\1: 1280/;s/\("m_iRenderResolutionY"\): [0-9]*/\1: 720/;s/\("m_eDLSSQuality"\): [0-9]*/\1: 1/' "$INST/install/renderer.ini"
+quiver lab edit "$I" display="$display" >/dev/null && quiver lab up "$I" >/dev/null || { bad "up"; exit; }
+
+if [[ $arm == sbs ]]; then
+  # shellcheck disable=SC2086
+  timeout 500 "$root/tools/lab/continue" "$I" --mod "$O/mod" | tail -1 | grep -q '^in-world' || { bad "not in the world"; exit; }
+  sleep 6; cp "$(run)/sdk.json" "$O/"
+  announced dlss.render_scale $FG $STEREO
+  until_is "layout" hsbs 5 sdk stereo
+  for m in performance:960×540 quality:1280×720 dlaa:1920×1080 game:1280×720; do
+    opt dlss.render_scale "${m%%:*}"; until_is "render_scale ${m%%:*}" "${m#*:}" 15 metric res.internal '[0-9]+×[0-9]+'; done
+  until_is "fg on" on 10 metric fg.state '\b(on|off|idle|failed|no input)\b'
+  opt fg.active 0; until_is "fg.active 0" off 10 metric fg.state '\b(on|off|idle|failed|no input)\b'
+  opt fg.active 1; until_is "fg.active 1" on 10 metric fg.state '\b(on|off|idle|failed|no input)\b'
+  opt stereo.mode off; sleep 3; q shot "$I" "$O/3d-off.png" >/dev/null; until_is "3D off keeps the layout" hsbs 2 sdk stereo
+  opt stereo.mode sbs; sleep 3; q shot "$I" "$O/3d-on.png" >/dev/null
+  echo "LOOK  $O/3d-off.png: the same picture in both halves; 3d-on.png: two eyes"
+else
+  q launch "$I" --mod "$O/mod" --wait frame | tail -1; sleep 4
+  q key "$I" Return >/dev/null; sleep 8  # the Galaxy-offline box: the game's own window comes after it
+  cp "$(run)/sdk.json" "$O/"
+  if [[ $arm == plain ]]; then
+    announced dlss.render_scale; both "start" mono
+    opt stereo.mode sbs; sleep 4; both "3D on" mono
+    if logs | grep -q 'stereo: output full takes effect at the next launch: none until then'; then ok "log says from the next launch"; else bad "log line for the refused output"; fi
+    opt stereo.output hsbs; sleep 4; both "output hsbs" mono
+  else
+    announced dlss.render_scale $STEREO; both "start" hsbs
+    opt stereo.output none; both "none" mono; sleep 10; both "none, 10 s later" mono
+    opt stereo.output hsbs; both "hsbs again" hsbs; sleep 10; both "hsbs, 10 s later" hsbs
+    opt stereo.output sbs; sleep 4; both "sbs asked for" hsbs
+    for _ in 1 2 3 4 5; do opt stereo.output none; opt stereo.output hsbs; done; opt stereo.output none; sleep 3; both "after quick changes" mono
+  fi
+  q shot "$I" "$O/end.png" >/dev/null
+  logs | grep -E 'hyprland:|stereo: output' | cut -c1-170
+fi
+if logs | grep -iE 'mismatch|exception 0x|device removed'; then bad "log"; else ok "log clean"; fi

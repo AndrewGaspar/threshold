@@ -1,7 +1,8 @@
 # Quiver: live options and the stereo tag
 
-> **Status:** built, not run in the game. "SDK" is read in `third_party/quiver_mod.h` (3.1), "code" in this repository. What
-> quiverd does is the Quiver session's description (2026-12-29); its source wasn't available here.
+> **Status:** the SDK half is tested outside the game (`test/quiver_set/run`, 2026-12-29); nothing here has run in the game. "SDK"
+> is read in `third_party/quiver_mod.h` (3.1), "code" in this repository. What quiverd and the lab do is the Quiver session's
+> description (2026-12-29), not checked in its source.
 
 ## Options announced over the SDK
 
@@ -48,37 +49,38 @@ checked every second), and quiverd (r2774) sets the same one from the layout the
 flat for that time with an older Quiver or none, and would leave a tag nobody removes if quiverd restarts. Setting it at once has no
 drawback found, as both sides use the same word.
 
-## Lab check (not run)
+## Checks
 
-For a newly made `control` on the new Quiver version, on the machine that has it. No other game running, the usual reservations.
+A lab can't send an option change over the SDK, and quiverd doesn't tag lab windows (the Quiver session). So there are three parts:
 
-1. `quiver lab create gog:2049187585 --name control --display 1920x1080@60`, then `quiver lab fixture install control game-start` and
-   `chmod -R u+w` on the prefix's `Documents/My Games/Control/Saves`. A legal prompt is the user's: stop there.
-2. Mod folder: `tools/lab/moddir OUT stereo.mode=sbs stereo.output=hsbs fg.enabled=1`; `tools/lab/continue control --mod OUT`.
+### 1. Outside the game: an option change as Quiver sends it (passed 2026-12-29)
 
-**Options**
+`test/quiver_set/run` builds the real `core/quiver.cpp`, `core/config.cpp` and SDK into a small program that also plays Quiver's end of the pipe,
+and runs it under Wine. Passed: the ids are announced, and again after a reconnect, as is the layout; one value and a batch of three reach the
+listeners and are acknowledged with nothing refused; an unchanged value isn't applied twice. The SDK's own `quiver_mod_test.c` is a
+stand-in mod for testing Quiver's side, so it doesn't reach our handler.
 
-3. threshold.log has three `quiver SDK: options applied live:` lines: 1 + 11 + 10 ids. The run's `sdk.json` or `bridge.log` shows what the lab
-   received, if it records options.
-4. Find out whether this version can send an option `set` to a lab instance (`quiver lab --help`, `quiver lab set --help`). `quiver lab set
-   control install:threshold.ini:...` edits the file and does **not** test the SDK. If it can't, steps 5 and 6 wait for a real session, with the user's agreement:
-   `quiver mods gog:2049187585 options set --live-only threshold dlss.render_scale=performance` (not saved).
-5. In the world: `dlss.render_scale` to `performance`, `quality`, `game`. Each time the log says `config set by quiver: dlss.render_scale = ...`, then
-   `render_scale: ...`; `quiver lab metrics control` shows `res.internal` 960x540, 1280x720, and the starting size again; Quiver says applied live, not
-   "from the next start".
-6. The same way `fg.active` 0 and 1 (`fg.state` off, on), `stereo.separation` 0 and 32.5 (screenshots: the halves equal, then different), and
-   `stereo.mode` off and sbs. `game.skip_intro` must still say "from the next start".
-7. Start again with `stereo.output=none fg.enabled=0`: only `dlss.render_scale` is announced, and the others say "from the next start". Lab verb
-   `option stereo.mode sbs`: a normal picture, `stereo status` `"packed":false`; with `stereo.output=auto`, also the log line `takes effect at the next launch`.
+### 2. In the lab (not run)
 
-**Tag** (needs Hyprland: an instance with `--display 1920x1080@60+hyprland`, name `control-hypr`; prepare it as in step 1)
+`GO=1 tools/lab/quiver-check ARM`, one start per arm, on a prepared `control` that is down and yours. It needs a Quiver whose
+`runs/r<N>/sdk.json` lists each connection's `options`, `caps`, `stereo` and `refused`. It puts manifest, settings and saves back at the end.
 
-8. First establish whether quiverd tags lab windows at all: start with `stereo.hyprland_tag=0` and `stereo.output=hsbs`, and read `quiver lab exec
-   control-hypr -- hyprctl clients -j` (`tags`). If there is no tag, the shared cases need a real session under Hyprland; steps 9 to 11 then test ours alone.
-9. `stereo.mode=sbs stereo.output=hsbs`, `hyprland_tag=1`: exactly one `stereo-hsbs`, within two seconds of the window; note when it appears and
-   whether the log's `hyprland: ... tag stereo-hsbs -> ok` comes before or after quiverd's.
-10. Edit `[stereo]output` to `none`: no `stereo-...` tag after two seconds, still none after ten; log `quiver SDK: stereo layout mono`. Back to
-    `hsbs`: one tag again and still there after ten seconds. Repeat five times quickly, ending on `none`: no tag left.
-11. `[stereo]mode` to `off` with `output = hsbs`: the tag stays and both halves are the same. `output` to `sbs`: `takes effect at the next launch`,
-    and tag and layout stay `hsbs`.
-12. A quiverd restart is the user's to agree to: then `output` to `none` must still leave no tag.
+| arm | start | checks |
+|---|---|---|
+| `sbs` | side-by-side, frame generation | all 22 ids, `refused` 0, layout `hsbs`; render scale, frame generation and 3D follow the `option` verb (the function the SDK's values end in) |
+| `plain` | neither, nested Hyprland | only `dlss.render_scale`; 3D switched on reports `mono` and sets no tag |
+| `tag` | `hsbs`, nested Hyprland | the window's tag equals `stereo` in sdk.json: at the start, after `none`, `hsbs`, a refused `sbs`, and quick changes |
+
+For a new instance first: `quiver lab create gog:2049187585 --name control`, `quiver lab fixture install control game-start`, `chmod -R u+w` on the
+prefix's `Documents/My Games/Control/Saves`. A legal prompt is the user's: stop there.
+
+### 3. In a real session (not run; only with the user's agreement, about two minutes once in the world)
+
+One start through Quiver, under Hyprland, in 3D, with the game's DLSS on and the performance display visible.
+
+1. In Tweaks, note the DLSS resolution setting, then set it to Performance. Quiver should say it applied live, not "from the next start".
+2. In the game, the internal resolution on the display should drop to half the output's width and height within a few seconds.
+3. In a terminal: `hyprctl clients -j | grep -o 'stereo-[a-z]*'`. Exactly one line, `stereo-hsbs` or `stereo-sbs`.
+4. Put the setting back.
+
+Not covered by any of these: our tag and quiverd's coming off together when the output goes to `none`, and a quiverd restart (reasoned above).

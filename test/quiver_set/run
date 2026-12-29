@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Build quiver_set.exe and run it under Wine in a throwaway prefix. No game, no display, no lab instance.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
+mkdir -p "$HOME/.cache/threshold/scratch"; t=$(mktemp -d -p "$HOME/.cache/threshold/scratch")
+export WINEPREFIX=$t/pfx WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" DISPLAY= WAYLAND_DISPLAY=
+unset HYPRLAND_INSTANCE_SIGNATURE QUIVER_LAB QUIVER_LAB_RUN_DIR
+trap 'wineserver -k 2>/dev/null || true; rm -rf "$t"' EXIT
+x86_64-w64-mingw32-g++ -std=c++20 -O1 -Wall -static -DUNICODE -D_UNICODE -DNOMINMAX -D__USE_MINGW_ANSI_STDIO=1 '-DTH_VERSION="test"' \
+  -I"$root/src" -I"$root/third_party" "$here/quiver_set.cpp" "$root"/src/core/{quiver,config,log,module}.cpp -o "$t/quiver_set.exe"
+printf '[dlss]\nrender_scale = game\n' >"$t/threshold.ini"
+rc=0
+(cd "$t" && timeout 120 wine ./quiver_set.exe 2>/dev/null) || rc=$?
+[[ ${1:-} == -v || $rc != 0 ]] && cat "$t/threshold.log"
+exit $rc
