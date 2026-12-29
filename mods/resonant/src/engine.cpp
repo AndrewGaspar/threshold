@@ -17,6 +17,7 @@
 #include "core/quiver.h"
 #include "game.h"
 #include "fg.h"
+#include "live.h"
 #include "pair.h"
 #include "record.h"
 #include "stereo_common/calltrace.h"
@@ -140,6 +141,7 @@ uintptr_t hk_present(void* self) {
   uintptr_t r = o_present(self);
   trace_leave('P');
   pair_presented();
+  live_presented(self);
   trace_update_end();
   return r;
 }
@@ -155,7 +157,7 @@ void update() {
   if (!g_started || g_state == State::refused) return;
   Mode m = options().mode;
   bool pair = m == Mode::sbs;
-  if (!trace_active() && !mode_eye(m) && !pair) return;
+  if (!trace_active() && !mode_eye(m) && !pair && !live_wanted()) return;
   if (!known_build()) {
     TH_LOG("engine: unknown build of the game: 3D and the trace stay off");
     g_state = State::refused;
@@ -284,9 +286,11 @@ void engine_register() {
   pair_register();
   fg_register();
   record_register();
+  live_register();
   auto changed = [](const std::string&, const std::string&) { update(); };
   cfg_listen("stereo.", changed);
   cfg_listen("trace.", changed);
+  cfg_listen("debug.renderer", changed);
   trace_extra(trace_lines);
   lab_verb("stereo", verb_stereo);
 }

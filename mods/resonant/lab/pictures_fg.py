@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Checks every picture that reached the screen, generated ones too: reads rows-NAME.bin ([debug] record, src/record.h).
 
-still FILE [N]    camera still. Each half must show its own eye in every picture
+still FILE [N [REF]]   camera still. Each half must show its own eye in every picture. REF: a recording from the same place without
+                  frame generation: tells which eye is which, also when every picture is wrong in the same way
 pan FILE [N]      camera turning. Besides, both halves must move, evenly, by the same amount from picture to picture: a half
                   whose generated pictures are copies stands still in between
 selftest          made-up recordings, right and with each fault
-N: generated pictures per rendered one, to see whether one place in the cycle is worse than the others (default 1).
+N: generated pictures per rendered one (default 1); any: not known (dynamic).
 Exit code 1 if a check fails. Needs numpy.
 """
 import struct, sys
@@ -62,6 +63,8 @@ def moves(h):
 
 def check(pair, ms, light, missed, n, pan):
     bad, l, r = [], *halves(light)
+    known = n is not None
+    n = n if known else 1
     count, cycle = len(light), n + 1
     if count < 8 * cycle:
         return ["too few pictures: %d" % count]
@@ -71,7 +74,7 @@ def check(pair, ms, light, missed, n, pan):
     print(f"{count} pictures in {span:.2f} s ({(count - 1) / span if span else 0:.0f} per s), {per:.2f} per pair, {missed} not read")
     if missed > count * .05:
         bad.append(f"{missed} pictures weren't read")
-    if abs(per - cycle) > .15 * cycle:
+    if known and abs(per - cycle) > .15 * cycle:
         bad.append(f"{per:.2f} pictures per pair, not {cycle}")
     lit = np.maximum(l.max((1, 2)), r.max((1, 2))) > .02
     black = [i for i in range(count) if min(l[i].max(), r[i].max()) <= .01 < max(l[i].max(), r[i].max())]
@@ -96,7 +99,7 @@ def check(pair, ms, light, missed, n, pan):
             bad.append(f"a half doesn't show its own eye in {len(wrong)} of {count} pictures: {wrong[:8]}")
         for name, h in (("left", l), ("right", r)):
             step, turn = np.median(apart(h[1:], h[:-1])), np.median(apart(h[cycle:], h[:-cycle]))
-            if n and step > 2 * turn + 1 / 255:
+            if known and n and step > 2 * turn + 1 / 255:
                 bad.append(f"the {name} half's pictures alternate: {step:.4f} from one to the next, {turn:.4f} a cycle later")
         odd = [i for i in range(count) if (own[:, i] > 4 * np.median(own, axis=1) + 2 / 255).any()]
         if odd:
@@ -124,10 +127,29 @@ def check(pair, ms, light, missed, n, pan):
                 bad.append(f"the halves move differently in {uneven.sum()} of {len(ml)} steps")
             by = [np.median(ml[k::cycle]) for k in range(cycle)], [np.median(mr[k::cycle]) for k in range(cycle)]
             for name, x in zip(("left", "right"), by):
-                if n and min(map(abs, x)) < .25 * max(map(abs, x)):
+                if known and n and min(map(abs, x)) < .25 * max(map(abs, x)):
                     bad.append(f"the {name} half doesn't move at one place in the cycle: a generated picture is a copy")
             print("by place in the cycle: left " + " ".join(f"{x:+.2f}" for x in by[0]) + ", right " + " ".join(f"{x:+.2f}" for x in by[1]))
     return bad
+
+
+def against(light, ref):
+    """Is the left half the left eye? The camera may have moved a little since REF: both halves by the same shift."""
+    (l, r), (a, b) = halves(light), halves(ref)
+    if l.shape[1:] != a.shape[1:]:
+        return ["the recording to compare with has another size"]
+    a, b, w = np.median(a, 0), np.median(b, 0), l.shape[2]
+    pick = range(0, len(l), max(1, len(l) // 24))
+    def far(x, y):
+        core = x[:, SHIFT:w - SHIFT]
+        return np.array([((y[:, SHIFT + s:w - SHIFT + s] - core) ** 2).mean() for s in range(-SHIFT, SHIFT + 1)])
+    right = np.array([(far(l[i], a) + far(r[i], b)).min() for i in pick]) ** .5
+    swapped = np.array([(far(l[i], b) + far(r[i], a)).min() for i in pick]) ** .5
+    print(f"against the pictures without frame generation: {np.median(right):.4f}, with the eyes swapped {np.median(swapped):.4f}")
+    bad = [i for i, x, y in zip(pick, right, swapped) if x > y]
+    if len(bad) > .1 * len(right):
+        return [f"the eyes are swapped in {len(bad)} of {len(right)} pictures looked at: {bad[:8]}"]
+    return [] if np.median(right) < .8 * np.median(swapped) else ["can't tell the eyes apart: did the place change?"]
 
 
 def both(a, b):
@@ -190,8 +212,11 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a == ["selftest"]:
         sys.exit(selftest())
-    if len(a) not in (2, 3) or a[0] not in ("still", "pan"):
+    if len(a) not in (2, 3, 4) or a[0] not in ("still", "pan"):
         sys.exit(__doc__)
-    bad = check(*read(a[1]), int(a[2]) if len(a) > 2 else 1, a[0] == "pan")
+    got = read(a[1])
+    bad = check(*got, (None if a[2] == "any" else int(a[2])) if len(a) > 2 else 1, a[0] == "pan")
+    if len(a) > 3:
+        bad += against(got[2], read(a[3])[2])
     print("BAD: " + "; ".join(bad) if bad else "every picture ok")
     sys.exit(bool(bad))

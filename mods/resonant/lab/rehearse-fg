@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Runs lab/fg against stand-ins for quiver and ssh, in a throwaway home: no rayblaster, no game. The whole of it once as it
+# should go, then with each fault its checks are there for.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
+stop() { kill $(cat "$t/game" "$t/.cache/aberrant-fg-guard/pid" 2>/dev/null) 2>/dev/null; }
+trap 'stop; rm -rf "$t"' EXIT
+export HOME=$t FAKE=$t LAB=$here MOD=$t/mod OUT=$t/out PATIENCE=5 COUNT=96
+unset INSTANCE GUARD_DIR DRY
+at=drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant; inst=$t/Games/quiver-lab/instances/aberrant-fg
+theirs=$t/.local/share/Steam/steamapps/compatdata/3669870/pfx/$at
+mkdir -p "$t"/.local/bin "$inst"/{lab/runs/r1,install} "$inst/prefix/$at" "$theirs" "$MOD" "$OUT" "$t/.local/share/Steam/userdata/1/3669870/remote"
+cp "$here/../dist/aberrant.ini" "$MOD/"; touch "$MOD/dxgi.dll" "$t/down" "$t/.local/share/Steam/userdata/1/3669870/remote/save"
+echo '{"m_eDLSSFGMode": 6, "m_DLSSRR": true, "m_ePTQuality": 3, "m_eHdrQuality": 1}' >"$theirs/renderer.ini"; sum=$(sha256sum <"$theirs/renderer.ini")
+cat >"$t/.local/bin/ssh" <<'S'
+#!/usr/bin/env bash
+while [[ $1 == -* ]]; do shift 2; done; shift; cd "$HOME"; exec bash -c "$*"
+S
+printf '#!/bin/sh\ncase "$*" in *memory.free*) echo "${FREE:-24000}" ;; *) echo "9000 MiB, 32607 MiB" ;; esac\n' >"$t/.local/bin/nvidia-smi"
+printf '#!/bin/sh\n[ -z "$XID" ] || echo "kernel: NVRM: Xid (PCI): 109"\n' >"$t/.local/bin/journalctl"
+cat >"$t/.local/bin/quiver" <<'Q'
+#!/usr/bin/env python3
+import json, os, re, subprocess, sys, time
+sys.path.insert(0, os.environ["LAB"])
+import numpy as np, pictures_fg as p
+home, fault = os.environ["FAKE"], os.environ.get("FAULT", "")
+I = home + "/Games/quiver-lab/instances/aberrant-fg"; ini, run = I + "/install/aberrant.ini", I + "/lab/runs/r1/"
+a = sys.argv[1:]
+if a[0] == "--machine": a = a[2:]
+if a[0] == "playing": print('{"connected":true,"playing":[]}'); sys.exit()
+a = a[1:]
+f = home + "/state"; s = json.load(open(f)) if os.path.exists(f) else {"t": time.time(), "pairs": 0, "menu": 0, "sent": {"own": 0, "packed": 0, "pair": 0}, "shown": 0, "pan": 0, "done": ""}
+conf = lambda k: re.search(rf"^{k} = ?(.*)", open(ini).read(), re.M)[1]
+now = time.time()
+if os.path.exists(ini):
+    k = int((now - s["t"]) * 60); fg = (re.findall(r"\d+", conf("renderer")) or ["0"])[0]; fg = int(fg)
+    two = conf("mode") == "sbs" and not s["menu"]
+    if two: s["pairs"] += k
+    if fg: s["sent"]["own" if conf("mode") == "off" else "packed" if s["menu"] else "pair"] += k; s["shown"] += k * (fg + 1) * (not s["menu"])
+s["t"] = now
+if a[0] == "list": print("aberrant-fg  steam:3669870  1920x1080@60  %s  quiver-only" % ("down" if os.path.exists(home + "/down") else "up"))
+elif a[0] == "down": open(home + "/down", "w")
+elif a[0] == "up": os.path.exists(home + "/down") and os.remove(home + "/down")
+elif a[0] == "status": print('{"state":{"run":{"phase":"frame","id":1}}}')
+elif a[0] == "host": print('{"host":{"gpu_users":%s}}' % ('[{"owner":"host","program":"Their.exe"}]' if fault == "plays" else "[]"))
+elif a[0] == "key": s["menu"] ^= a[2] == "Escape"
+elif a[0] == "mouse": s["pan"] = now
+elif a[0] == "launch":
+    open(ini, "w").write(open(a[a.index("--mod") + 1] + "/aberrant.ini").read())
+    open(run + "aberrant.log", "w").write("swapchain\nengine: frame generation for both eyes " + ("off (a hook is missing)\n" if fault == "hooks" else "available\n"))
+    d = open("/dev/ntsync"); g = subprocess.Popen(["CONTROLResonant.exe", "300"], executable="/usr/bin/sleep", pass_fds=[d.fileno()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open(home + "/game", "w").write(str(g.pid))
+elif a[0] == "set":
+    text = open(ini).read()
+    for kv in a[2:]:
+        if not kv.startswith("install:"): continue
+        k, v = re.match(r"install:aberrant.ini:\[\w+\](\w+)=(.*)", kv).groups(); text = re.sub(rf"^{k} = ?.*", f"{k} = {v}", text, flags=re.M)
+        if k == "record":
+            n, name = v.split(":"); g = {6: 2}.get(fg, fg); alone = conf("only_generated") == "1"
+            if alone: g = 1 if fault == "ignored" else 0
+            _, _, px, _ = p.made("pan" in name, g, fault if fault in ("copy", "swap", "black") and (fg or alone) else "")
+            if fault == "all-swapped": w = px.shape[2] // 2; px = np.concatenate([px[:, :, w:], px[:, :, :w]], 2)
+            c = np.clip(px * 255, 0, 255).astype("u1"); c = np.repeat(c[..., None], 4, 3)
+            with open(run + f"rows-{name}.bin", "wb") as o:
+                o.write(p.HEAD.pack(b"ABROWS1\0", c.shape[2], c.shape[1], 4, 28, len(c), 0))
+                for i, x in enumerate(c): o.write(np.uint64(i // (g + 1)).tobytes() + np.float64(i * 8).tobytes() + x.tobytes())
+            s["done"] = name
+    open(ini, "w").write(text)
+elif a[0] == "call":
+    st = [0, 2 if fault == "status" else 0]; two = conf("mode") == "sbs"
+    print(json.dumps({"pair": {"pairs": s["pairs"], "stopped": False, "why": "", "probe": {"record": {"left": 0, "done": s["done"]}}, "fg": {
+        "wanted": True, "hooked": True, "running": bool(fg) and two, "refused": fault == "refused", "mode": 0 if not fg or s["menu"] and fault != "menu" else 3 if fg == 6 else 1, "frames": min(max(fg, 1), 5), "most": 5,
+        "viewports": 4, "status": st, "results": [0, 0], "presented": [s["shown"], 0 if fault == "one" else s["shown"]], "sent": s["sent"], "tag_errors": 0, "released": 0}}}))
+elif a[0] == "shot": open(a[2], "w").write("x")
+json.dump(s, open(f, "w"))
+Q
+chmod +x "$t"/.local/bin/*; export PATH=$t/.local/bin:$PATH
+P=$here/fg; rc=0; export INSTANCE=
+unset INSTANCE
+want() { local w=$1; shift; echo "== ${FAULT:-as it should} ${XID:+Xid }${FREE:+$FREE MiB }: $*"; "$P" "$@" >"$t/said" 2>&1 </dev/null; local got=$?; grep -vE '^\+|^config' "$t/said" | tail -"${SHOW:-3}"
+  [[ $got == "$w" ]] || { echo "FAIL: exit code $got, expected $w"; tail -20 "$t/said"; rc=1; }; }
+is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
+want 0 pre
+FREE=5000 want 1 pre; FREE=5000 want 1 launch; FAULT=plays want 1 launch; [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
+want 1 on 1  # no guard
+FAULT=hooks want 1 launch; stop
+SHOW=8 want 0 launch
+is "$(sed -n 's/^frame_gen = //p;s/^mode = //p;s/^pictures = //p' "$inst/install/aberrant.ini" | tr '\n' ' ')" "sbs 1 1 " "the switch, 3D and the picture reading are on"
+is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 False 0 0" "FG, RR, path tracing and HDR off at launch"
+is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+is "$(ls "$inst/lab/steam/remote")" save "a copy of the saves"
+SHOW=40 want 0 run
+want 0 hold load 2
+FAULT=ignored want 0 only
+for f in refused status one swap copy black; do FAULT=$f want 1 on 1; done
+FAULT=all-swapped want 1 only; FAULT=all-swapped want 1 on 3; FAULT=menu want 1 menu
+"$t/.local/bin/quiver" lab key aberrant-fg Escape  # that one left the menu open
+echo '[1.0 1] picture: pair 9: LEFT BLACK after 3 pictures' >"$t/line"; (sleep 1.5; cat "$t/line" >>"$inst/lab/runs/r1/aberrant.log") & want 1 hold load 3
+echo stopped >"$t/.cache/aberrant-fg-guard/ABORT"; want 1 on 1
+want 0 down
+[[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc

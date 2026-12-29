@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Frame generation in 3D (stereo.frame_gen, src/fg.h) on rayblaster, on an instance of its own. DRY=1 prints the lab commands.
+# Only after the coordinator's word. Ray tracing, path tracing and Ray Reconstruction off; 1920x1080, SDR, half side-by-side.
+#   pre            read-only: nobody plays, free graphics memory, no recent Xid, which DLL
+#   launch         the instance, its settings, saves, the guard, the game with 3D and the switch on, the game's own FG still off
+#   shot NAME      a screenshot        key K    one key, after looking at a screenshot
+#   run            in the world, standing still, nothing moving near: all of the steps below in order; stops at the first bad one
+#     control      3D without frame generation: what the checks say when nothing is generated
+#     on N         N generated pictures per rendered one (1, 3): both viewports' state, every presented picture still and turning
+#     only         generated pictures alone on the screen, if Streamline lets us
+#     dynamic      the game's dynamic mode
+#     menu         pause and back: nothing generated for the menu, both eyes after it
+#     twod         3D off and on: the game's own frame generation in between
+#   hold NAME SEC  while something else happens (a load, a cutscene, walking): no half black in any picture, no refusal
+#   down           stop, fetch the log, down
+# Files: build/lab/fg (never into the repo). PAN: mouse pixels of a turn.
+set -uo pipefail
+me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export INSTANCE=${INSTANCE:-aberrant-fg} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/fg} GUARD_DIR=${GUARD_DIR:-.cache/aberrant-fg-guard}
+. "$me/common.sh"
+PAN=${PAN:-2400} COUNT=${COUNT:-240} NEED=${NEED:-12000}
+state() { L call $I stereo 2>/dev/null; }
+now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
+bad() { echo "BAD: $*" | tee -a "$OUT/result.txt"; log >"$OUT/bad.log"; conf '[debug]renderer=fg0' '[debug]only_generated=0'
+  echo "frame generation is off again, the game still runs. Look at $OUT, then: $0 down"; exit 1; }
+say() { echo "$*" | tee -a "$OUT/result.txt"; }
+memory() { S nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null; }
+look() { L shot $I "$OUT/$1.png" --settle 0 >/dev/null || echo "no screenshot $1"; }
+
+# What Streamline says over two seconds. MODE: the DLSS-G mode wanted for a pair (0 off, 1 on, 3 dynamic), or -: the game's own picture.
+viewports() {
+  [[ -z ${DRY:-} ]] || return 0
+  state >"$OUT/a.json"; sleep 2; state >"$OUT/b.json"
+  python3 -I - "$OUT/a.json" "$OUT/b.json" "$1" "${2:-}" <<'PY' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
+import json, sys
+a, b = (json.load(open(f))["pair"] for f in sys.argv[1:3])
+f, g, want, n, bad = a["fg"], b["fg"], sys.argv[3], sys.argv[4], []
+sent = {k: g["sent"][k] - f["sent"][k] for k in g["sent"]}
+shown = [(y - x) % 2**32 for x, y in zip(f["presented"], g["presented"])]
+pairs = b["pairs"] - a["pairs"]
+print(f"  {pairs} pairs; options sent {sent}; mode {g['mode']}, {g['frames']} per picture (most {g['most']}); status {g['status']}, results {g['results']}; "
+      f"Streamline counts {shown} pictures; it takes {g['viewports']} viewports")
+if b["stopped"]: bad.append("3D stopped itself")
+if g["refused"]: bad.append("Streamline refused it for two eyes")
+if g["tag_errors"]: bad.append(f"{g['tag_errors']} tags refused")
+if any(g["status"]) or any(g["results"]): bad.append("Streamline reports a fault")
+if want == "0":
+    if pairs <= 0: bad.append("no pairs")
+    if g["mode"] and sent["pair"]: bad.append("frame generation is on")
+elif want == "packed":
+    if sent["pair"] or sent["own"] or not sent["packed"] or g["mode"]: bad.append("the menu isn't shown as one picture without frame generation")
+elif want == "own":
+    if sent["pair"] or not sent["own"] or not g["mode"]: bad.append("not the game's own frame generation")
+else:
+    if pairs <= 0 or not g["running"]: bad.append("no pairs with frame generation" + (": " + b["why"] if b["why"] else ""))
+    if sent["pair"] < .9 * pairs: bad.append("not every pair reached both viewports")
+    if g["mode"] != int(want): bad.append(f"mode {g['mode']}, not {want}")
+    if n and g["frames"] != int(n): bad.append(f"{g['frames']} per picture, not {n}")
+    if not all(shown): bad.append("a viewport presented nothing")
+if bad: print("  " + "; ".join(bad))
+sys.exit(bool(bad))
+PY
+}
+record() {  # NAME still|pan N
+  local n=$1 how=$2 s ref= d='' run try
+  if [[ $how == pan ]]; then L mouse $I "$PAN" 0 --steps $((PAN / 4)) >/dev/null & sleep .4; fi
+  conf "[debug]record=$COUNT:$n" || return 1
+  [[ -z ${DRY:-} ]] || { wait; return 0; }
+  for ((s = 0; s < 20; s++)); do
+    sleep 1; d=$(state | python3 -I -c 'import json,sys;print(json.load(sys.stdin)["pair"]["probe"]["record"]["done"])' 2>/dev/null); [[ $d == "$n" ]] && break
+  done
+  wait; [[ $d == "$n" ]] || { echo "  $n: the recording didn't finish"; return 1; }
+  for try in 1 2 3; do
+    "${SSH[@]}" "cat \$(ls -td $R/lab/runs/r*/ | head -1)rows-$n.bin | gzip -1" </dev/null | gunzip >"$OUT/rows-$n.bin"; [[ "${PIPESTATUS[*]}" == "0 0" ]] && break; reach || return 1
+  done
+  [[ $how == still && $n != control-still ]] && ref=$OUT/rows-control-still.bin
+  python3 -I "$me/pictures_fg.py" $how "$OUT/rows-$n.bin" "$3" ${ref:+"$ref"} | sed 's/^/  /' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
+}
+both_ways() {  # NAME N: still, and turning there and back
+  record "$1-still" still "$2" || return 1
+  record "$1-pan" pan "$2"; local rc=$?
+  L mouse $I -"$PAN" 0 --steps $((PAN / 4)) >/dev/null; return $rc
+}
+begin() { ready; now_ok; say "== $*, $(date +%T), graphics memory $(memory)"; }
+
+case ${1:-} in
+pre)
+  "$me/step3" pre || exit 1
+  L limits; free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); echo "free graphics memory: ${free:-?} MiB, wanted $NEED"
+  [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) ;;
+launch)
+  person_plays && exit 1
+  free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) || { echo "only ${free:-?} MiB free"; exit 1; }
+  [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
+  rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
+  sed -i 's/^mode = .*/mode = sbs/; s/^frame_gen = .*/frame_gen = 1/' "$OUT/mod/aberrant.ini"
+  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\n' >>"$OUT/mod/aberrant.ini"
+  [[ $(grep -cxE 'mode = sbs|frame_gen = 1|pictures = 1' "$OUT/mod/aberrant.ini") == 3 ]] || { echo "the config isn't as wanted"; exit 1; }
+  "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null
+  "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
+  L down $I; "$me/session" settings || exit 1
+  L edit $I display=1920x1080@240 display.hdr=off sight=off && "$me/step3" make || exit 1
+  "$me/step3" watch "${MINUTES:-35}" && "$me/step3" saves || exit 1
+  ready; person_plays && exit 1
+  launch --mod "$OUT/mod" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  L shot $I "$OUT/launch.png" --settle 2; log | grep -aE 'swapchain|game build|engine:'
+  [[ -n ${DRY:-} ]] || log | grep -q 'frame generation for both eyes available' || { echo "BAD: its hooks aren't in"; exit 1; }
+  echo "into the world, a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
+shot) ready; L shot $I "$OUT/${2:?name}.png" --settle 1 ;;
+key) ready; L key $I "${2:?key}" ;;
+control)
+  begin control; conf '[debug]renderer=fg0' '[debug]only_generated=0' '[stereo]mode=sbs'; sleep 3
+  viewports 0 && look control && both_ways control 0 || bad "without frame generation: the checks don't fit this place, or 3D is wrong here" ;;
+on)
+  n=${2:?how many}; begin "$n generated"; conf "[debug]renderer=fg$n" '[debug]only_generated=0' || bad "the config wasn't read"; sleep 4
+  viewports 1 "$n" && look "on$n" && both_ways "on$n" "$n" || bad "$n generated"; now_ok ;;
+only)
+  begin "generated alone"; conf '[debug]renderer=fg1' '[debug]only_generated=1' || bad "the config wasn't read"; sleep 3
+  viewports 1 1 || bad "generated alone"; look only
+  # One picture per pair: the flag works, and all of them are generated. Two: this Streamline ignores it.
+  if record only-still still 0; then record only-pan pan 0 || bad "generated pictures alone, turning"; L mouse $I -"$PAN" 0 --steps $((PAN / 4)) >/dev/null
+  elif [[ -z ${DRY:-} ]] && python3 -I "$me/pictures_fg.py" still "$OUT/rows-only-still.bin" 1 "$OUT/rows-control-still.bin" >/dev/null; then say "  this Streamline shows the rendered pictures all the same: nothing learned, nothing wrong"
+  else bad "generated pictures alone, still"; fi
+  conf '[debug]only_generated=0'; now_ok ;;
+dynamic)
+  begin dynamic; conf '[debug]renderer=fg6' || bad "the config wasn't read"; sleep 5
+  viewports 3 && look dynamic && both_ways dynamic any || bad dynamic; now_ok ;;
+menu)
+  begin menu; conf '[debug]renderer=fg1'; sleep 3; L key $I Escape; sleep 3; look menu
+  viewports packed || bad "in the menu"
+  L key $I Escape; sleep 3; look after-menu; viewports 1 1 && record after-menu still 1 || bad "after the menu"; now_ok ;;
+twod)
+  begin "3D off and on"; conf '[debug]renderer=fg1' '[stereo]mode=off'; sleep 4; look twod; viewports own || bad "3D off"
+  for i in 1 2 3; do conf '[stereo]mode=off'; sleep 2; conf '[stereo]mode=sbs'; sleep 3; now_ok; done
+  viewports 1 1 && record after-2d still 1 || bad "3D on again"; now_ok ;;
+run)
+  for s in control "on 1" only "on 3" dynamic menu twod; do "$0" $s || exit 1; done
+  conf '[debug]renderer=fg0'; say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png" ;;
+hold)
+  n=${2:?name} s=${3:?seconds}; begin "$n for $s s"; conf '[debug]renderer=fg1'; [[ -n ${DRY:-} ]] || from=$(log | wc -l)
+  [[ -n ${DRY:-} ]] || sleep "$s"; now_ok; look "$n"; [[ -z ${DRY:-} ]] || exit 0
+  log | tail -n +$((from + 1)) >"$OUT/hold-$n.log"; grep -aE 'frame generation:|stereo:|picture: .*BLACK' "$OUT/hold-$n.log" | tail -20
+  ! grep -qaE 'refused it|(LEFT|RIGHT) BLACK after' "$OUT/hold-$n.log" || bad "$n: see above"; say "  $n ok" ;;
+down)
+  "$me/step3" down ;;
+*) sed -n 2,21p "$0"; exit 2 ;;
+esac

@@ -23,6 +23,7 @@
 #   perf-launch, perf    a launch of its own at 3840x2160 with HDR; in the world, camera still: 2D against 3D under the GPU lock
 #   exact-launch         MOD= as it is, nothing added, in an instance made for it (INSTANCE=): 3840x2160 with HDR; says which file runs
 #   burst NAME SECONDS   screenshots one after the other, in the background there; then burst-fetch NAME: the halves' brightness
+#   rays-launch, rays [ROUNDS]   a launch of its own, 3D OFF: what ray tracing and path tracing cost one eye (lab/rays.py); rays-fetch: the table
 #   restore              the instance's display and environment as `make` set them (after full, hdr, perf)
 set -uo pipefail
 OUT=${OUT:-$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)/build/lab/session}
@@ -254,7 +255,24 @@ burst-fetch)
   d=$OUT/burst-${2:?name}; rm -rf "$d"; mkdir -p "$d"
   "${SSH[@]}" "cd $G; while pgrep -f '[b]urst.py $I' >/dev/null; do sleep .3; done; tar -c burst burst.log" </dev/null | tar -x -C "$d" --strip-components=0
   cat "$d/burst.log" ;;
+rays-launch)
+  "$0" unwatch 2>/dev/null; person_plays && exit 1
+  L down $I; "$0" settings 3840x2160 hdr rays || exit 1
+  L edit $I display=3840x2160@240 display.hdr=on sight=on || exit 1
+  modcopy "$OUT/mod-rays" mode=off; printf '\n[debug]\nrenderer = \n' >>"$OUT/mod-rays/aberrant.ini"
+  "$0" make && "$0" watch "${MINUTES:-40}" || exit 1; ready
+  launch --mod "$OUT/mod-rays" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  log | grep -aE 'swapchain|game build|renderer:|engine:'; echo "into the world, stand still, then: $0 rays" ;;
+rays)
+  ready; [[ -n ${DRY:-} ]] || S "grep -qE '^mode *= *off' $R/install/aberrant.ini" || { echo "3D isn't off"; exit 1; }
+  S "mkdir -p $G && cat >$G/rays.py" <"$here/rays.py" || exit 1
+  S "cd $G; rm -rf rays; setsid nohup python3 -I rays.py $I ${2:-3} >rays.log 2>&1 </dev/null &"; echo "follow: ssh $H tail $G/rays.log" ;;
+rays-fetch)
+  d=$OUT/rays; rm -rf "$d"; mkdir -p "$d"
+  "${SSH[@]}" "cd $G && tar -c rays rays.log" </dev/null | tar -x -C "$d" || exit 1; log >"$d/aberrant.log"
+  grep -h '' "$d/rays/state.txt"; python3 -I "$here/rays.py" report "$d/rays" ;;
 restore)
   L down $I; L edit $I display=1920x1080@60 display.hdr=off sight=off env.PROTON_ENABLE_WAYLAND= env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN= ;;
-*) sed -n 2,29p "$0"; exit 2 ;;
+*) sed -n 2,30p "$0"; exit 2 ;;
 esac

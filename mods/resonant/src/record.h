@@ -3,7 +3,7 @@
 #include <string>
 
 // For development: a few rows of every picture that reaches the screen, generated ones included, as a file for lab/pictures_fg.py.
-// [debug] pictures = 1 reads them back (probe.h); record = "COUNT NAME" keeps the next COUNT in <run folder>/rows-NAME.bin.
+// [debug] pictures = 1 reads them back (probe.h); record = "COUNT:NAME" keeps the next COUNT in <run folder>/rows-NAME.bin.
 namespace aberrant {
 
 struct PictureRows {

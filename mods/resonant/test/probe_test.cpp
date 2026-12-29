@@ -97,7 +97,7 @@ int main() {
     };
     said.clear();
     const uint32_t before = g_pictures;
-    if (w == 1920) config("debug.record", "12 test");
+    if (w == 1920) config("debug.record", "12:test");
     show(.5f, .5f, 5), show(0, .5f, 4), show(.5f, 0, 3), show(0, 0, 2), show(.5f, .5f, 3), show(.2f, .5f, 2), show(.5f, .5f, 3);
     Sleep(50), read_pictures();
     printf("%s", said.c_str());

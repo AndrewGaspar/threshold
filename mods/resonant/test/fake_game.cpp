@@ -425,6 +425,13 @@ static void fake_present(void*) {
   if (swapchain_kind == 1) game(0x1d9d5f0);
 }
 
+// "Apply settings" as far as it matters here: the block becomes the renderer's own, and one that doesn't fit is corrected.
+static int applied;
+static void t_apply(uint8_t* self, const uint8_t* block, int force) {
+  applied += force ? 100 : 1;
+  memcpy(self + 0x5b0, block, 0xdc);
+  if (!self[0x634] && *reinterpret_cast<uint32_t*>(self + 0x5fc) > 2) *reinterpret_cast<uint32_t*>(self + 0x5fc) = 2;
+}
 static void build_code() {
   uint8_t* scratch = base + 0x2000000;
   uint8_t* ret = scratch;
@@ -593,6 +600,12 @@ static void build_code() {
   at<uint32_t>(0x6172538) = W, at<uint32_t>(0x617253c) = H;
   at<uint32_t>(0x6172540) = W, at<uint32_t>(0x6172544) = H;
   at<uint32_t>(0x6117cd4) = 2, at<uint32_t>(0x5cd49d0) = 1;
+
+  p = base + 0x30174f0;
+  put(p, "48 8b c4 55 41 56 48 8d a8 98 fe ff ff 48 81 ec 58 02 00 00 e8");
+  rel32(p, thunk(scratch + 0x20 * n++, (void*)t_apply));
+  p += 4;
+  put(p, "48 81 c4 58 02 00 00 41 5e 5d c3");
 
   p = base + 0x30173e0;
   put(p, "40 53 48 83 ec 20 48 8b d9 48 8b 49 48 e8");
@@ -1231,6 +1244,28 @@ int main(int argc, char** argv) {
     Sleep(600);
     frame(w);
     CHECK(calls[2].hud && !calls[3].hud && calls[2].paints == 1);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "live") {  // the game's settings changed for a measurement, with 3D off
+    auto u32 = [](size_t at) -> uint32_t& { return *reinterpret_cast<uint32_t*>(self_obj + at); };
+    u32(0x5fc) = 3, u32(0x604) = 2, u32(0x610) = 3, self_obj[0x634] = 1, u32(0x664) = 2560, u32(0x668) = 1440, u32(0x688) = 77;
+    const std::string ini = "[stereo]\nmode = off\n[debug]\nrenderer = ";
+    write_ini((ini + "\n").c_str());
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    const Opt w = make_options(true, true);
+    frame(w);
+    CHECK(calls.size() == 1 && u32(0x610) == 3 && u32(0x688) == 77);
+    applied = 0;
+    write_ini((ini + "pt0,rr0,render1920x1080\n").c_str()), Sleep(600);
+    CHECK(applied == 0);  // only between two updates
+    frame(w), frame(w);
+    CHECK(applied == 1 && u32(0x610) == 0 && !self_obj[0x634] && u32(0x5fc) == 2 && u32(0x664) == 1920 && u32(0x668) == 1080 && u32(0x604) == 2);
+    write_ini((ini + "direct1\n").c_str()), Sleep(600), frame(w);  // from the launch's settings again, not from the last ones
+    CHECK(applied == 2 && u32(0x610) == 3 && self_obj[0x634] && u32(0x5fc) == 3 && u32(0x664) == 2560 && u32(0x604) == 1 && u32(0x688) == 77);
+    for (const char* bad : {"pt7", "pt", "speed1", "render1920", "pt0,,rr0"}) write_ini((ini + bad + "\n").c_str()), Sleep(600), frame(w);
+    CHECK(applied == 2 && u32(0x610) == 3 && count_of(read_log(), "isn't known: nothing changed") == 5);
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }

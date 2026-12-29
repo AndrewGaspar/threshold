@@ -257,6 +257,27 @@ GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, ga
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
+## What rays cost one eye: the plan (one launch, about 25 minutes, waits for the GO)
+
+Step 1 of raytracing.md. **3D is off throughout**: ray tracing for two eyes hung the card in Control and needs a word of its own. Rehearsed with
+`RAYS=1 lab/rehearse`; the live switch (`src/live.cpp`) has only met the stand-in program.
+
+1. `$P rays-launch`: 3840x2160 with HDR, the person's settings with path tracing and Ray Reconstruction, frame generation off. The guard is on
+   for 40 minutes and ends the run at the first Xid or `NVRM` line, or when the person starts a game.
+2. Into the world (the corridor of `perf`), camera still, `$P rays 3`. It runs on rayblaster by itself, about 20 minutes: once through 23 variants to
+   compile shaders, take a picture and ask the game what is on (`state.txt`), then `bench` under the GPU lock, 3 rounds of 5 s settling and 8 s measuring.
+3. `$P rays-fetch`: the table. Look at the pictures: is it path traced where it says so? Then `$P down`, `$P restore`.
+
+| Variants | |
+|---|---|
+| `none` Q, P | no ray tracing |
+| `refl`, `all`, `pt`, each at Q, B, P, U | DLSS Quality 2560x1440, Balanced 2227x1253, Performance 1920x1080, Ultra Performance 1280x720. `refl`: reflections only. `all`: every ray traced effect at its highest, no path tracing or Ray Reconstruction. `pt`: the person's path tracing (highest) with Ray Reconstruction |
+| `pt1`, `pt2` at P | the lower path tracing settings |
+| `pt` with 2x, 3x, 4x at P and 4x at Q | what frame generation adds per rendered frame |
+| `pt` at Q, P, U, `half` | output 1920x2160: the size one half of the display really has. Whether the game accepts it is part of the test |
+
+One quiet place; fights and open levels will differ. The 4x variants may reach the display's 240 pictures a second.
+
 ## The package's exact files, on a new instance (2026-12-29, 15:45:06 to 15:49:38): passed, but no picture of a fade
 
 `mod-dbebe92` (dxgi.dll 92e3e67f738e, aberrant.ini 06f28444f8d6, compared in the game's folder), 3D turned on by a config change. No Xid, no

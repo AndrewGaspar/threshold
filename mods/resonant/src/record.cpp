@@ -66,7 +66,7 @@ void record_register() {
     if (id != "debug.record") return;
     unsigned n = 0;
     char name[33] = {};
-    if (sscanf(v.c_str(), "%u %32[a-z0-9-]", &n, name) != 2 || !n) return;
+    if (sscanf(v.c_str(), "%u%*[ :]%32[a-z0-9-]", &n, name) != 2 || !n) return;
     std::lock_guard lk(g_mu);
     g_now = std::make_unique<Recording>();
     g_now->name = name;
