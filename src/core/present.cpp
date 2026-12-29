@@ -61,6 +61,19 @@ std::vector<PresentFilterFn> g_filters;
 std::atomic<unsigned> g_width_scale{1};
 std::vector<std::pair<IDXGISwapChain*, unsigned>> g_scaled;  // swapchains created with a scale
 
+// The hooks keep one set of original functions, so they serve one class of factory and one of
+// swapchain: the system dxgi's. Another class (Streamline's wrapper around ours, in games that use it)
+// would overwrite the originals and could make the hooks call themselves; it is left alone, and its
+// calls still reach the hooked object underneath.
+std::atomic<void*> g_factory_vt{nullptr}, g_swapchain_vt{nullptr};
+bool first_class(std::atomic<void*>& known, IUnknown* obj, const char* what) {
+  void* vt = *reinterpret_cast<void**>(obj);
+  void* none = nullptr;
+  if (known.compare_exchange_strong(none, vt) || none == vt) return true;
+  TH_LOG("%s %p is of another class (vtable %p, hooked %p): not hooked", what, (void*)obj, vt, none);
+  return false;
+}
+
 unsigned scale_of(IDXGISwapChain* sc) {
   std::lock_guard lk(g_mu);
   for (auto& [s, k] : g_scaled)
@@ -265,6 +278,7 @@ HRESULT STDMETHODCALLTYPE hk_GetDesc1(IDXGISwapChain1* sc, DXGI_SWAP_CHAIN_DESC1
 }
 
 void hook_swapchain(IDXGISwapChain* sc) {
+  if (!first_class(g_swapchain_vt, sc, "swapchain")) return;
   o_Present = reinterpret_cast<Present_t>(hook_vtable(sc, kSwapPresent, (void*)hk_Present));
   o_ResizeBuffers =
       reinterpret_cast<ResizeBuffers_t>(hook_vtable(sc, kSwapResizeBuffers, (void*)hk_ResizeBuffers));
@@ -372,7 +386,7 @@ void present_before_resize(std::function<void(IDXGISwapChain*)> fn) {
 }
 
 void present_hook_factory(IDXGIFactory* factory) {
-  if (!factory) return;
+  if (!factory || !first_class(g_factory_vt, factory, "factory")) return;
   o_CreateSwapChain = reinterpret_cast<CreateSwapChain_t>(
       hook_vtable(factory, kFactoryCreateSwapChain, (void*)hk_CreateSwapChain));
   IDXGIFactory2* f2 = nullptr;
