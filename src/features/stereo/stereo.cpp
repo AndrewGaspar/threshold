@@ -38,6 +38,7 @@
 #include "core/present.h"
 #include "core/quiver.h"
 #include "features/fg/fg.h"
+#include "features/stereo/comfort.h"
 #include "features/stereo/engine.h"
 #include "features/stereo/eyestate.h"
 #include "features/stereo/gpu.h"
@@ -57,12 +58,14 @@ struct Params {
   bool swap = false;
   bool hud_both = true;       // draw the HUD into each half (else the left half only)
   int conv_shift = 1;         // full sbs convergence: 1 = shift the finished eye images, 0 = projection
+  double max_crossed = 3.0;   // % of the image width: the close-up limit (comfort.h), 0 = off
 };
 std::mutex g_pmu;
 Params g_p;
 std::atomic<bool> g_packed{false};   // the output is side by side
 std::atomic<int> g_pack{0};          // 0 none, 1 full/sbs (2W swapchain, eyes 1:1), 2 hsbs (W, squeezed)
 std::atomic<bool> g_disabled{false};  // a start-up condition switched stereo off (signatures)
+const bool* g_dlss_on = nullptr;      // rend::RenderOptions::DLSSEnabled (export)
 bool g_fg_linked = false;             // frame generation evaluates per eye (fg_stereo_link, start-up)
 
 Params params() {
@@ -964,6 +967,99 @@ void make_eye_view(const void* src, ViewBuf& dst, double off, double conv_ndc) {
   }
 }
 
+// Jitter against convergence (engine.h kRvaUpscaleDepth): the engine reads its jitter back out of the
+// projection's [2][0], where convergence in the projection sits too. Left in, the upscaled depth is
+// shifted by the convergence, the other way in each eye, and with it everything that reads that depth:
+// the edges of the depth of field's blur, the motion blur's depth. While an eye renders, g_eye_ndc is that
+// eye's convergence term; the two places that take the jitter get it without the term.
+double g_eye_ndc = 0;                          // renderer thread
+std::atomic<bool> g_depth_dejitter{true};      // stereo.depth_dejitter (dev, live): 0 = the fault
+std::atomic<uint64_t> g_n_dejitter{0}, g_n_dejitter_odd{0};
+using UpscaleDepth_t = void(__fastcall*)(void** cap, void* data);
+UpscaleDepth_t o_upscaleDepth;
+void __fastcall hk_upscaleDepth(void** cap, void* data) {
+  double ndc = g_eye_ndc;
+  if (ndc == 0 || !g_depth_dejitter.load(std::memory_order_relaxed)) return o_upscaleDepth(cap, data);
+  void* jview = cap[1];
+  if (!jview || jview == cap[2] || std::fabs(at<double>(jview, kViewClip20) - ndc) > 0.05) {
+    g_n_dejitter_odd++;  // not the view it should be (the jitter is a few thousandths)
+    return o_upscaleDepth(cap, data);
+  }
+  double keep = at<double>(jview, kViewClip20);
+  at<double>(jview, kViewClip20) = keep - ndc;
+  o_upscaleDepth(cap, data);
+  at<double>(jview, kViewClip20) = keep;
+  g_n_dejitter++;
+}
+using BuildGraph_t = void(__fastcall*)(void* r, void* view, void* jview, void* a4, void* a5, void* a6);
+BuildGraph_t o_buildGraph;
+using SetProvider_t = void(__cdecl*)(int id, const void* data, const char* name);
+SetProvider_t g_setProvider;
+void __fastcall hk_buildGraph(void* r, void* view, void* jview, void* a4, void* a5, void* a6) {
+  if (g_eye_ndc != 0 && g_depth_dejitter.load(std::memory_order_relaxed)) {
+    float* v = &rglob<float>(kRvaDejitterVal);
+    v[0] -= float(g_eye_ndc * 0.5);
+    g_setProvider(rglob<int>(kRvaDejitterId), v, nullptr);
+  }
+  o_buildGraph(r, view, jview, a4, a5, a6);
+}
+void dejitter_start() {
+  void* ud = reinterpret_cast<void*>(g_rimg.at(kRvaUpscaleDepth));
+  void* bg = reinterpret_cast<void*>(g_rimg.at(kRvaBuildGraph));
+  g_setProvider = reinterpret_cast<SetProvider_t>(module_export(kD3D, kExpSetProviderData, "stereo"));
+  if (!g_setProvider || !sig_match(ud, kSigUpscaleDepth) || !sig_match(bg, kSigBuildGraph) ||
+      !hook_fn(ud, (void*)hk_upscaleDepth, (void**)&o_upscaleDepth, "TAA and Upscale Depth pass (stereo: depth per eye)") ||
+      !hook_fn(bg, (void*)hk_buildGraph, (void**)&o_buildGraph, "render graph build (stereo: dejitter per eye)"))
+    TH_LOG("stereo: depth upscale not matched: depth of field edges shifted in each eye with frame generation");
+}
+
+// The close-up limit (comfort.h): the separation this frame renders with. The near depth comes from
+// rows of the left eye's linear depth, requested at Present (comfort_present) and read when the
+// GPU is done with them, usually one or two frames later.
+stereo_comfort::Limiter g_limit;
+constexpr int kDepthRows = 18, kDepthStep = 32;  // 18 x 60 samples at 1920x1080
+constexpr double kNearFraction = 0.05;           // near over 5 % of the image
+uint64_t g_depth_want = 0;                       // the pair whose depth Present reads (0: none)
+std::atomic<uint64_t> g_n_depth_read{0}, g_n_depth_miss{0}, g_n_limited{0};
+uint64_t g_depth_lag = 0;
+double limited_separation(const Params& p, const void* view, uint64_t id) {
+  static LARGE_INTEGER freq{}, last{};
+  LARGE_INTEGER now;
+  if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&now);
+  const double* c = reinterpret_cast<const double*>(static_cast<const uint8_t*>(view) + kMViewToClip);
+  const double* m = reinterpret_cast<const double*>(static_cast<const uint8_t*>(view) + kMViewToWorld);
+  stereo_comfort::Frame f;
+  f.id = id;
+  f.dt = last.QuadPart ? double(now.QuadPart - last.QuadPart) / double(freq.QuadPart) : 0;
+  last = now;
+  f.separation = p.separation_mm / 1000.0;
+  f.screen = p.convergence_m;
+  f.m00 = c[0] > 0.05 && c[0] < 50 ? c[0] : 0;
+  for (int k = 0; k < 3; k++) f.pos[k] = m[9 + k];
+  f.cut = rglob<uint8_t>(kRvaCameraCut) != 0;
+  g_limit.s.max_crossed = p.max_crossed / 100.0;
+  if (p.max_crossed > 0) {
+    static std::vector<float> z;
+    uint64_t tag = 0;
+    if (gpu_rows_result(z, kDepthStep, &tag)) {
+      g_limit.measured(tag, stereo_comfort::near_depth(z, kNearFraction));
+      g_n_depth_read++;
+      g_depth_lag = id - tag;
+    }
+    g_depth_want = id;
+  }
+  double e = g_limit.update(f);
+  if (e < f.separation) g_n_limited++;
+  return e;
+}
+void comfort_present() {
+  if (!g_depth_want) return;
+  void* d = eyestate_linear_depth();
+  if (!d || !gpu_rows_request(d, kDepthRows, g_depth_want)) g_n_depth_miss++;
+  g_depth_want = 0;
+}
+
 double conv_ndc_for(const Params& p, const void* view, double off) {
   if (off == 0 || p.convergence_m <= 0) return 0;
   const double* c = reinterpret_cast<const double*>(static_cast<const uint8_t*>(view) + kMViewToClip);
@@ -987,10 +1083,12 @@ void render_eye(void* r, const void* view, void* a3, void* a4, void* a5, const P
   make_eye_view(view, v, off, ndc);
   g_eye_now = eye;
   g_eye_off_m = float(off);
+  g_eye_ndc = ndc;
   eyestate_enter(r, pair_eye);
   o_renderWorld(r, v.b, a3, a4, a5);
   eyestate_leave(r, pair_eye);
   g_eye_now = 0;
+  g_eye_ndc = 0;
   g_eye_off_m = 0.f;
   g_n_biased++;
 }
@@ -1042,7 +1140,13 @@ void __fastcall hk_renderWorld(void* r, const void* view, void* a3, void* a4, vo
   // undo a projection shift; Torchbearer measured that), else in the projection.
   // With frame generation the projection (its per-eye DLSS-G features are sized to the eye; an image
   // shift would re-size them whenever the game's zoom moves the shift; measured equal, docs/stereo.md).
-  bool shift_conv = p.conv_shift != 0 && !g_fg_linked;
+  // Without DLSS there is nothing to generate from, and the game's TAA takes its jitter from the projection
+  // like the depth upscale (static, renderer+0x146a20): the image shift again.
+  bool shift_conv = p.conv_shift != 0 && !(g_fg_linked && (!g_dlss_on || *g_dlss_on));
+  // Close-ups: everything below (both eyes, convergence, the UI) uses the limited separation. The
+  // previous cameras (eyestate) stay the ones the previous images were rendered with, so motion vectors
+  // describe a change of separation as what it does to the image.
+  p.separation_mm = limited_separation(p, view, g_pair_seq + 1) * 1000.0;
   g_shift[0] = g_shift[1] = 0;
   if (shift_conv && p.convergence_m > 0) {
     double ndc = std::fabs(conv_ndc_for(p, view, p.separation_mm / 1000.0));
@@ -1310,6 +1414,7 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
       g_shots_left--;
     }
   }
+  if (gpu_ready()) comfort_present();
   g_pair = false;
   g_composed = false;
   g_end_composed = false;
@@ -1391,7 +1496,20 @@ std::string status_json() {
            (unsigned long long)present_frame(), hypr_display_stereo(), gpu_status().c_str(),
            eyestate_status().c_str(), window_status().c_str(), (unsigned long long)g_n_pause_sbs.load(),
            ui_status().c_str());
-  return b;
+  char cb[512];
+  snprintf(cb, sizeof cb,
+           ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
+           "\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
+           "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu}}",
+           p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
+           g_limit.requested_disparity() * 100, g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
+           (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_depth_read.load(),
+           (unsigned long long)g_n_depth_miss.load(), (unsigned long long)g_depth_lag,
+           o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
+           (unsigned long long)g_n_dejitter_odd.load());
+  std::string s = b;
+  if (!s.empty() && s.back() == '}') s.pop_back(), s += cb;
+  return s;
 }
 
 bool g_hooked = false;
@@ -1523,6 +1641,10 @@ void stereo_register() {
       g_p.separation_mm = atof(v.c_str());
     } else if (id == "stereo.convergence") {
       g_p.convergence_m = atof(v.c_str());
+    } else if (id == "stereo.max_crossed") {
+      g_p.max_crossed = v.empty() ? Params().max_crossed : atof(v.c_str());
+    } else if (id == "stereo.depth_dejitter") {
+      g_depth_dejitter = !(v == "0" || v == "false" || v == "off");
     } else if (id == "stereo.swap_eyes") {
       g_p.swap = truthy(v);
     } else if (id == "stereo.hud_both") {
@@ -1667,6 +1789,8 @@ void stereo_start() {
     return;
   }
   eyestate_start(g_rimg);
+  dejitter_start();
+  g_dlss_on = reinterpret_cast<const bool*>(module_export(kRenderer, kExpDLSSEnabled, "stereo"));
   if (g_pack.load() != 0) {
     UiEngine ue;
     ue.copy_region = g_copy_region;

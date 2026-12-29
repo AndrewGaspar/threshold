@@ -343,7 +343,7 @@ void right_release() {
 // eye's own texture before its render), i.e. shared content with per-eye ownership. For bisecting
 // which persisted input a cross-eye artefact comes from.
 std::atomic<int> g_graph_cross{0};
-constexpr uint64_t kHashLinearDepthCopy = 0xca970354dafdca24ull, kHashColorCopy2 = 0x25e4aa95ba15746cull;
+constexpr uint64_t kHashColorCopy2 = 0x25e4aa95ba15746cull;
 using CopyRegion_t = void(__cdecl*)(void* dst, int, int, const int*, void* src, int, int, const int*, const int*);
 CopyRegion_t g_copy_region;
 void* graph_find(const uint8_t* hdr, uint64_t hash) {
@@ -612,6 +612,21 @@ std::string eyestate_status() {
 }
 
 void eyestate_probe(int n) { g_probe = n; }
+
+void* eyestate_linear_depth() {
+  if (!g_data_ok || g_rs_in) return nullptr;
+  const uint8_t* hdr = reinterpret_cast<const uint8_t*>(g_rimg.at(kRvaGraphPrev));
+  auto* data = *reinterpret_cast<uint8_t* const*>(hdr);
+  uint32_t n = *reinterpret_cast<const uint32_t*>(hdr + 8);
+  for (uint32_t i = 0; i < n && data && i < 64; i++) {
+    uint8_t* e = data + size_t(i) * kGraphEntry;
+    if (*reinterpret_cast<uint64_t*>(e) == kHashLinearDepthCopy && *reinterpret_cast<int*>(e + kGraphEntryType) == 0) {
+      void* t = *reinterpret_cast<void**>(e + kGraphEntryRes);
+      return t ? gpu_native(t) : nullptr;
+    }
+  }
+  return nullptr;
+}
 
 namespace {
 std::string graph_json(const uint8_t* hdr) {
