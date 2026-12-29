@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Reads the lab session's screenshots (half side-by-side). Needs numpy and Pillow.
+
+glint DIR [WxH+X+Y]   Does a difference between the halves follow the eye's camera or the order of the calls?
+                      DIR holds normal-*, swap-*, zero-* and, if made, fzero-*; the crop is in one half's pixels
+rate DIR WxH+X+Y      How fast does an effect run in 3D? DIR holds off-*, d-*, e-* with their times in times.txt;
+                      the crop is in full-width pixels of the picture with 3D off
+selftest              both on made-up pictures
+"""
+import glob, os, re, sys, tempfile
+import numpy as np
+from PIL import Image
+
+
+def light(path):  # linear light, as means over it should be
+    v = np.asarray(Image.open(path).convert("L"), dtype=float) / 255
+    return np.where(v <= .04045, v / 12.92, ((v + .055) / 1.055) ** 2.4)
+
+
+def crop_of(text):
+    w, h, x, y = map(int, re.fullmatch(r"(\d+)x(\d+)\+(\d+)\+(\d+)", text).groups())
+    return x, y, w, h
+
+
+def tiles(a, n=60):
+    h, w = a.shape[0] // n * n, a.shape[1] // n * n
+    return a[:h, :w].reshape(h // n, n, w // n, n).mean((1, 3))
+
+
+def halves(d, name):  # per picture: left minus right, by tile, without the overall difference (exposure)
+    out, left, right = [], [], []
+    for p in sorted(glob.glob(os.path.join(d, name + "-*.png"))):
+        a = light(p)
+        w = a.shape[1] // 2
+        l, r = a[:, :w], a[:, w:2 * w]
+        left.append(l), right.append(r)
+        t = tiles(l) - tiles(r)
+        out.append(t - np.median(t))
+    return np.array(out), left, right
+
+
+def glint(d, crop=None):
+    sets = {n: halves(d, n) for n in ("normal", "swap", "zero", "fzero")}
+    sets = {n: s for n, s in sets.items() if len(s[0])}
+    for n in ("normal", "swap", "zero"):
+        if n not in sets or len(sets[n][0]) < 2:
+            sys.exit(f"needs two or more {n}-*.png")
+    noise = max(3 * np.median([s[0].std(0).mean() for s in sets.values()]), .002)
+    if crop is None:  # where the halves differ most
+        t = sets["normal"][0].mean(0)
+        y, x = np.unravel_index(np.abs(t).argmax(), t.shape)
+        crop = (x * 60, y * 60, 60, 60)
+        print("largest difference at 60x60+%d+%d" % (x * 60, y * 60))
+    x, y, w, h = crop
+    v = {}
+    for n, (t, left, right) in sets.items():
+        # The same difference in every picture, or noise? Means over the crop, with the pictures' own scatter.
+        each = [l[y:y + h, x:x + w].mean() - r[y:y + h, x:x + w].mean() - np.median(tiles(l) - tiles(r)) for l, r in zip(left, right)]
+        v[n] = np.mean(each)
+        far = np.abs(t.mean(0)) > noise
+        print(f"{n:7s} left - right in the crop {v[n]:+.4f} (scatter {np.std(each):.4f}); tiles over the noise ({noise:.4f}): {far.sum()} of {far.size}")
+    a, s, z = v["normal"], v["swap"], v["zero"]
+    if abs(a) < noise:
+        r = "no difference here now: nothing to explain"
+    elif abs(z) > .5 * abs(a) and a * z > 0:
+        r = "ORDER: it stays with both eyes at the same place: a history or a once-per-update thing is shared"
+    elif abs(z) < max(noise, .25 * abs(a)) and a * s < 0 and abs(s) > .5 * abs(a):
+        r = "VIEW: it changes sides with the cameras and is gone when they are the same: a glint, not a fault"
+    elif abs(z) < max(noise, .25 * abs(a)) and a * s > 0:
+        r = "UNCLEAR: gone with equal cameras, yet it stays on its side when they are swapped: a history that only shows with parallax"
+    else:
+        r = "UNCLEAR: mixed; repeat it, and look at the pictures"
+    print(r)
+    if "fzero" in v and abs(z) >= noise:
+        print("with stage f: " + ("gone: one of the histories f splits" if abs(v["fzero"]) < .5 * abs(z) else "still there: none of the histories f splits"))
+    return r.split(":")[0]
+
+
+def curve(shots, times):  # mean picture difference against the time between two shots
+    dt, dd = [], []
+    for i in range(len(shots)):
+        for j in range(i + 1, len(shots)):
+            dt.append(times[j] - times[i]), dd.append(np.sqrt(((shots[i] - shots[j]) ** 2).mean()))
+    return np.array(dt), np.array(dd)
+
+
+def rate(d, crop):
+    x, y, w, h = crop
+    when = dict((k, float(v)) for k, v in (l.split() for l in open(os.path.join(d, "times.txt"))))
+    series = {}
+    for n in ("off", "d", "e"):
+        ps = sorted(glob.glob(os.path.join(d, n + "-*.png")), key=lambda p: when[os.path.basename(p)])
+        ts = [when[os.path.basename(p)] for p in ps]
+        pics = [light(p) for p in ps]
+        W = pics[0].shape[1]
+        if n == "off":
+            series["off"] = [np.asarray(Image.fromarray(p[y:y + h, x:x + w]).resize((max(w // 2, 1), h))) for p in pics], ts
+        else:
+            for side, o in (("left", 0), ("right", W // 2)):
+                series[f"{n} {side}"] = [p[y:y + h, o + x // 2:o + x // 2 + max(w // 2, 1)] for p in pics], ts
+    bdt, bdd = curve(*series["off"])
+    order = np.argsort(bdt)
+    # the reference curve, smoothed over neighbours in time
+    k = max(len(bdt) // 12, 1)
+    rt = np.convolve(bdt[order], np.ones(k) / k, "valid")
+    rd = np.convolve(bdd[order], np.ones(k) / k, "valid")
+    print(f"3D off: {len(series['off'][0])} shots, differences {rd.min():.4f} to {rd.max():.4f}")
+    if rd.max() < 1.5 * rd.min() + .002:
+        print("CAN'T TELL: the crop changes no more over seconds than between neighbouring shots. A slower or larger effect is needed")
+        return None
+    out = {}
+    speeds = np.geomspace(.33, 3, 45)
+    for n, s in series.items():
+        if n == "off":
+            continue
+        t, dd = curve(*s)
+        err = []
+        for v in speeds:
+            ok = (t * v >= rt[0]) & (t * v <= rt[-1])
+            err.append(np.sqrt(((np.interp(t[ok] * v, rt, rd) - dd[ok]) ** 2).mean()) if ok.sum() > 10 else np.inf)
+        best = speeds[int(np.argmin(err))]
+        out[n] = best
+        print(f"{n:8s} looks {best:.2f} times as fast (misfit {min(err):.4f}, {np.interp(1, speeds, err):.4f} at 1, {np.interp(2, speeds, err):.4f} at 2)")
+    return out
+
+
+def selftest():
+    rng = np.random.default_rng(1)
+
+    def save(p, a):
+        a = np.clip(a, 0, 1)
+        a = np.where(a <= .0031308, a * 12.92, 1.055 * a ** (1 / 2.4) - .055)
+        Image.fromarray((a * 255 + .5).astype("uint8")).save(p)
+
+    base = .2 + .05 * rng.random((1080, 960))
+    for kind, want in (("view", "VIEW"), ("order", "ORDER"), ("none", "no difference here now")):
+        with tempfile.TemporaryDirectory() as d:
+            for n in ("normal", "swap", "zero"):
+                for i in range(4):
+                    l, r = (base + .01 * rng.standard_normal(base.shape) for _ in "lr")
+                    if kind == "order":
+                        l[600:720, 300:420] += .2
+                    if kind == "view" and n != "zero":
+                        (l if n == "normal" else r)[600:720, 300:420] += .2
+                    save(f"{d}/{n}-{i}.png", np.hstack([l, r]))
+            assert glint(d) == want, kind
+    with tempfile.TemporaryDirectory() as d, open(d + "/times.txt", "w") as f:
+        yy, xx = np.mgrid[0:200, 0:400]
+        look = lambda t: .4 + .3 * np.sin(xx / 25 + t * .8)  # drifts slowly
+        for n, (vl, vr) in {"off": (1, 1), "d": (1, 1), "e": (2, 2)}.items():
+            t = 50 * rng.random()
+            for i in range(24):
+                t += .35 + .1 * rng.random()
+                a = look(t) if n == "off" else np.hstack([look(t * vl)[:, ::2], look(t * vr)[:, ::2]])
+                save(f"{d}/{n}-{i:02d}.png", a + .01 * rng.standard_normal(a.shape))
+                f.write(f"{n}-{i:02d}.png {t}\n")
+        f.flush()
+        v = rate(d, (0, 0, 400, 200))
+        assert .85 < v["d left"] < 1.15 and 1.7 < v["e left"] < 2.3 and 1.7 < v["e right"] < 2.3
+    print("selftest passed")
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] == ["selftest"]:
+        selftest()
+    elif a[:1] == ["glint"] and len(a) in (2, 3):
+        glint(a[1], crop_of(a[2]) if len(a) == 3 else None)
+    elif a[:1] == ["rate"] and len(a) == 3:
+        rate(a[1], crop_of(a[2]))
+    else:
+        sys.exit(__doc__)

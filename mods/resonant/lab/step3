@@ -12,27 +12,7 @@
 #   down    stop, fetch the log, down
 # Screenshots and logs go to build/lab/step3 (never into the repo).
 set -uo pipefail
-I=${INSTANCE:-aberrant} H=rayblaster
-here=$(cd "$(dirname "$0")" && pwd) W=$(cd "$here/../../.." && pwd)
-export QUIVER_SOURCE=agent:aberrant QUIVER_LAB_OWNER=claude:aberrant
-OUT=$W/build/lab/step3; mkdir -p "$OUT"
-R="Games/quiver-lab/instances/$I" INI='install:aberrant.ini:[stereo]'
-run() { echo "+ $*" >&2; [[ -n ${DRY:-} ]] || "$@"; }
-L() { run quiver --machine $H lab "$@"; }
-S() { run ssh -o BatchMode=yes -o ConnectTimeout=5 $H "$@"; }
-person_plays() { quiver --machine $H lab host --json | python3 -I -c '
-import json,sys
-u=[g["program"] for g in json.load(sys.stdin)["host"].get("gpu_users",[]) if g["owner"]=="host" and g["program"].lower().endswith(".exe")]
-print(" ".join(u)); sys.exit(0 if u else 1)'; }
-log() { S "cat \$(ls -td $R/lab/runs/r*/ | head -1)aberrant.log"; }
-kernel() { ssh -o BatchMode=yes -o ConnectTimeout=5 $H "journalctl -k --since @$1 --no-pager | grep -E 'NVRM|Xid' | head -5"; }
-abort() { echo "ABORT $(date +%T): $*" | tee -a "$OUT/ABORT"; log >"$OUT/abort.log" 2>/dev/null; L down $I; exit 1; }
-ready() { [[ ! -f $OUT/ABORT ]] || { cat "$OUT/ABORT"; exit 1; }; }
-stalls() { log 2>/dev/null | grep -c 'stall: no present'; }
-expected_stalls() { cat "$OUT/stalls" 2>/dev/null || echo 0; }
-
-# Difference of two pictures or crops, 0 to 1.
-diff_of() { magick "$1" "$2" -metric RMSE -compare -format '%[distortion]' info: 2>/dev/null; }
+. "$(dirname "$(readlink -f "$0")")/common.sh"
 halves() {  # FILE: difference of its halves, and of each half and the squeezed start picture (left part: HUD and moving prop are elsewhere)
   local t; t=$(mktemp -d)
   magick "$1" -crop 960x1080+0+0 +repage "$t/l.png"; magick "$1" -crop 960x1080+960+0 +repage "$t/r.png"
@@ -96,7 +76,7 @@ toggle() {  # STAGE: 3D off for 4 s and on for 4 s, five times: the game must go
 try() {
   local s=$1 o=$OUT/$1 l r a b
   ready
-  L set $I "${INI}mode=sbs" "${INI}stage=$s" --wait || bad "$s" "the config wasn't read"
+  conf '[stereo]mode=sbs' "[stereo]stage=$s" || bad "$s" "the config wasn't read"
   sleep 4
   [[ -z ${DRY:-} ]] || return 0
   L call $I stereo >"$o.before.json" && L call $I calls >"$o.calls0.json" && sleep 3 && L call $I stereo >"$o.after.json" && L call $I calls >"$o.calls.json" ||
@@ -154,8 +134,8 @@ watch)
 launch)
   ready; person_plays && exit 1
   L edit $I net=quiver-only
-  L launch $I --wait frame --timeout 120 || { log | tail -30; exit 1; }
-  L set $I "${INI}mode=off" 'install:aberrant.ini:[trace]enabled=1' --wait
+  L launch $I ${MOD:+--mod "$MOD"} --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  conf '[stereo]mode=off' '[trace]enabled=1'
   L shot $I "$OUT/launch.png" --settle 2; log | head -30
   S "grep -hE 'm_eRT|m_ePT|DLSSRR|FGMode|SSAAMethod|OutputRes' $R/prefix/drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant/renderer.ini" ;;
 shot) ready; L shot $I "$OUT/${2:?name}.png" --settle 1 ;;
@@ -172,7 +152,7 @@ walk)
   "$0" off ;;
 try) try "${2:?stage}" ;;
 off)
-  ready; L set $I "${INI}mode=off" --wait; L shot $I "$OUT/off.png" --settle 2
+  ready; conf '[stereo]mode=off'; L shot $I "$OUT/off.png" --settle 2
   echo "off against the start: $(diff_of "$OUT/start.png" "$OUT/off.png")"; log | grep -E 'stereo: (no 3D|the second|a present)|stall:' ;;
 down)
   log >"$OUT/final.log"; L kill $I; L down $I
