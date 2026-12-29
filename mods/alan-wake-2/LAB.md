@@ -532,6 +532,19 @@ But the HUD call runs once and draws on the shown eye's picture; up to 0.1.6 we 
 - `slot strips NAME SECONDS` records 8 lines of every presented frame for up to 30 s and `lab/halves` names each frame with one black half [offline tests only].
 - The HUD call's other single step (0x21c1b90 on `RI+0x1c0`) draws nothing: it calls 0x21c18f0, the video streamer's "next pictures" that we already hook, for location 2, the HUD's videos. The pictures go to textures that both eyes use [static]. Launch G looks at a video in both halves all the same.
 
+## Results: launch G, two parts cut short, 2026-12-29 15:50-15:55 and 16:09-16:15 [live]: the fade is still open
+
+a366e72 (0.1.7), GE-Proton11-12-hypxr-aw2 on ntsync, hsbs, f. r1 was taken down on request; r2 by the guard, 1.2 s after the person started a game. No fault, no Xid. First runs of the strip recorder in the game: it works.
+
+| Recorded (`lab/halves`) | Result |
+|---|---|
+| the first save's opening video, 8 s | the same picture in both halves, 480 of 480 frames |
+| video to the scene, twice, 30 s each | two views from the cut on; never one half black or much darker |
+| the whole scene and its cut to play, then 30 s of play (3,513 frames with two views) | the same. **The game shows no black at this cut**, so it can't test the fade's fix |
+
+**The fix in 0.1.7 hasn't met a fade yet**, nor has the fault in 0.1.6 been seen. Next time straight to places that should have one [not known]: the start of play after a load (Load, the station save), being killed, a change of place in the station save. A test counts only if frames darken in both halves while there are two views.
+Not reached: fight, conversation.
+
 ## The next launches, planned 2026-12-29 [not run]
 
 **First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.
