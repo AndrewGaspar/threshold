@@ -1,0 +1,169 @@
+# Overlap: first lab runs
+
+Written 2026-12-28, before any run. Nothing here has been tried in the game: "expect" lines come from the code of this branch and from static
+analysis ([feasibility note](../../games/alan-wake-2/feasibility.md)). The log's start-up lines were seen in a small test program under Wine.
+**Don't launch until the coordinator clears it. The person's play comes first.**
+
+## 0. Rules for these runs
+
+- **Stop at the first GPU fault.** Before each launch note the time (`date '+%F %T'`), and after each step below run on the lab machine
+  (`tools/lab/rb bash -c '…'`): `journalctl -k --since '<that time>' | grep -iE 'NVRM|Xid'`. On an Xid, a device-lost message in `game.log`, `stall: no present` in `overlap.log`
+  that doesn't clear in 30 s, or a frozen picture: `quiver … lab kill overlap`, save the logs, end the session and report. Don't relaunch to see if it happens again.
+- **Legal prompts are the person's.** If a licence, privacy, health-data or terms screen shows up, take a screenshot, stop and report. Press nothing on it.
+  The same goes for a sign-in.
+- One instance in the world at a time. Use our own instance `overlap`; leave `aw2-ge1119` and everybody else's alone.
+- Look at a screenshot before every key press in the menus.
+- Ray tracing, path tracing, Ray Reconstruction and frame generation stay off for all of steps 1 and 2.
+
+```sh
+export QUIVER_SOURCE=agent:overlap
+Q="quiver --machine rayblaster lab"
+```
+
+## 1. Set up (once, no launch)
+
+```sh
+scripts/build alan-wake-2 -j6                      # build/alan-wake-2/mod
+$Q host                                            # is a game of the person's running? how much VRAM is free (want 12 GB)?
+$Q list
+$Q create epic:dc9d2e595d0e4650b35d659f90d41059 --name overlap --display 1920x1080@60 --proton GE-Proton11-12-hypxr-aw2
+$Q edit overlap mod_dir=$PWD/build/alan-wake-2/mod dll.dxgi=n,b env.VKD3D_DEBUG=info \
+   reload_pattern='config reloaded' log_file=run:overlap.log
+$Q show overlap                                    # expect: proton = "GE-Proton11-12-hypxr-aw2", net quiver-only
+$Q up overlap
+```
+
+**Settings.** The game reads `renderer.ini` (JSON) at start. Edit the instance's clone through `lab exec` only (inside the container the clone is mounted at the
+original's path; over plain SSH the same path is the person's own prefix):
+
+```sh
+cat > /tmp/overlap-settings.sh <<'S'
+f="$1/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini"
+cp "$f" "$f.before-overlap"
+set_() { sed -i -E "s/(\"$1\": )[^,]*(,?)\$/\1$2\2/" "$f"; }
+for k in m_ePTQuality m_ePTDenoisingQuality m_eRTReflectionQuality m_eRTTransparentQuality m_eRTIndirectDiffuseQuality m_eRTReSTIRQuality \
+         m_eRTDirectLightDenoisingQuality m_eRTDebrisQuality m_eDLSSFGMode m_eFSRFGMode m_eMotionBlur; do set_ $k 0; done
+for k in m_DLSSRR m_bFilmGrain m_bLensDistortion m_bVignette m_bDepthOfField; do set_ $k false; done
+set_ m_iOutputResolutionX 1920; set_ m_iOutputResolutionY 1080; set_ m_iRenderResolutionX 1280; set_ m_iRenderResolutionY 720
+grep -E 'PT|RT|FG|DLSSRR|Resolution[XY]|Grain|Distortion|Blur|OfField' "$f"
+S
+P=$($Q show overlap | sed -n 's/^prefix = "\(.*\)"/\1/p' | head -1); echo "$P"
+# If --machine mangles the quoting, copy the script into the instance's run folder and run it from there.
+$Q exec overlap -- bash -c "$(cat /tmp/overlap-settings.sh)" x "$P"
+```
+
+*Expect* every PT, RT, FG and RR value 0 or false. The key names are from the laptop's `renderer.ini` (read there); that 0 means off is confirmed by run 1's `flags=` line, not before.
+
+**Is the right Proton in use?** Stock GE-Proton11-12 hangs the GPU in this game by itself (Xid 109/13), which would look like our fault. Two checks:
+
+```sh
+$Q exec overlap -- sha256sum "$P/drive_c/windows/system32/d3d12core.dll"      # after the first launch
+#   e93902bd04233670a19659f0e3dc0b5733084706aed2851fe883452ba8f875ae   right (vkd3d-proton 623c11ae)
+#   9cc2ab2c367e17923c0b9401c399b0514f1182f65bafed63485525a74776a251   stock: stop
+grep -h 'vkd3d-proton - build' "$($Q logs overlap | grep -oE '/[^ ]*' | head -1)"/game.log       # expect 623c11ae…
+```
+
+## 2. Run 0: mod in, everything off
+
+```sh
+$Q launch overlap --wait frame && $Q shot overlap --settle 3
+$Q logs overlap
+```
+
+Expect in `overlap.log`:
+
+```
+overlap 0.1.0 (built …), game image … size 0x3e6c000
+overlap: exe version …, timestamp 0x6acc184a, image 0x3e6c000: known build (Epic 1.2.11)
+overlap: trace and stereo are off: no engine hook installed
+CreateSwapChainForHwnd(1920x1080 …) = 0x0
+swapchain …: 1920x1080 …
+first present
+```
+
+- `UNKNOWN BUILD`: the game was updated. Stop; the addresses must be redone.
+- No `overlap.log` at all: the proxy didn't load (check `dll.dxgi`).
+- No swapchain or `first present` line although a picture shows: Streamline opens dxgi by full path. That is a finding, not a failure; the engine hooks don't need it. Go on.
+- `is of another class … not hooked`: Streamline's wrapped factory or swapchain reached our hooks too. Note the line.
+
+Menus: screenshot, then one key at a time (Return or Escape), to the main menu and **Continue** with the existing save. Don't start a new game (it would show first-run screens).
+Stay in a quiet indoor spot. Take a 2-minute baseline there, and the Xid check.
+
+## 3. Run 1: the trace (step 1)
+
+Live, in the world:
+
+```sh
+$Q set overlap 'install:overlap.ini:[trace]enabled=1' --wait
+$Q wait overlap rendering-world --timeout 30
+sleep 60; $Q call overlap calls; $Q call overlap view; $Q status overlap
+```
+
+Expect, within a second, `overlap: 5 of 5 engine hooks installed`, then every 5 s a block like this:
+
+```
+trace: thread a = … "RendererThread"
+trace: new order, update N: a:F[wh](W() H() E()) P(D)
+trace: rendering-world
+trace:   last_second=updates 60, frames 60, world 60, hud 60, cuts 0
+trace:   view.check=ok
+trace:   frame=temporal N (step 1), counter N
+trace:   eye=game camera
+trace:   presents=engine N, reached our dxgi N (last second 60, 60), on thread …
+trace:   swapchain=game … Present in sl.interposer.dll+0x…; ours …
+trace:   flags=pt 0, rt 0, fg 0, dlss 1, rr 0, aa 2, sl viewport 1, render 1280x720, output 1920x1080
+```
+
+F = frame, W = world, H = HUD, E = end of frame, P = the engine's present, D = a present reaching our dxgi.
+
+| Look at | Decides |
+|---|---|
+| `5 of 5` hooks | The addresses hold in the running game |
+| Order and threads | One W per F on one thread, H and E inside F: the double render can sit inside F, as designed. More than one W, or W on several threads: step 3 needs a rule for which one to double |
+| `view.check=ok` | The view layout is right. If not, step 2 will refuse to move the camera and say why; stop there |
+| `step 1` | The frame counter moves once per frame, outside W |
+| `D` inside `P`; "reached our dxgi" equal to "engine"; whose Present the game calls | Streamline's calls pass through our proxy, and where side-by-side output can go |
+| `flags` | RT, PT, FG are really off; which of our flag addresses are right. Compare with the settings |
+| `rt.builds` line | With RT off, expect no line or static counts that stay 0. If counts move, structures are built even with RT off, and step 3 must handle them from the start |
+| Orders in the menu, in a loading screen, in a cutscene, in the pause menu | Frames with no W, or F without P |
+
+Then open and close the pause menu, let one area load, run the Xid check, and turn the trace off and on once (`[trace]enabled=0`, `1`).
+
+## 4. Run 2: one moved eye (step 2)
+
+In the same spot, camera still, trace on. `clock=virtual:62.5` isn't needed.
+
+```sh
+S='install:overlap.ini:[stereo]'
+$Q shot overlap --settle 3                              # reference
+$Q set overlap "${S}mode=left" "${S}separation=0" --wait;  $Q shot overlap --settle 3
+$Q set overlap "${S}separation=32.5" --wait;               $Q shot overlap --settle 3
+$Q set overlap "${S}mode=right" --wait;                    $Q shot overlap --settle 3
+$Q set overlap "${S}separation=100" --wait;                $Q shot overlap --settle 3      # exaggerated: easier to judge edges
+$Q set overlap "${S}mode=off" --wait;                      $Q shot overlap --settle 3
+```
+
+Expect (numbers may differ in the last digit):
+
+```
+stereo: rendering left eye: asked -0.0325 m, renderer's main view moved -0.0325 m along right, 0.0325 m in all; convergence 4 m
+stereo: rendering right eye: asked +0.0325 m, renderer's main view moved +0.0325 m along right, 0.0325 m in all; convergence 4 m
+stereo: rendering the game camera
+```
+
+| Look at | Decides |
+|---|---|
+| "moved" equals "asked" | The renderer uses our copy. 0 = it took the camera from somewhere else; another number = the read-back address or the units are wrong |
+| Separation 0 against the reference: same picture apart from noise | Copying the view has no side effect |
+| Near things shift one way, far things the other, things about 4 m away stay put | Signs, units (metres assumed) and convergence |
+| Shadows, reflections, fog, lights and decals stay on their surfaces, best seen at 100 mm | No pass still uses the unmoved camera |
+| Left and right edges of the picture | Culling keeps up with the moved, sheared view |
+| No smear once settled; a smear for some frames after a switch is normal | Temporal passes get a consistent previous camera |
+| HUD and in-world markers | The HUD should not move. Markers projected by the game's code will be off by the disparity: expected, for a later step |
+| Mode off: picture as the reference | Everything is undone |
+
+Then 10 minutes of walking in `left` at 32.5 with one area change, a cutscene if one is near, and the Xid check.
+
+## 5. End
+
+`$Q kill overlap; $Q down overlap`. Report: the log, the screenshots, the Xid check of each run, and which rows above came out otherwise than expected.
