@@ -102,6 +102,57 @@ void clamp_render_resolution(std::string& json) {
   json.replace(v[2], e[2] - v[2], std::to_string(n[0]));
 }
 
+// [dlss] render_scale: the DLSS mode, which Control stores only as m_iRenderResolution next to
+// m_iOutputResolution (d3d::DLSS::resetDLSSFeature derives the mode from the pair, re/dlss.md 1.3).
+// The ratios are NGX's (DLSSOptimalSettingsCallback); Control's menu lists exactly what that callback
+// returns (d3d::DLSS::populateListsOfGoodRenderResolutions), so rounding to the nearest pixel, as the
+// DLSS DLL does, makes resetDLSSFeature find the mode by an exact match. "game" (or unset/unknown)
+// leaves the game's own choice alone, so a choice made in Control's menu survives.
+struct Scale { const wchar_t* name; double ratio; };
+constexpr Scale kScales[] = {
+    {L"dlaa", 1.0}, {L"quality", 2.0 / 3.0}, {L"balanced", 0.58}, {L"performance", 0.5}, {L"ultra_performance", 1.0 / 3.0},
+};
+
+const Scale* render_scale() {
+  std::wstring path = game_dir() + L"\\threshold.ini";
+  wchar_t buf[64];
+  GetPrivateProfileStringW(L"dlss", L"render_scale", L"", buf, 64, path.c_str());
+  std::wstring v(buf);
+  while (!v.empty() && (v.back() == L' ' || v.back() == L'\t' || v.back() == L'"')) v.pop_back();
+  while (!v.empty() && v.front() == L'"') v.erase(0, 1);
+  for (const Scale& s : kScales)
+    if (v == s.name) return &s;
+  return nullptr;
+}
+
+void apply_render_scale(std::string& json) {
+  const Scale* s = render_scale();
+  if (!s) return;
+  size_t v[4], e[4];
+  long n[4];
+  const char* keys[4] = {"m_iOutputResolutionX", "m_iOutputResolutionY", "m_iRenderResolutionX", "m_iRenderResolutionY"};
+  for (int i = 0; i < 4; i++)
+    if (!find_int(json, keys[i], v[i], e[i], n[i])) {
+      g_report.push_back(std::string("renderer.ini: render_scale wanted, but ") + keys[i] + " is missing; left alone");
+      return;
+    }
+  if (n[0] <= 0 || n[1] <= 0) return;
+  long w = (long)(n[0] * s->ratio + 0.5), h = (long)(n[1] * s->ratio + 0.5);
+  char name[32];
+  WideCharToMultiByte(CP_UTF8, 0, s->name, -1, name, sizeof name, nullptr, nullptr);
+  size_t qv, qe;
+  long q = -1;
+  bool dlss_off = find_int(json, "m_eDLSSQuality", qv, qe, q) && q == 0;
+  char line[256];
+  snprintf(line, sizeof line, "renderer.ini: render_scale %s: render resolution %ldx%ld -> %ldx%ld (output %ldx%ld)%s", name,
+           n[2], n[3], w, h, n[0], n[1], dlss_off ? "; m_eDLSSQuality is 0 (DLSS off): left alone" : "");
+  g_report.push_back(line);
+  if (dlss_off || (w == n[2] && h == n[3])) return;
+  // Y first: its span comes after X's, so X's offsets stay valid.
+  json.replace(v[3], e[3] - v[3], std::to_string(h));
+  json.replace(v[2], e[2] - v[2], std::to_string(w));
+}
+
 }  // namespace
 
 void rsettings_early() {
@@ -129,6 +180,7 @@ void rsettings_early() {
     }
     g_report.push_back(line);
   }
+  if (have) apply_render_scale(json);  // first: it never sets render > output, so the clamp then has nothing to do
   if (have) clamp_render_resolution(json);
   if (have && json != orig && !write_file(path, json)) g_report.push_back("renderer.ini: write FAILED");
 }

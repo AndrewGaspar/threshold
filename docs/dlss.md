@@ -67,6 +67,40 @@ Threshold logged the clamp, the file read 1920x1080 afterwards, and DLSS created
 1920x1080. A render resolution at or below the output is left alone (static: the guard only acts when
 either axis exceeds the output).
 
+## DLSS mode (render resolution): `[dlss] render_scale`
+
+Control stores no DLSS quality mode, only `m_iRenderResolution` next to `m_iOutputResolution` in
+renderer.ini; `d3d::DLSS::resetDLSSFeature` derives the mode from the pair each frame (static,
+`re/dlss.md` 1.3). Its menu lists, per output resolution, exactly what NGX's
+`DLSSOptimalSettingsCallback` returns for each mode (static, `populateListsOfGoodRenderResolutions`
+d3d 0x1ef40, read back by `getRenderResolutionForOutputResolution` 0x1f340).
+
+`render_scale` = `game` (default: leave the game's value, so a choice made in Control's menu
+survives) | `dlaa` | `quality` | `balanced` | `performance` | `ultra_performance`. At launch, in the
+same DllMain pass as the clamp (and before it), `rsettings.cpp` writes render = output x ratio,
+rounded to the nearest pixel, with NGX's ratios 1, 2/3, 0.58, 1/2, 1/3. It logs
+`renderer.ini: render_scale <mode>: render resolution WxH -> WxH (output WxH)`. It leaves the file
+alone when `m_eDLSSQuality` is 0 (DLSS off: a lower render resolution would then be plain upscaling).
+Nearest-pixel rounding, not even numbers, because that is what NGX returns (3840x2160 Balanced is
+2227x1253), and an exact match is what makes `resetDLSSFeature` pick the mode directly.
+
+Verified live, laptop lab `control` at 1920x1080 (`m_eDLSSQuality: 2`, RR refused), feature created
+at the main menu; the game picked the intended NGX mode by exact match each time:
+
+| run | render_scale | threshold.log |
+|---|---|---|
+| r19 | balanced | `upscaler "DLSS Balanced K", render 1114x626 -> 1920x1080` |
+| r20 | quality | `"DLSS Quality K", render 1280x720 -> 1920x1080` |
+| r21 | performance | `"DLSS Performance K", render 960x540 -> 1920x1080` |
+| r22 | ultra_performance | `"DLSS Ultra Perf K", render 640x360 -> 1920x1080` |
+| r23 | game | no renderer.ini line; stayed at r22's 640x360 |
+| r24 | dlaa | `"DLSS DLAA K", render 1920x1080 -> 1920x1080` |
+
+Not yet checked: other output sizes (3840x2160 values are computed, not observed), and stereo.
+Quiver's `dlss.sr.scale` tweak drives the option through `[provides."dlss.sr.scale"]` in
+`dist/quiver-options.toml` (`app` and `custom` map to `@keep`). The option is `apply = "launch"`;
+the live path is in `re/dlss.md` 5.1 (static only, not implemented).
+
 ## Latest models: Threshold + Quiver Tweaks
 
 Quiver's `dlss.sr.model` tweak sets dxvk-nvapi's DRS override
@@ -89,6 +123,7 @@ tweak), and choose M or L with Quiver's DLSS Super Resolution model tweak.
 |---|---|---|
 | `legacy_model` | 0 | written to renderer.ini before the game reads it; 0 = the game asks for K |
 | `ray_reconstruction` | 0 | 1 lets the game create RR (crashes with the game's NULL inputs) |
+| `render_scale` | game | the DLSS mode as the render resolution, written to renderer.ini at launch (above) |
 
 ## HUD metrics
 
