@@ -6,6 +6,7 @@ glint DIR [WxH+X+Y]   Does a difference between the halves follow the eye's came
 rate DIR WxH+X+Y      How fast does an effect run in 3D? DIR holds off-*, d-*, e-* with their times in times.txt;
                       the crop is in full-width pixels of the picture with 3D off
 depth FILE            Do the halves show two views? Shift between them by tile; fails if it is 0 everywhere (a menu may be)
+whole OFF ON          Does each half of ON hold the whole picture of OFF (3D off, same place)?
 speeds DIR            Which parts of the picture run faster with effects_once 0 than with 1? DIR holds off-*, once0-*, once1-*
 selftest              all on made-up pictures
 """
@@ -80,7 +81,10 @@ def glint(d, crop=None):
 
 def depth(path, reach=40):
     """The halves of one picture: how far each tile with detail is shifted, in pixels of a half."""
-    im = np.asarray(Image.open(path).convert("L"), dtype=float)
+    im = Image.open(path).convert("L")
+    if im.width > 1920:
+        im = im.resize((1920, im.height * 1920 // im.width), Image.BOX)
+    im = np.asarray(im, dtype=float)
     w, found = im.shape[1] // 2, []
     left, right = im[:, :w], im[:, w:]
     for y in range(int(im.shape[0] * .2), int(im.shape[0] * .8) - 48, 48):  # the HUD sits near the edges
@@ -101,6 +105,21 @@ def depth(path, reach=40):
     print(f"depth: {len(found)} tiles, shifts {min(found)} to {max(found)} px, {moved:.0%} shifted: "
           + ("ok" if moved > .1 else "BAD: both halves show the same view"))
     return bool(moved > .1)
+
+
+def whole(off, on):
+    small = lambda im: np.asarray(im.resize((64, 72), Image.BOX), dtype=float)
+    like = lambda a, b: float(np.corrcoef(a.ravel(), b.ravel())[0, 1])
+    a, b = (Image.open(p).convert("L") for p in (off, on))
+    half = lambda im, i: im.crop((im.width // 2 * i, 0, im.width // 2 * (i + 1), im.height))
+    ok = a.size == b.size
+    for i, side in enumerate(("left", "right")):
+        h = small(half(b, i))
+        full, part = like(h, small(a)), max(like(h, small(half(a, 0))), like(h, small(half(a, 1))))
+        good = full > .8 and full > part and .5 < (h.mean() + 1) / (small(a).mean() + 1) < 2
+        ok &= good
+        print(f"{side} half: like the whole picture {full:.2f}, like half of it {part:.2f}, brightness {h.mean():.0f} against {small(a).mean():.0f}: {'ok' if good else 'BAD'}")
+    return bool(ok)
 
 
 def curve(shots, times):  # mean picture difference against the time between two shots
@@ -221,6 +240,13 @@ def selftest():
         for shift in (0, 7):
             save(d + "/x.png", np.hstack([base, np.roll(base, shift, 1)]) + .002 * rng.standard_normal((1080, 1920)))
             assert depth(d + "/x.png") == (shift > 0)
+    with tempfile.TemporaryDirectory() as d:
+        a = np.asarray(Image.fromarray((rng.random((9, 16)) * 200 + 20).astype("uint8")).resize((1920, 1080), Image.BICUBIC), dtype=float) / 255
+        save(d + "/off.png", a)
+        save(d + "/good.png", np.hstack([a[:, ::2], np.roll(a[:, ::2], 6, 1)]))
+        save(d + "/cut.png", a)  # each half shows half the picture
+        save(d + "/black.png", np.hstack([a[:, ::2], 0 * a[:, ::2]]))
+        assert whole(d + "/off.png", d + "/good.png") and not whole(d + "/off.png", d + "/cut.png") and not whole(d + "/off.png", d + "/black.png")
     with tempfile.TemporaryDirectory() as d, open(d + "/times.txt", "w") as f:
         yy, xx = np.mgrid[0:200, 0:400]
         look = lambda t: .4 + .3 * np.sin(xx / 25 + t * .8)  # drifts slowly
@@ -262,6 +288,8 @@ if __name__ == "__main__":
         rate(a[1], crop_of(a[2]))
     elif a[:1] == ["speeds"] and len(a) == 2:
         speeds(a[1])
+    elif a[:1] == ["whole"] and len(a) == 3:
+        sys.exit(not whole(a[1], a[2]))
     elif a[:1] == ["depth"] and len(a) == 2:
         sys.exit(not depth(a[1]))
     else:

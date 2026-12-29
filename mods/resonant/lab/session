@@ -8,7 +8,7 @@
 #   walk-look            pictures while turning and walking, in e and in f: shared histories show in motion
 #   rate WxH+X+Y         camera still, a looping effect in the crop: its speed with 3D off, in stage d and in e
 #   closeup [SECONDS]    once a second: near depth, cutscene or play, and the separation the close-up limit leaves (default 60)
-#   settings             instance down: the person's picture settings, but for what 3D and the lab need (their file is only read)
+#   settings [WxH [hdr]] instance down: the person's picture settings, but for what 3D and the lab need (their file is only read)
 #   once                 effects_once 1, the verdict on each command, depth at once; back to 0 if there is none
 #   speeds               camera still: effects_once 0 against 1, over the whole picture
 #   one-eye [PX]         orbit the camera in small steps (PX in all, default 150) until one eye alone sees a light; pictures
@@ -16,7 +16,8 @@
 #   record SECONDS off|sbs   a scene, on rayblaster: pictures that came late, the limit's state, a shot every 4 s
 #   fetch NAME           what `record` or `one-eye` left there, into build/lab/session/NAME
 #   full                 a launch of its own: full side-by-side, in a nested Hyprland (also shows the window tag)
-#   hdr                  a launch of its own: the same with an HDR display (switch HDR on in the game's menu)
+#   hdr [sdr]            a launch of its own at 3840x2160, half side-by-side, with HDR as the person has it, or without
+#   hdr-check hdr|sdr    in the world: both halves whole, two views, drawn the HDR way
 #   perf-launch, perf    a launch of its own; in the world, camera still: frame times under the GPU lock
 #   restore              the instance's display and environment as `make` set them (after full, hdr, perf)
 set -uo pipefail
@@ -124,7 +125,7 @@ print("%3s  %6.2f  %7.2f  %13.2f  %s (signal %d)" % (sys.argv[1], c["near_m"], c
   done | tee "$OUT/closeup.txt" ;;
 settings)
   ! quiver --machine $H lab list | grep -qE "^$I .* up " || { echo "take $I down first"; exit 1; }
-  run ssh -o BatchMode=yes $H "python3 -I - $I" <"$here/settings.py" ;;
+  run ssh -o BatchMode=yes $H "python3 -I - $I ${*:2}" <"$here/settings.py" ;;
 once)
   ready; conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]effects_once=0'; sleep 1
   [[ -n ${DRY:-} ]] || n=$(log | grep -c 'effects: command')
@@ -158,12 +159,35 @@ full)
   L shot $I "$OUT/full.png" --settle 2; log | grep -aE 'swapchain|stereo:|hyprland:'
   [[ -n ${DRY:-} ]] || log | grep -qE 'swapchain .*3840x1080' || { echo "BAD: the swapchain isn't 3840 wide"; exit 1; }
   echo "now into the world (a look before each key), then: $0 mark full; walk a little; $0 check full" ;;
-hdr)
-  modcopy "$OUT/mod-hdr" mode=sbs
-  relaunch display=1920x1080@60 display.hdr=on sight=on
-  L launch $I --mod "$OUT/mod-hdr" --wait frame --timeout 120 || { log | tail -30; exit 1; }
-  echo "switch HDR on in the game's display menu (a look before each key), go into the world, then: $0 mark hdr; $0 check hdr"
-  echo "drawn must count under hdr; quiver --machine $H lab hdr $I and lab shot --hdr show the format" ;;
+hdr)  # [sdr]: the size the person's 3D display takes; sdr: the same without HDR, to tell the two causes apart
+  how=${2:-hdr}; [[ $how == hdr || $how == sdr ]] || exit 2
+  free=$(ssh -o BatchMode=yes $H nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits)
+  echo "free graphics memory: $free MiB"; (( ${free:-0} >= 16000 )) || { echo "too little for two eyes at 3840x2160: not started"; exit 1; }
+  "$0" unwatch 2>/dev/null; person_plays && exit 1
+  L down $I
+  if [[ $how == hdr ]]; then "$0" settings 3840x2160 hdr; else "$0" settings 3840x2160; fi || exit 1
+  L edit $I display=3840x2160@60 "display.hdr=$([[ $how == hdr ]] && echo on || echo off)" sight=on || exit 1
+  "$0" make && "$0" watch "${MINUTES:-20}" || exit 1
+  ready; L launch $I --mod "$MOD" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  L hdr $I; log | grep -aE 'swapchain|game build'
+  echo "into the world (a look before each key), then: $0 hdr-check $how; later $0 restore" ;;
+hdr-check)
+  how=${2:?hdr or sdr}; ready; defaults; conf '[stereo]mode=off'; sleep 3; now_ok; L shot $I "$OUT/$how-off.png" --settle 1
+  conf '[stereo]mode=sbs'; sleep 3; "$0" mark $how; sleep 4; "$0" check $how; rc=$?
+  run "$here/pictures.py" whole "$OUT/$how-off.png" "$OUT/$how.png" || rc=1
+  L hdr $I; [[ $how == sdr ]] || L shot $I "$OUT/hdr-exact.png" --hdr
+  [[ -z ${DRY:-} ]] || exit 0
+  python3 -I - "$OUT/$how.before.json" "$OUT/$how.after.json" $how <<'PY' || rc=1
+import json, sys
+b, a = (json.load(open(f))["pair"] for f in sys.argv[1:3])
+d = {k: a["drawn"][k] - b["drawn"][k] for k in a["drawn"]}
+ok = d["hdr"] > 0 and not d["gamma"] + d["colour"] if sys.argv[3] == "hdr" else d["hdr"] == 0 and sum(d.values()) > 0
+print("drawn", d, "ok" if ok else f"BAD: not the way {sys.argv[3]} is drawn")
+sys.exit(not ok)
+PY
+  ssh -o BatchMode=yes $H nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
+  [[ $rc == 0 ]] && echo "$how at 3840x2160: ok by the numbers, look at the pictures" || echo "$how at 3840x2160: FAILED, see above"; exit $rc ;;
 perf)
   # Everything the game shows must be the same for each variant: stand still, no trace, no cap below the result.
   ready; conf '[trace]enabled=0'

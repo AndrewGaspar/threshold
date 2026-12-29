@@ -1,4 +1,5 @@
-"""On rayblaster: gives the lab instance the person's renderer.ini, but for what 3D and the lab need. Theirs is only read."""
+"""On rayblaster: gives the lab instance the person's renderer.ini, but for what 3D and the lab need. Theirs is only read.
+  settings.py INSTANCE [WIDTHxHEIGHT [hdr]]     default 1920x1080, SDR; hdr: HDR as they have it"""
 import glob, json, os, sys
 
 os.chdir(os.path.expanduser("~"))
@@ -10,9 +11,14 @@ new = dict(theirs)
 for k in theirs:
     if k.startswith(("m_eRT", "m_ePT")) or k in ("m_DLSSRR", "m_eFSRFGMode", "m_eDLSSFGMode"):
         new[k] = type(theirs[k])(0)
-# The lab's display.
-new.update(m_iOutputResolutionX=1920, m_iOutputResolutionY=1080, m_iRenderResolutionX=1280, m_iRenderResolutionY=720,
-           m_iLastWindowSizeX=1280, m_iLastWindowSizeY=720, m_eVSync=0, m_eHdrQuality=0, m_eDLSSFGMode=0)
+# The lab's display. DLSS renders at two thirds, as theirs does.
+w, h = map(int, (sys.argv[2] if len(sys.argv) > 2 else "1920x1080").split("x"))
+new.update(m_iOutputResolutionX=w, m_iOutputResolutionY=h, m_iRenderResolutionX=w * 2 // 3, m_iRenderResolutionY=h * 2 // 3,
+           m_iLastWindowSizeX=1280, m_iLastWindowSizeY=720, m_eVSync=0)
+if sys.argv[3:] != ["hdr"]:
+    new["m_eHdrQuality"] = 0
+elif not theirs.get("m_eHdrQuality"):
+    sys.exit("the person has HDR off")
 with open(lab + ".new", "w", newline="") as f:
     json.dump(new, f, indent="\t")
 old = json.load(open(lab)) if os.path.exists(lab) else {}

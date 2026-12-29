@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the session's steps for the next launch against stand-ins for quiver and ssh, in a throwaway home: no
 # rayblaster, no game. LOST=1: effects_once takes the depth away again; then `once` has to put it back and fail.
+# HDR=1: only the 3840x2160 launch, whole and with each fault its checks are there for.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
 trap 'rm -rf "$t"' EXIT
@@ -9,13 +10,14 @@ I=aberrant; at=drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant
 inst=$t/Games/quiver-lab/instances/$I; theirs=$t/.local/share/Steam/steamapps/compatdata/3669870/pfx/$at
 mkdir -p "$t"/.local/bin "$inst"/{lab/runs/r1,install} "$inst/prefix/$at" "$theirs" "$t/.cache/aberrant-guard"
 cp "$here/../dist/aberrant.ini" "$inst/install/"
-echo '{"m_bDepthOfField": true, "m_eMotionBlur": 1, "m_eHighQualityPost": 1, "m_ePTQuality": 3, "m_DLSSRR": true, "m_eDLSSFGMode": 6, "m_fBrightness": 0.5}' >"$theirs/renderer.ini"
+echo '{"m_bDepthOfField": true, "m_eMotionBlur": 1, "m_eHighQualityPost": 1, "m_ePTQuality": 3, "m_DLSSRR": true, "m_eDLSSFGMode": 6, "m_fBrightness": 0.5, "m_eHdrQuality": 1}' >"$theirs/renderer.ini"
 sum=$(sha256sum <"$theirs/renderer.ini")
 touch "$inst/lab/runs/r1/aberrant.log"
 cat >"$t/.local/bin/ssh" <<'S'
 #!/usr/bin/env bash
 while [[ $1 == -* ]]; do shift 2; done; shift; cd "$HOME" && exec bash -c "$*"
 S
+printf '#!/bin/sh\necho "${FREE:-24000}"\n' >"$t/.local/bin/nvidia-smi"
 cat >"$t/.local/bin/quiver" <<'Q'
 #!/usr/bin/env python3
 import json, os, re, sys, time
@@ -36,6 +38,16 @@ s["pairs"] += n; s["t"] = now
 if 60 <= s["px"] <= 63: s["one"] += n  # here one eye alone sees the light
 rng = np.random.default_rng(int(now * 1000))
 if a[0] == "list": print("aberrant  steam:3669870  1920x1080@60  %s  quiver-only" % ("down" if os.path.exists(home + "/down") else "up"))
+elif a[0] == "down": open(home + "/down", "w")
+elif a[0] == "up": os.path.exists(home + "/down") and os.remove(home + "/down")
+elif a[0] == "edit": json.dump(load("edit", {}) | dict(x.split("=", 1) for x in a[2:]), open(home + "/edit", "w"))
+elif a[0] == "exec": sys.exit(bool(os.environ.get("NONTSYNC")))
+elif a[0] == "launch":
+    import subprocess
+    f = open("/dev/shm/wine-stand-in-fsync", "w") if os.environ.get("FSYNC") else open("/dev/ntsync")
+    os.path.exists("/dev/shm/wine-stand-in-fsync") and os.remove("/dev/shm/wine-stand-in-fsync")
+    g = subprocess.Popen(["CONTROLResonant.exe", "90"], executable="/usr/bin/sleep", pass_fds=[f.fileno()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open(home + "/game", "w").write(str(g.pid))
 elif a[0] == "host": print('{"host":{}}')
 elif a[0] == "mouse": s["px"] += int(a[2])
 elif a[0] == "set":
@@ -47,15 +59,23 @@ elif a[0] == "set":
     if was == "0" and conf("effects_once") == "1":
         open(log, "a").write("[1.0 1] effects: command 0/2, vtable 0x1, group 0: held; 1\n[1.0 1] effects: command 1/2, vtable 0x2, group 1: kept; 2\n")
 elif a[0] == "call":
-    print(json.dumps({"presents": int(now * 60) % 100000, "late": int(now - 1e9) // 5 % 100, "late_ms": 750, "pair": {"pairs": s["pairs"], "flares": {"one_eye": s["one"]},
+    p = s["pairs"]; two = [p, p]; way = os.environ.get("DRAWN") or ("hdr" if load("edit", {}).get("display.hdr") == "on" else "gamma")
+    if os.environ.get("FULL"): print(json.dumps({"left_alone": 0, "pair": {"pairs": p, "stopped": False, "why": "", "single": 0, "undrawn": 0, "fences_held": p,
+        "longest_ms": [9, 9], "restarts": 0, "drawn": {k: 2 * p * (k == way) for k in ("gamma", "colour", "hdr")}, "display": {"applied": ""}, "videos_skipped": 0,
+        "flares": {"seen": two, "again": 0, "queries_drawn": two, "one_eye": 0}, "effects": {"lost": 0, "steps_held": 0, "steps_mixed": 0},
+        "closeup": {"readings": p, "missed": 0, "missed_why": "", "signal_alive": True, "lag": 2, "near_m": 3.5, "signals_seen": 1, "limited": 0, "cuts": 0}}}))
+    else: print(json.dumps({"presents": int(now * 60) % 100000, "late": int(now - 1e9) // 5 % 100, "late_ms": 750, "pair": {"pairs": s["pairs"], "flares": {"one_eye": s["one"]},
         "closeup": {"near_m": 3.5, "asked_percent": .1, "separation_mm": 32.5, "cinematic": False, "signal": 0, "cuts": 1}}}))
 elif a[0] == "shot":
     speed = 2 if conf("mode") == "sbs" and conf("effects_once") == "0" else 1
     yy, xx = np.mgrid[0:1080, 0:960]
     base = np.random.default_rng(1).random((135, 120)).repeat(8, 0).repeat(8, 1) * 60 + 60
-    base[120:240] = 110 + 70 * np.sin(xx / 60 + yy / 40 + now * .8 * speed)[120:240]
+    base[120:240] = 110 + 70 * np.sin(xx / 60 + yy / 40 + now * .8 * speed * (not os.environ.get("FULL")))[120:240]
     lost = os.environ["LOST"] and conf("effects_once") == "1"
     im = base.repeat(2, 1) if conf("mode") == "off" else np.hstack([base, base if lost else np.roll(base, 7, 1)])
+    if load("edit", {}).get("display") == "3840x2160@60":
+        im = im.repeat(2, 0).repeat(2, 1)
+        if os.environ.get("BLACK") and conf("mode") != "off": im[:, 1920:] = 0
     Image.fromarray(np.clip(im + rng.normal(0, 2, im.shape), 0, 255).astype("uint8")).save(a[2], compress_level=1)
 json.dump(s, open(home + "/state", "w"))
 Q
@@ -66,6 +86,19 @@ export OUT=$t/out; P=$here/session; rc=0
 want() { local w=$1; shift; echo "== ${*:-}"; "$P" "$@" 2>&1 | grep -vE '^\+|^tile|^config'; [[ ${PIPESTATUS[0]} == "$w" ]] || { echo "FAIL: expected exit code $w"; rc=1; }; }
 is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
 now() { sed -n "s/^$1 = //p" "$inst/install/aberrant.ini"; }
+if [[ -n ${HDR:-} ]]; then
+  export FULL=1; lab=$inst/prefix/$at/renderer.ini
+  game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }
+  trap 'game_off; kill $g $(cat "$t/.cache/aberrant-guard/pid") 2>/dev/null; rm -rf "$t"' EXIT
+  FREE=9000 want 1 hdr; NONTSYNC=1 want 1 hdr; FSYNC=1 want 1 hdr; [[ -f $t/game ]] && game_off || { echo "FAIL: never launched"; rc=1; }
+  want 0 hdr; grep -q '"m_eHdrQuality": 1' "$lab" && grep -q '"m_iOutputResolutionX": 3840' "$lab" || { echo "FAIL: the lab's settings"; rc=1; }
+  grep -q '"proton": "GE-Proton11-19-hypxr-r2"' "$t/edit" && grep -q '"env.PROTON_NO_FSYNC": ""' "$t/edit" || { echo "FAIL: the instance's settings"; rc=1; }
+  want 0 hdr-check hdr; DRAWN=gamma want 1 hdr-check hdr; BLACK=1 want 1 hdr-check hdr; game_off
+  want 0 hdr sdr; grep -q '"m_eHdrQuality": 0' "$lab" || { echo "FAIL: HDR still on"; rc=1; }
+  want 0 hdr-check sdr; want 0 restore
+  is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
 want 1 settings
 touch "$t/down"; want 0 settings; rm "$t/down"
 grep -q '"m_ePTQuality": 0' "$inst/prefix/$at/renderer.ini" && grep -q '"m_eHighQualityPost": 1' "$inst/prefix/$at/renderer.ini" || { echo "FAIL: the lab's settings"; rc=1; }

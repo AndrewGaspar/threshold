@@ -213,6 +213,22 @@ stand-ins for `quiver` and `ssh`; none has met the game. `P=mods/resonant/lab/se
 | 10 | the 0.75 s stop, in 2D | to the menu, `$P record 110 off`, New Game | `late pictures` in the scene, about 65 s in. There: the game's own. Not there: once more with `sbs`, if five minutes are left |
 | 14 to 20 | the end | `$P fetch rec`, `$P down` | no Xid or `NVRM` line |
 
+**Proton and ntsync.** From here on the instance runs `GE-Proton11-19-hypxr-r2`, the build Steam has set for the person's game (read
+2026-12-29), without `PROTON_NO_FSYNC`: that build uses ntsync by default, as a normal session on rayblaster would. `make` stops if the
+container has no `/dev/ntsync`, and the launch ends if the running game has it not open, or has fsync's files open (`sync_ok`). Earlier runs
+were on GE-Proton11-12-hypxr-aw2 with fsync off.
+
+**Right after it: `hdr`**, a launch of its own at 3840x2160 half side-by-side (the size the person's 3D display takes), under gamescope:
+
+1. `$P down`, then `$P hdr`: needs 16 GB of free graphics memory; gives the lab the person's settings at that size with HDR on.
+2. Into the world, a look before each key, then `$P hdr-check hdr`: each half holds the whole picture, there are two views, everything is
+   drawn the HDR way (`drawn`), what gamescope says about HDR (`lab hdr`), graphics memory in use. Look at `hdr.png`.
+3. If it fails: `$P hdr sdr` and `$P hdr-check sdr`, the same without HDR. Wrong there too: the size. Right there: HDR.
+4. `$P restore`.
+
+Not `+hyprland` for this one: Quiver's `design/LAB.md` records a hung GPU (Xid 109) with this game on rayblaster's Hyprland desktop,
+winewayland and HDR. So the lab can't show how that combination behaves with the mod. Rehearsed with `HDR=1 lab/rehearse`.
+
 The recording must start before New Game is confirmed. 3D has to have been on once in the launch, or the mod counts no pictures.
 
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
@@ -331,7 +347,7 @@ If the save has no scene or fight near, that row is **not covered**, and the rep
 
 - `full`: 3840 wide with `output = sbs`, in a nested Hyprland, so it also shows the window tag (`check full` prints it).
   Switch frame generation on once in the game's menu: 3D stops and the log says why. Off again: 3D comes back.
-- `hdr`: an HDR display; the picture in each half must be whole, `drawn` must count under `hdr`.
+- `hdr`: 3840x2160 with HDR, see "Next launch".
 - `perf-launch`, then `perf`: off, 3D (e), 3D (f), five rounds of 20 s each, **under the GPU lock**, from one spot, vertical sync and frame
   limits off. About eight minutes. Quote the numbers with the lock, the resolution, the DLSS mode and the card.
 - `restore` puts the instance back.

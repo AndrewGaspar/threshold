@@ -113,10 +113,11 @@ make)
   person_plays && exit 1
   rm -f "$OUT/ABORT" "$OUT/stalls" "$OUT/same"
   quiver --machine $H lab list | grep -qw "$I" ||
-    L create steam:3669870 --name $I --display 1920x1080@60 --exe CONTROLResonant.exe --proton GE-Proton11-12-hypxr-aw2 || exit 1
-  L edit $I net=quiver-only "mod_dir=$MOD" log_file=run:aberrant.log \
-    'reload_pattern=config (loaded|reloaded)' 'dll.dxgi=n,b' env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC=1 || exit 1
+    L create steam:3669870 --name $I --display 1920x1080@60 --exe CONTROLResonant.exe --proton "$PROTON" || exit 1
+  L edit $I net=quiver-only "proton=$PROTON" "mod_dir=$MOD" log_file=run:aberrant.log \
+    'reload_pattern=config (loaded|reloaded)' 'dll.dxgi=n,b' env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= || exit 1
   L up $I || exit 1
+  L exec $I -- test -w /dev/ntsync || { echo "no /dev/ntsync in the container: the game would run on fsync, not started"; L down $I; exit 1; }
   S "ls $R/lab/steam/remote 2>/dev/null | wc -l" | sed 's/^/save files in the instance: /' ;;
 saves)
   ready
@@ -135,6 +136,7 @@ launch)
   ready; person_plays && exit 1
   L edit $I net=quiver-only
   L launch $I --mod "$MOD" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
   conf '[stereo]mode=off' '[trace]enabled=1'
   L shot $I "$OUT/launch.png" --settle 2; log | head -30
   S "grep -hE 'm_eRT|m_ePT|DLSSRR|FGMode|SSAAMethod|OutputRes' $R/prefix/drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant/renderer.ini" ;;

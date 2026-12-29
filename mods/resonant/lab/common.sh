@@ -4,6 +4,7 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd) W=$(cd "$here/../../.." && 
 export QUIVER_SOURCE=agent:aberrant QUIVER_LAB_OWNER=claude:aberrant
 OUT=${OUT:-$W/build/lab/step3}; mkdir -p "$OUT"
 MOD=${MOD:-$W/build/resonant/mod}  # the package to run: a frozen copy, or the last build
+PROTON=${PROTON:-GE-Proton11-19-hypxr-r2}  # the person's for this game (Steam's setting, read 2026-12-29)
 G=.cache/aberrant-guard R="Games/quiver-lab/instances/$I" INI='install:aberrant.ini:[stereo]'
 run() { echo "+ $*" >&2; [[ -n ${DRY:-} ]] || "$@"; }
 L() { run quiver --machine $H lab "$@"; }
@@ -26,6 +27,15 @@ ready() {
     sleep 5
   done
   [[ $x == watched ]] || { echo "${x:-no connection}"; exit 1; }
+}
+# How the running game's threads wait, from its open files. A normal session has ntsync; fsync froze Alan Wake 2 on
+# GE-Proton11-12, so anything else ends the launch.
+sync_ok() {
+  local got
+  [[ -z ${DRY:-} ]] || return 0
+  got=$(S 'for p in $(pgrep -f "[C]ONTROLResonant.exe"); do ls -l /proc/$p/fd 2>/dev/null; done' 2>/dev/null | grep -oE '/dev/ntsync|fsync' | sort -u | tr '\n' ' ')
+  echo "waits: ${got:-unknown}"
+  [[ $got == '/dev/ntsync ' ]]
 }
 stalls() { log 2>/dev/null | grep -c 'stall: no present'; }
 expected_stalls() { cat "$OUT/stalls" 2>/dev/null || echo 0; }
