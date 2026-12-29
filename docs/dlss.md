@@ -225,12 +225,17 @@ the apply hook can't be made, the last release still reports `off`, with `native
 Live on rayblaster 2026-11-23: `DLSS DLAA F`
 with the legacy model and `DLSS DLAA K` without, `1920×1080`.
 
-**Lab check still to run** (the new `off` path is static only, built but not run). Output 1920x1080, render 1280x720, once in
-mono and once in stereo `hsbs`, each time in the world:
+The `off` path live (laptop `control`, output 1920x1080, `quiver lab metrics control` and threshold.log, wip/v16):
 
-1. Pause, Graphics menu, DLSS off and applied. Still paused, `quiver lab metrics control` must show `threshold.upscaler` = `off`,
-   `threshold.res.internal` = `1280×720`, `threshold.output.resolution` = `1920×1080`, and threshold.log
-   `HUD: upscaler "off" (m_eDLSSQuality 0), render 1280x720 -> 1920x1080`.
-2. Back in the world, the same values. Then change the render resolution in the menu with DLSS still off: `res.internal` follows.
-3. DLSS on again: `DLSS Quality K` and the sizes return, while paused and in the world.
-4. Restart with DLSS off: `off` and both sizes from the main menu on.
+| run | what | HUD |
+|---|---|---|
+| r69 | `hsbs`, 2x frame generation: DLSS off in the pause menu at 1280x720, then the world | `off`, `1280×720`, `1920×1080` in both |
+| r70 | started with DLSS off, from the first dialog into the world | `off`, `1280×720`, `1920×1080` |
+| r70 | render resolution to 1366x768 with DLSS off | `off`, `1366×768`, `1920×1080`, paused and in the world |
+| r70 | DLSS on again | `DLSS Quality K`, `1280×720`, paused and in the world (the menu went back to its DLSS size itself) |
+| r70 | the same off and on with 3D switched off live | the same values |
+| r70 | `hsbs`, 1680x1050 windowed: off and on within one pause, the right eye's feature still alive (r66's case) | `off`, `1680×1050`; then `DLSS DLAA K` |
+
+In a process started with DLSS off, switching it on froze the picture for about 9 s once (r70; the stall log's stack is in nvngx_dlss.dll,
+so NGX loading), and keys pressed then were lost. Later switches took no such time. Not compared with the game without the mod.
+Not run: a launch in mono (3D off from the start).
