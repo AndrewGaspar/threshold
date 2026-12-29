@@ -171,6 +171,7 @@ constexpr char kSigFlareEngine[] =
 constexpr size_t kFlareRing = 0xa0;   // {i32 index, i32 filled}
 constexpr size_t kFlareFade = 0xb8;   // {i32 on, float fade}
 constexpr size_t kFlareSeen = 0xf4;   // u32
+constexpr size_t kFlareSamples = 0xb0;  // float*, the ring
 
 // GfxGraph effects (the game's node-graph VFX: Polaris, the Hiss' damage / cloak / shield effects;
 // static, renderer). rend::GfxGraphEngine (instance renderer+0x802898) keeps

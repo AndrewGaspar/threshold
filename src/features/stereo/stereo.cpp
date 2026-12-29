@@ -367,7 +367,19 @@ struct FlareState {
   void* flare;
   uint64_t ring, fade;
   uint32_t seen;
+  float left = 0;  // its brightness in the left eye (flare_level)
 };
+// What the engine draws a flare with, apart from its shape: the mean of its visibility samples times
+// the smoothed fade (static, 0x21cac0). For `stereo flares N` (dev): N pairs, per flare and eye, to the log.
+float flare_level(uint8_t* f) {
+  int n = at<int>(f, kFlareRing + 4);
+  const float* v = at<const float*>(f, kFlareSamples);
+  if (n <= 0 || n > 4096 || !v) return 0;
+  float sum = 0, a = std::min(1.f, std::max(0.f, at<float>(f, kFlareFade + 4)));
+  for (int i = 0; i < n; i++) sum += v[i];
+  return (3 * a * a - 2 * a * a * a) * sum / float(n);
+}
+std::atomic<int> g_flare_log{0};
 std::vector<FlareState> g_flare_saved;  // renderer thread
 uint64_t g_flare_pair = 0;              // the pair they belong to
 std::atomic<uint64_t> g_n_flares[3], g_n_flare_replays{0};
@@ -403,6 +415,24 @@ void __fastcall hk_flareEngine(void* eng, void* a2, void* list) {
     }
   }
   o_flareEngine(eng, a2, list);
+  if (ph == 0 || g_flare_log.load(std::memory_order_relaxed) <= 0) return;
+  std::string line;
+  for (uint32_t i = 0; i < l.count; i++) {
+    float v = flare_level(l.data[i]);
+    for (auto& s : g_flare_saved) {
+      if (s.flare != l.data[i]) continue;
+      if (ph == 1) s.left = v;
+      else if (v > 0 || s.left > 0) {
+        char b[64];
+        snprintf(b, sizeof b, " %p %.4f %.4f", s.flare, s.left, v);
+        line += b;
+      }
+      break;
+    }
+  }
+  if (ph != 2) return;
+  TH_LOG("flares pair %llu:%s", (unsigned long long)g_pair_seq, line.c_str());
+  g_flare_log--;
 }
 
 // GfxGraph effects (engine.h kRvaGfxGraphRecord): the game's node-graph VFX (Polaris, the Hiss'
@@ -1849,12 +1879,16 @@ void stereo_register() {
       g_shot_files.clear();
       return json_str("grabbing " + g_grab_kind + " " + a[2] + " at the next Present");
     }
+    if (sub == "flares") {
+      g_flare_log = a.size() > 1 ? atoi(a[1].c_str()) : 100;
+      return json_str("logging the flares of the next pairs to threshold.log");
+    }
     if (sub == "probe") {
       eyestate_probe(a.size() > 1 ? atoi(a[1].c_str()) : 4);
       return json_str("probing the next eye renders into threshold.log");
     }
     ok = false;
-    return json_str("usage: stereo [status|hyprland|census N|shots N TAG [SKIP]|files|probe N]");
+    return json_str("usage: stereo [status|hyprland|census N|shots N TAG [SKIP]|files|probe N|flares N]");
   });
 }
 
