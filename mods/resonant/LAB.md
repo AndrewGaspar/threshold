@@ -205,6 +205,9 @@ by 4.1 to 4.5 and are shifted. 32 commands per pair were left out all the time, 
 through them. It went unseen during the run because every counter was right; `check` now measures the shift in its picture.
 `effects_once` is 0 by default since. No crash, hang, Xid or `NVRM` line.
 
+**Faulty commits on `wip/aberrant`:** d76a608, where `effects_once` came in, up to and including 6002545 (so also 37b3baf, 6b4b52a and f12a330). Built from any of
+them, 3D has no depth unless `effects_once = 0` is set. Fixed in 0fbdd9c. `main` never had it (it holds dccc9ff). Skip them in a bisect.
+
 | Part | Result | How |
 |---|---|---|
 | lens flares | **both halves, equally bright** (within 3 %, four pictures on the bridge with real depth). A light only one eye sees: counted 362 times, not seen in a picture | measured |
