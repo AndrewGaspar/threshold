@@ -1,7 +1,7 @@
 format = 1
 surface = "aberrant"
 title = "Aberrant"
-help = "CONTROL Resonant: stereoscopic 3D (in development)."
+help = "CONTROL Resonant: stereoscopic 3D (first test version)."
 
 [match]
 files = ["aberrant.ini"]
@@ -25,10 +25,10 @@ options = ["stereo.stage", "trace.enabled", "trace.interval_ms"]
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Side by side draws both eyes in every frame. Turn ray tracing, path tracing, Ray Reconstruction and frame generation off in the game first."
+help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. There is no 3D while ray tracing, path tracing, Ray Reconstruction or frame generation is on: turn all four off in the game's display settings."
 values = [
   { value = "off", label = "Off" },
-  { value = "sbs", label = "Side by side", level = "debug" },
+  { value = "sbs", label = "Side by side" },
   { value = "left", label = "Left eye only", level = "debug" },
   { value = "right", label = "Right eye only", level = "debug" },
 ]
@@ -38,10 +38,10 @@ apply = "live"
 [option."stereo.output"]
 type = "enum"
 label = "Output"
-help = "Half side-by-side keeps the game's width and squeezes each eye into one half. Full side-by-side makes the picture twice as wide; it needs a Proton that allows a swapchain larger than its window, and 3D on at launch."
+help = "Half side-by-side keeps the game's width and squeezes each eye into one half. Full (not tested yet) makes the picture twice as wide and needs 3D on at launch and a Proton that allows a swapchain larger than its window."
 values = [
   { value = "hsbs", label = "Half side-by-side" },
-  { value = "sbs", label = "Full side-by-side" },
+  { value = "sbs", label = "Full side-by-side (untested)" },
 ]
 default = "hsbs"
 apply = "restart"
@@ -56,7 +56,8 @@ values = [
   { value = "b", label = "b: the same picture in both halves" },
   { value = "c", label = "c: each eye's camera" },
   { value = "d", label = "d: each eye's history" },
-  { value = "e", label = "e: queued effects in both (all)" },
+  { value = "e", label = "e: queued effects in both (default)" },
+  { value = "f", label = "f: volumetric light and TAA history per eye (untested)" },
 ]
 default = "e"
 level = "debug"
