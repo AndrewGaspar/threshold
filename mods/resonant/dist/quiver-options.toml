@@ -56,10 +56,9 @@ values = [
   { value = "b", label = "b: the same picture in both halves" },
   { value = "c", label = "c: each eye's camera" },
   { value = "d", label = "d: each eye's history" },
-  { value = "e", label = "e: the HUD in both" },
-  { value = "f", label = "f: queued effects in both (all)" },
+  { value = "e", label = "e: queued effects in both (all)" },
 ]
-default = "f"
+default = "e"
 level = "debug"
 apply = "live"
 

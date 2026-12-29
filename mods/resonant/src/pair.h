@@ -9,13 +9,14 @@
 //
 // stereo.stage, for walking up to it in the lab; each stage adds to the one before:
 //   0  the hooks in place, one call as the game makes it
-//   a  two calls with the game's own camera, histories reset (cut flag), no HUD, output unchanged
+//   a  two calls with the game's own camera, histories reset (cut flag), output unchanged.
+//      The first call paints the UI, both composite it: the game queues a UI frame per update, and one
+//      paint after many updates without waits for itself forever
 //   b  the same, each call's picture in its half: the halves should match
 //   c  each eye's camera
 //   d  each eye's own history: previous camera and jitter, the graph's kept textures, the Streamline
 //      viewport, previous object transforms stored once; the cut flag is the game's again
-//   e  the HUD in both halves, painted once
-//   f  the effects the update queued (graph effects, particle draws) in both eyes (default)
+//   e  the effects the update queued (graph effects, particle draws) in both eyes (default)
 // From stage a on, what one update makes for one render is there for the second one too: begin's
 // constants, the frame's memory, the engine's reset flags.
 // Ray tracing, path tracing, Ray Reconstruction and frame generation are refused with a log line.

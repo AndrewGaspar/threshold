@@ -71,7 +71,7 @@ constexpr Target kEffectsRecord{"record effects", 0x31b1380,
                                 "00 4c 8b fa 4c 8b e9"};
 
 // --- state ---------------------------------------------------------------------------------------------
-constexpr char kLastStage = 'f';
+constexpr char kLastStage = 'e';
 std::atomic<char> g_stage{kLastStage};
 std::atomic<bool> g_ready{false};                  // hooked
 std::atomic<Output> g_layout{Output::hsbs};        // what the back buffer really allows
@@ -116,13 +116,29 @@ void trip(const std::string& why) {
   TH_LOG("stereo: %s: one picture for both eyes until stereo.mode is set again", why.c_str());
 }
 
+// What the config says, read once per update: a change between the two calls waits for the next update.
+struct Now {
+  Options o;
+  char stage = '0';
+  bool pair = false;    // both eyes are wanted
+  bool packed = false;  // so (or because the swapchain was made for it) every picture goes into halves
+};
+Now now_from_config() {
+  Now n{options(), g_stage, false, false};
+  if (!g_ready) return n;
+  n.pair = n.o.mode == Mode::sbs;
+  n.packed = g_layout == Output::sbs || (n.pair && n.stage >= 'b');
+  return n;
+}
+Now g_now;  // the renderer's thread only
+
 // Why this update can't be a pair; empty if it can. "-" = nothing worth a log line.
 std::string refusal(const Frame& f) {
   {
     std::lock_guard lk(g_why_mu);
     if (!g_trip.empty()) return g_trip;
   }
-  if (!f.options[kOptWorld] || g_stage == '0') return "-";
+  if (!f.options[kOptWorld] || g_now.stage == '0') return "-";
   if (global<uint8_t>(kPathTracing)) return "path tracing is on: turn it off in the game's display settings";
   if (global<uint8_t>(kRayTracing)) return "ray tracing is on: turn it off in the game's display settings";
   if (global<uint8_t>(kSlFlags + 7)) return "Ray Reconstruction is on: turn it off in the game's display settings";
@@ -139,12 +155,6 @@ void say_why(const std::string& why) {
   g_why = why;
   static int said = 0;
   if (!why.empty() && why != "-" && why != g_trip && said++ < 30) TH_LOG("stereo: no 3D: %s", why.c_str());
-}
-
-// Side-by-side output is wanted (or the swapchain was made for it): every picture goes into halves.
-bool packed() {
-  if (!g_ready) return false;
-  return g_layout == Output::sbs || (options().mode == Mode::sbs && g_stage.load() >= 'b');
 }
 
 // --- end: each picture into its half ---------------------------------------------------------------------
@@ -316,8 +326,8 @@ void raise(std::atomic<uint32_t>& longest, DWORD ms) {
 }
 
 uintptr_t render_pair(const Frame& f, RenderCall render) {
-  const Options o = options();
-  const char stage = g_stage;
+  const Options& o = g_now.o;
+  const char stage = g_now.stage;
   const uint32_t upscaler = global<uint32_t>(kUpscaler);
   bool own = stage >= 'd';
   if (own && upscaler > 2) {
@@ -335,13 +345,12 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   void* const frame_buffer = global<void*>(kFrameBuffer);
   const uint8_t scene_reset = global<uint8_t>(kSceneReset);
   std::optional<Effects> effects;
-  if (stage >= 'f') effects.emplace(f.self);
+  if (stage >= 'e') effects.emplace(f.self);
   g_history_reset = false;
   g_own_state = own;
   for (int eye : {1, 2}) {
     Frame e = f;
     uint8_t* copy = eye_copy(f.options, stage >= 'c' ? eye_offset_m(o, eye == 1 ? -1 : 1) : 0, o.convergence_m);
-    if (stage < 'e') copy[kOptHud] = 0;
     e.options = copy;
     if (own) {
       if (g_live) load(f.self, g_state[eye - 1]);
@@ -383,7 +392,8 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
 }  // namespace
 
 bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
-  if (g_ready && options().mode == Mode::sbs) {
+  g_now = now_from_config();
+  if (g_now.pair) {
     std::string why = refusal(f);
     say_why(why);
     if (why.empty()) {
@@ -402,7 +412,7 @@ bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
 }
 
 static uintptr_t end_in_half(void* self, End_t original) {
-  if (!packed()) return original(self);
+  if (!g_now.packed) return original(self);
   int eye = g_eye;
   g_end_first = eye == 1, g_end_second = eye == 2;
   g_drawing = g_drawn = g_cleared = false;
@@ -483,7 +493,7 @@ void pair_trace(std::vector<std::string>& kv) {
   char b[400];
   snprintf(b, sizeof b,
            "pair=stage %c, output %s%s, pairs %llu, single %llu, longest %u + %u ms, restarts %u, viewport now %u", g_stage.load(),
-           output_name(g_layout), packed() ? "" : " (not used)", (unsigned long long)g_pairs.load(),
+           output_name(g_layout), now_from_config().packed ? "" : " (not used)", (unsigned long long)g_pairs.load(),
            (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(), g_restarts.load(),
            global<uint32_t>(kSlViewport));
   kv.push_back(b);
@@ -510,7 +520,7 @@ std::string pair_json() {
            "\"longest_ms\":[%u,%u],\"restarts\":%u,\"drawn\":{\"gamma\":%u,\"colour\":%u,\"hdr\":%u},\"clears_skipped\":%u,"
            "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"fences_held\":%u,\"resets_repeated\":%u,"
            "\"effects_repeated\":%u,\"effects_lost\":%u,\"stopped\":%s,\"why\":",
-           g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), packed() ? "true" : "false",
+           g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), now_from_config().packed ? "true" : "false",
            (unsigned long long)g_pairs.load(), (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(),
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),

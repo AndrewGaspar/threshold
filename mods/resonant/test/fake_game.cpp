@@ -4,6 +4,7 @@
 // our own. So it checks signatures, hook relocation, the camera copy and the trace; not the game.
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -94,10 +95,13 @@ static Command commands[3];
 static void* command_lists[3][4];
 static uint8_t constants_obj[16], fx_obj[0x100], ssao_obj[0x200];
 static int freed_early;
+static int ui_queue, ui_worst;                  // UI frames queued by the updates; the most one paint found
+static void (*between)();                       // runs after the next first eye, before the second
 static bool scene_reset, settings_changed;  // for the next update
 static uint32_t& fx_count(int off) { return *reinterpret_cast<uint32_t*>(fx_obj + off + 8); }
 static void fake_begin() {
   ++at<uint32_t>(0x5ed7400);
+  ui_queue++;
   at<void*>(0x6172618) = constants_obj;
   at<uint8_t>(0x611975b) = std::exchange(scene_reset, false);
   if (std::exchange(settings_changed, false)) at<uint8_t>(0x611975e) = 1;
@@ -132,7 +136,10 @@ static void t_draw_gamma(void*, void*) {  // binds the target itself, like the g
 }
 static void t_cull(void*) { culls++; }
 static void t_store() { stores++; }
-static void t_paint() { paints++; }
+static void t_paint() {
+  paints++;
+  ui_worst = std::max(ui_worst, std::exchange(ui_queue, 0));
+}
 
 static DWORD slow_ms;
 static void fake_render(void* self, const uint8_t* o) {
@@ -173,6 +180,7 @@ static void fake_render(void* self, const uint8_t* o) {
   reinterpret_cast<void (*)(void*)>(base + 0x3012070)(self);
   at<void*>(0x6172618) = nullptr, at<uint8_t>(0x611975d) = 0;
   memcpy(view_obj + 0x3b0, &x, 8);
+  if (between && calls.size() % 2) std::exchange(between, nullptr)();
 }
 static void fake_end(void*) {
   ends++;
@@ -392,10 +400,23 @@ static void test_pair(const Opt& world) {
   sbs('a');
   frame(world);
   CHECK(calls.size() == 2 && calls[0].x == 100 && calls[1].x == 100 && calls[0].cut && calls[1].cut);
-  CHECK(!calls[0].hud && !calls[1].hud && calls[1].culls > calls[0].culls);
+  CHECK(calls[0].hud && calls[1].hud && calls[1].culls > calls[0].culls);
   CHECK(calls[0].stores == 2 && calls[1].stores == 2 && calls[1].viewport == one);
   CHECK(screen.size() == 1 && screen[0].at == kFull && screen[0].call == 1);
   shared();
+  // 3D off and on, and a change between the two calls: both work on what the update began with.
+  ui_queue = ui_worst = 0;
+  for (int i = 0; i < 5; i++) {
+    write_ini("[stereo]\nmode = off\nstage = a\n[trace]\nenabled = 1\n");
+    Sleep(600);
+    calls.clear();
+    for (int k = 0; k < 9; k++) frame(world);
+    CHECK(calls.size() == 9 && calls[0].cut && !calls[1].cut);
+    sbs('a');
+    calls.clear();
+    for (int k = 0; k < 9; k++) frame(world);
+    CHECK(calls.size() == 18);
+  }
   // b: each in its half, whichever way the game draws it.
   sbs('b');
   for (draw_path = 0; draw_path < 3; draw_path++) {
@@ -404,6 +425,16 @@ static void test_pair(const Opt& world) {
     CHECK(calls.size() == 2 && calls[0].x == 100 && halves(0, 1));
   }
   draw_path = 0;
+  calls.clear();
+  between = [] {
+    write_ini("[stereo]\nmode = off\n[trace]\nenabled = 1\n");
+    Sleep(600);
+  };
+  frame(world);
+  CHECK(calls.size() == 2 && halves(0, 1));
+  frame(world);
+  CHECK(calls.size() == 3 && calls[2].cut && screen.size() == 1 && screen[0].at == kFull);
+  sbs('b');
   calls.clear();
   frame(menu);  // no world: one call, in both halves
   CHECK(calls.size() == 1 && !calls[0].cut && halves(0, 0) && calls[0].paints == 1);
@@ -447,19 +478,18 @@ static void test_pair(const Opt& world) {
     CHECK(calls.size() == 2 && calls[0].x == 100 && calls[0].cut && !calls[1].cut && calls[0].hud && halves(1, 1));
     at<uint8_t>(flag) = 0;
   }
-  // e: the HUD in both, painted once.
-  sbs('e');
+  // Every stage: the HUD in both, painted once.
   calls.clear();
-  frame(world), frame(world);
-  CHECK(calls.size() == 4 && calls[2].hud && calls[3].hud && calls[2].paints == 1 && calls[3].paints == 0);
-  CHECK(!calls[2].cut && !calls[3].cut && halves(2, 3));
+  frame(world), frame(world), frame(world);
+  CHECK(calls.size() == 6 && calls[2].hud && calls[3].hud && calls[2].paints == 1 && calls[3].paints == 0);
+  CHECK(!calls[4].cut && !calls[5].cut && halves(4, 5));
   CHECK(calls[2].effects == 3 && calls[3].effects == 0);
-  // f: the update's effects in both; the particle command starts from the same count again.
-  sbs('f');
+  // e: the update's effects in both; the particle command starts from the same count again.
+  sbs('e');
   shared();
   for (size_t i = 0; i < 4; i++)
     CHECK(calls[i].effects == 3 && calls[i].passes == 1 && calls[i].particles == 1 && calls[i].particle_draws == 6);
-  sbs('f', "swap_eyes = 1\n");
+  sbs('e', "swap_eyes = 1\n");
   calls.clear();
   frame(world);
   CHECK(calls[0].x > 100 && calls[1].x < 100);
@@ -471,6 +501,7 @@ static void test_pair(const Opt& world) {
   CHECK(calls.size() == 2);
   frame(world);
   CHECK(calls.size() == 3 && halves(2, 2));
+  CHECK(ui_worst == 1);  // no update went by without a paint
 }
 
 int main(int argc, char** argv) {
