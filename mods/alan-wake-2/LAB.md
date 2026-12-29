@@ -214,7 +214,43 @@ started the world, of which only the first rendered a world. No Xid or NVRM line
   So the loader lock may have been held by a stuck thread [inference].
 - Not known: whether the render thread was inside one of our hooks, and whether the game freezes here without the mod.
 
-**Next run (about 4 minutes)**: one launch, trace and stereo off, same save, 60 s in the world, `rendering` judged by the picture.
-`lab/freeze-watch` runs beside it (from `run0`): it reads `/proc` on the host and lists every thread's state, CPU use and wait channel when presents stop for 4, 15 and 40 s. A long load shows busy threads, a deadlock none. `slot freeze`
-then asks Wine's debugger for the stacks, as the last step (untried). `gdb` can't attach there: `ptrace_scope` is 1, and that is the person's setting. Frozen: not the engine hooks; launch once more with `--no-mod` to separate the proxy from the game and
-lab. Fine: turn the trace on in the world and wait 60 s. Frozen then: the hooks or the trace. Fine again: the freeze depends on the trace being on when the world starts, or is rare; repeat run 1's order once.
+The run planned here was made as runs 2 and 3, below.
+
+## Results: runs 2 and 3, 2026-12-29 00:22-00:28 [live], and the freeze's analysis
+
+Same save, settings and keys as run 1.
+
+| Run | Mod | After Space |
+|---|---|---|
+| r1 | trace on | about 10 s stall, 79 frames without a world, frozen |
+| r2 | loaded, trace and stereo off, no engine hook | about 10 s stall, a few frames at most, frozen for 86 s or more |
+| r3 | `--no-mod` | cutscene played for at least 40 s; no stall of 4 s or more |
+
+One run each, always in this order. r2 and r3 started from the same vkd3d and driver cache files. No Xid or NVRM line.
+
+**Run 2 froze when a Wine thread died** [live, logs]
+
+- `game.log` ends with `wine client error:284: read: Invalid argument`, written at 00:23:57.027. The last present was at 00:23:57.02 (from the watchdog's log line).
+- The host-side capture shows one thread fewer from 00:23:57.8. The one gone (host 1747304, one of the game's earliest) was in a wait during the stall. From then on the main thread spins and the render thread has nothing to do.
+- Wine prints that line in `read_reply_data` (ntdll/unix/server.c) when reading the thread's own reply pipe fails, then ends the thread [static]. A pipe doesn't give `EINVAL`. The likely
+  reason is that the pipe's descriptor number was closed by other code and reused for something else [inference]. `lab/fdwatch.c`'s test reproduces the same error that way.
+- r1 has no such line. The same fault can be silent: if the number now gives an end of file, Wine ends the thread without a message. Not shown for r1.
+- r3 has no such line, and none of the other runs on rayblaster has this one. Two runs of `ffxiii-pulse` have a relative, `write: Bad file descriptor`.
+- **Who closes the descriptor is not known.** Our DLL makes only Win32 calls, which don't close Unix descriptors directly. Open: something in Wine, the Vulkan driver, the Sight layer or this Proton build that our DLL's
+  presence provokes or only makes likelier (it opens and closes files 20 or more times a second), or chance.
+
+**The stall watchdog is not the cause, as far as a test can show** [laptop, same Proton build]. It suspends the render thread during DLSS's `vkCreateComputePipelines`, so it was the main suspect. A small program had its thread
+suspended and read the same way about 35,000 times, in waits, clock reads and pipeline compiles of 3 to 4 s: no wrong result, damaged register or hang. Not covered: DLSS itself, and the RTX 5090's driver.
+The watchdog's second report stopped short because the module lookup blocked, which fits a lock left held by the dead thread [inference].
+
+**Also excluded**: engine hooks and trace (r2 had none), missing or wrong dxgi exports, a second swapchain, our `DllMain`.
+
+**Next run (about 4 minutes)**: the current DLL, everything off, with the watcher.
+
+    lab/slot watch on; lab/slot up; lab/slot run0      # then Continue and Space as before
+    lab/slot fds                                       # after the freeze: who closed the descriptor
+    lab/slot freeze; lab/slot stop; lab/slot watch off
+
+`fdwatch.log` names the code that closed it. If it freezes with nothing in the log, the descriptor theory is wrong and `lab/slot freeze` gives the game's stacks (`lab/stacks`; run 2's `bt all` never reached the game). If it
+doesn't freeze, repeat once: the watcher changes timing. To narrow it down by parts, `MOD=build/variants/{bare,nohooks,nowatchdog} lab/slot run0` launches a DLL that only forwards, one without swapchain hooks, or one
+without the watchdog (local builds, not in the repo).

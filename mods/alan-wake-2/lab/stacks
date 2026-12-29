@@ -1,0 +1,14 @@
+#!/bin/bash
+# stacks EXE WINE OUTDIR: every thread's stack of one Wine process, with Wine's own debugger.
+# (`bt all` on its own walks every process of the prefix and never gets to the game.) Runs where the
+# game runs, with its WINEPREFIX. Reads and detaches; tested on a small program, not on the game.
+exe=$1 wine=$2 d=$3; export WINEDEBUG=-all
+f=$d/stacks.dbg; w=Z:${f//\//\\}
+dbg() { timeout 30 "$wine" winedbg "$@" </dev/null 2>/dev/null | tr -d '\r'; }
+info=$(dbg --command "info threads")
+# "PID EXE" heads its threads' lines, each "  TID  PRIO  NAME".
+read -r pid tids < <(awk -v e="$exe" '/^[0-9a-f]{8}/{on=$2==e; if(on)p=$1; next} on&&$1~/^[0-9a-f]{8}$/{t=t" "$1} END{print p t}' <<<"$info")
+[[ -n $pid ]] || { echo "no $exe among the prefix's processes"; head -40 <<<"$info"; exit 1; }
+echo "$exe: pid $pid, threads:$tids"
+{ echo "attach 0x$pid"; for t in $tids; do echo "bt 0x$t"; done; echo detach; echo quit; } >"$f"
+dbg --file "$w"

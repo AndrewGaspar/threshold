@@ -9,7 +9,9 @@
 #   slot trace                  trace on (live), 15 s, call order, view, flags
 #   slot eye left|right|off MM  one moved eye, screenshot
 #   slot freeze                 the game is stuck: Wine's own debugger lists every thread's stack. LAST step
-#                               before stop: attaching may kill the game. Not tried yet
+#                               before stop: attaching may kill the game. Tried on a test program only
+#   slot watch on|off           before run0: preload lab/fdwatch.c, which names who closed a descriptor
+#                               that Wine still used. slot fds prints what it found
 #   slot stop                   take the instance down, collect the log
 # The guard runs from `up` to `stop`: a GPU fault in the kernel journal, or a game of the person's
 # starting, takes our instance down at once and leaves $OUT/ABORT; every later step then refuses.
@@ -81,7 +83,7 @@ guard)
 run0)
   live; idle; [[ -e $OUT/guard.pid ]] || { echo "run 'up' first"; exit 1; }
   Q edit $I net=quiver-only | tail -1
-  say "launch"; Q launch $I --wait frame --timeout 120 | tail -3; say "frame"
+  say "launch"; Q launch $I ${MOD:+--mod "$MOD"} --wait frame --timeout 120 | tail -3; say "frame"
   shot run0 3; d=$(log); say "log folder: $d"; cat "$d/overlap.log" || echo "NO overlap.log: the proxy didn't load"
   grep -m2 'vkd3d-proton - build' "$d/game.log" || echo "no vkd3d build line"
   R <<S
@@ -94,8 +96,18 @@ S
 freeze)
   tail -130 "$OUT/freeze.log"; P=$(Q show $I | sed -n 's/^prefix = "\(.*\)"/\1/p' | head -1)
   b=/home/ajg/.local/share/Steam/compatibilitytools.d/$PROTON/files/bin
-  timeout 40 quiver --machine $HOST lab exec $I -- env WINEPREFIX="$P" WINEDEBUG=-all "$b/wine" winedbg --command "bt all" >"$OUT/winedbg.log" 2>&1 || true
-  say "winedbg: $(wc -l <"$OUT/winedbg.log") lines in $OUT/winedbg.log"; head -5 "$OUT/winedbg.log" ;;
+  scp -q mods/alan-wake-2/lab/stacks $HOST:Games/quiver-lab/instances/$I/lab/stacks
+  timeout 90 quiver --machine $HOST lab exec $I -- env WINEPREFIX="$P" bash /lab/stacks AlanWake2.exe "$b/wine" /lab >"$OUT/winedbg.log" 2>&1 || true
+  say "stacks: $(wc -l <"$OUT/winedbg.log") lines in $OUT/winedbg.log"; head -5 "$OUT/winedbg.log" ;;
+watch)
+  if [[ ${2:-} == on ]]; then
+    gcc -O2 -shared -fPIC -o build/fdwatch.so mods/alan-wake-2/lab/fdwatch.c
+    scp -q build/fdwatch.so $HOST:Games/quiver-lab/instances/$I/lab/fdwatch.so
+    Q edit $I env.LD_PRELOAD=/lab/fdwatch.so env.FDWATCH_LOG=/lab/fdwatch.log | tail -1
+  else Q edit $I env.LD_PRELOAD= env.FDWATCH_LOG= | tail -1; fi ;;
+fds)
+  R <<<"cd ~/Games/quiver-lab/instances/$I/lab && cat fdwatch.log; d=\$(ls -dt runs/r* | head -1); grep -H 'wine client error' \$d/game.log" >"$OUT/fdwatch.log" 2>&1 || true
+  tail -60 "$OUT/fdwatch.log" ;;
 key)   live; Q key $I "$2"; shot "key-$(date +%H%M%S)" 2 ;;
 trace)
   live; Q set $I 'install:overlap.ini:[trace]enabled=1' --wait | tail -1; sleep 15
