@@ -93,6 +93,9 @@ namespace overlap {
 const Build& build() { static Build b{0, 0, "", true}; return b; }
 template <> uint8_t* global_at<uint8_t>(uintptr_t r) { return image + r; }
 template <> uint32_t global<uint32_t>(uintptr_t r) { return r == rva::kTemporalFrame ? frame : kinds[r]; }
+static int batches_reset = 0;
+static bool no_function = false;
+void* function(uintptr_t r) { return r == rva::kResetBatches && !no_function ? reinterpret_cast<void*>(+[](void* b) { *static_cast<int*>(b) = 0, batches_reset++; }) : nullptr; }
 bool install(uintptr_t r, void* detour, void** original) {
   if (r == rva::kVideos) return *original = (void*)f_videos, call_videos = (decltype(call_videos))detour, true;
   hooked = true;
@@ -136,15 +139,32 @@ struct Engine {
     put(b, kEffectLists[list], EngineList{lists[list], l.count + 1, 32});
   }
   std::string ran;  // what a render did
+  // A particle draw's list. Its entries come from a scratch memory that starts over with each render, so what an earlier
+  // render left in a list points to entries that are something else by now.
+  struct Entry { int render; int pad; void* pad2; Entry* next; };
+  struct Draws { int* batches; Entry* first; uint32_t count, a; uint64_t c; uint32_t d; };
+  Entry scratch[64];
+  int renders = 0;
+  bool stale = false;  // the pass walked into an earlier render's entries: the crash of r21
   static std::string name(uint8_t* c) { return reinterpret_cast<Command*>(c)->name; }
   void render() {
     ran.clear();
+    Entry* next = scratch;
+    renders++;
+    for (auto& s : scratch) s = {-1, 0, nullptr, reinterpret_cast<Entry*>(8)};
     for (int k = 0; k < 3; k++) {  // the declaration, then the recording: each empties its lists
       auto l = field<EngineList>(b, kEffectLists[k]);
       for (uint32_t i = 0; i < l.count; i++) {
         uint8_t* c = static_cast<uint8_t**>(l.list)[i];
         ran += name(c) + (k == 2 ? "x" + std::to_string(field<uint32_t>(c, kParticleCount) + 3) : "") + " ";
-        if (k == 2) put(c, kParticleCount, field<uint32_t>(c, kParticleCount) + 3);
+        if (k == 2) {
+          put(c, kParticleCount, field<uint32_t>(c, kParticleCount) + 3);
+          auto* d = reinterpret_cast<Draws*>(field<uint8_t*>(c, 0x330));
+          for (int n = 0; n < 3; n++) *next = {renders, 0, nullptr, d->first}, d->first = next++, d->count++, ++*d->batches;
+          uint32_t good = 0;
+          for (Entry* x = d->first; x && good < 64 && x->render == renders; x = x->next) good++;
+          stale |= good != d->count || *d->batches != 3 || d->d;
+        }
       }
       put<uint32_t>(b, kEffectLists[k] + 8, 0);
     }
@@ -191,9 +211,12 @@ int main() {
   put(clear.b, 0x90, Engine::handle(kMask)), put(mask.b, 0x290, Engine::handle(kMask)), put(trail.b, 0x290, Engine::handle(kTrail));
   alignas(8) uint8_t group[0x18] = {};
   pg.add(1, 0x0d, Engine::handle(kScreen)), pg.into(group + 8), put(several.b, 0x90, group), put<uint32_t>(several.b, 0x290, 1);
+  int batches = 0;
+  Engine::Draws draws{};
   auto fill = [&](Engine& e) {
     for (Command* c : {&step, &swap, &clear, &mask, &trail, &several, &odd}) e.queue(0, *c);
     e.queue(1, distort), put<uint32_t>(sparks.b, kParticleCount, 2), e.queue(2, sparks);
+    draws = {&batches, nullptr, 0, 0, 0, 0}, batches = 0, put(sparks.b, 0x330, &draws);  // a new command's
   };
   const std::string all = "step swap clear mask trail several odd distort sparksx5 ";
   Engine e;
@@ -202,6 +225,15 @@ int main() {
   CHECK(e.ran == all);
   e.render();
   CHECK(e.ran.empty());  // the fault: nothing left for the second render
+  {  // without the engine's function: no second try, rather than a list with the first render's entries
+    no_function = true;
+    fill(e);
+    Effects fx(e.b);
+    e.render(), fx.again(true), e.render();
+    CHECK(e.ran.empty() && !e.stale);
+    no_function = false;
+  }
+  CHECK(effects_prepare());
   for (bool steps_too : {true, false}) {
     fill(e);
     Effects fx(e.b);
@@ -212,6 +244,7 @@ int main() {
     CHECK(e.ran == (steps_too ? all : "clear mask several odd distort sparksx5 "));
     e.render();
     CHECK(e.ran.empty());  // and nothing for the next update
+    CHECK(!e.stale && batches_reset);
   }
   {  // a stale handle, and a name beyond the table: not known, so the step is repeated
     Parameters pp;

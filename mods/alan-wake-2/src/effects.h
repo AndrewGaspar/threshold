@@ -28,6 +28,8 @@ class Effects {
   std::vector<uint32_t> particles_;  // counts that the recording adds to
 };
 
+bool effects_prepare();  // find the function again() needs; false = again() does nothing
+
 // Lens flares and their occlusion queries. The recording may run on another thread and, for the second render, after
 // the world render's return: the call stays set until the end of the frame.
 bool flares_prepare();       // install the hooks

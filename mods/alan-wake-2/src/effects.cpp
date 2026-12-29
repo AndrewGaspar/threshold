@@ -302,8 +302,15 @@ Effects::Effects(uint8_t* engine) : engine_(engine) {
   for (uint32_t i = 0; i < lists_[2].count; i++) particles_.push_back(field<uint32_t>(particle(i), kParticleCount));
 }
 
+namespace {
+void (*g_reset_batches)(void*) = nullptr;
+}
+bool effects_prepare() {
+  static const bool ok = (g_reset_batches = reinterpret_cast<void (*)(void*)>(function(rva::kResetBatches))) != nullptr;
+  return ok;
+}
 void Effects::again(bool steps_too) const {
-  if (!engine_ || !(lists_[0].count | lists_[1].count | lists_[2].count)) return;
+  if (!g_reset_batches || !engine_ || !(lists_[0].count | lists_[1].count | lists_[2].count)) return;
   for (int i = 0; i < 3; i++) {
     const auto now = field<EngineList>(engine_, kEffectLists[i]);
     if (now.count || now.list != lists_[i].list) {  // not emptied, or moved: not what we know
@@ -311,7 +318,14 @@ void Effects::again(bool steps_too) const {
       return;
     }
   }
-  for (uint32_t i = 0; i < lists_[2].count; i++) memcpy(particle(i) + kParticleCount, &particles_[i], 4);
+  for (uint32_t i = 0; i < lists_[2].count; i++) {
+    memcpy(particle(i) + kParticleCount, &particles_[i], 4);
+    // The first render's entries: of the other eye, and their memory is used again (r21's crash).
+    if (auto* draws = field<uint8_t*>(particle(i), kParticleDraws)) {
+      memset(draws + kDrawsFirst, 0, 8), memset(draws + kDrawsCount, 0, 4), memset(draws + kDrawsOther, 0, 4);
+      if (void* batches = field<void*>(draws, 0)) g_reset_batches(batches);
+    }
+  }
   uint32_t counts[3] = {lists_[0].count, lists_[1].count, lists_[2].count};
   if (!steps_too && counts[0]) {
     const auto keep = without_steps(engine_, commands_);

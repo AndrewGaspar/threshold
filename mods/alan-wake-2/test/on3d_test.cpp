@@ -167,6 +167,7 @@ PictureEngine picture_engine(void* r, th::stereo_common::Output) {
   };
   return e;
 }
+bool effects_prepare() { return true; }
 bool flares_prepare() { return true; }
 void flares_call(int) {}
 bool videos_prepare() { return true; }

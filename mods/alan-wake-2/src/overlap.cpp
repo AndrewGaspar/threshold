@@ -476,6 +476,7 @@ void hook_if_wanted() {
     prepare_pair();
     if (g_stage >= 'c') closeup_prepare();
     if (g_stage >= 'e') picture_prepare();
+    if (g_stage >= 'f' && !effects_prepare()) TH_LOG("stereo: distortion, glow and particles stay in one eye");
     if (g_stage >= 'f' && !flares_prepare()) TH_LOG("stereo: the lens flares stay in one eye");
     if (g_stage >= 'f' && !videos_prepare()) TH_LOG("stereo: videos in the world may play too fast");
   }

@@ -44,6 +44,7 @@ constexpr uintptr_t kPoolRelease = 0x22271d0;  // (pool*, pooled texture*)
 // Effects that a render uses up (STEP3.md, "Effects that only the first render draws"). Both hooked.
 constexpr uintptr_t kFlares = 0x2364b10;       // (engine*, view count, List*)
 constexpr uintptr_t kDrawQueries = 0x22d08f0;  // (engine*, List*): occlusion queries; empties its command list first
+constexpr uintptr_t kResetBatches = 0x1356a30;  // (batch table*): empties it. Called, not hooked
 constexpr uintptr_t kVideos = 0x21c18f0;        // (VideoStreamerFactory*, u8 location, float seconds): next pictures. The world's have location 1
 constexpr uintptr_t kTimelineCameras = 0x1e18ca0;  // coregame::timelinecamera::update_cameras (entity*, world, world, time*, share*)
 constexpr uintptr_t kApplySettings = 0x22368e0;    // (RI*, const settings*, u32 flags): copies them to RI+0x5d0
@@ -111,6 +112,10 @@ constexpr size_t kTlsReady = 0x70, kTlsContext = 0x467f0;
 // render pass; particle draws. The declaration empties the first, the recording the other two.
 constexpr size_t kEffectLists[] = {0x28, 0x38, 0x48};
 constexpr size_t kParticleCount = 0x938;  // u32 of a particle draw: handles so far, the recording adds to it
+// Its draw list, filled by the recording and used by the declaration's pass: {batch table*, first entry*, u32 count, ?, u32}.
+// The entries live in a scratch allocator that the next render reuses; the engine empties such a list with the three zeros
+// and kResetBatches (0x22d0926, 0x2340e60).
+constexpr size_t kParticleDraws = 0x330, kDrawsFirst = 0x08, kDrawsCount = 0x10, kDrawsOther = 0x20;
 // Its table of textures; a handle is {u16 index, u16 generation}, index 0 = none.
 constexpr size_t kGfxEntries = 0x78, kGfxCount = 0x80, kGfxEntrySize = 0x78, kGfxType = 0x68, kGfxGeneration = 0x70;
 constexpr uint8_t kGfxTexture = 1, kGfxDepth = 2;               // 4 and 5 are the engine's own; 3 isn't read

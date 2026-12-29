@@ -463,6 +463,27 @@ Build 7db69d1, GE-Proton11-19-hypxr-r2, hsbs. **3D never came on**: the mod mist
 - The guard on rayblaster worked, and in a drill took the instance down by itself.
 - HDR can't be switched in the game's menu on the lab's display.
 
+## Results: launch A, r19 to r21, 2026-12-29 09:20-09:53 [live]
+
+r19 and r20 (4d46dc0) were ended by our own scripts before the world was drawn and say nothing. **r21**: build d40ac89, GE-Proton11-19-hypxr-r2, **ntsync** (r13 to r17 ran on fsync, r18 to r21 on ntsync), hsbs, 13.5 minutes, no Xid. Ended by a crash at f.
+
+**Depth** (`lab/depth`, shift between the halves in pixels of a half, 960 wide; Lake House, standing still, nearest and farthest 5 %):
+
+| | wall, 32.5 mm | wall, 100 mm | lamp, 32.5 mm |
+|---|---|---|---|
+| e | -22, +8 | -70, +21 | -24, +10 |
+| f, effects_once 0 | -23, +7 | -67, +23 | -24, +11 |
+| f, effects_once 1 | -24, +7 | -72, +21 | -24, +10 |
+
+So Aberrant's fault (the same view twice with effects_once) isn't here.
+
+- **At f the distortion and the lamp's glow are in both halves**, with effects_once 0 and 1, and look like the one-eye pictures. At e they are in the right half only, as in r17.
+- Flares: 5263 in both renders, queries drawn 5266 and 5260 times by the two eyes. A lamp that the hand hid from one eye kept its glow in both ("lights only one eye saw" 678).
+- effects_once 1 leaves out about 22 commands per pair ("mixed" 0). Whether 0 plays effects too fast isn't decided: the game's own light flicker and shaking hide it in tapes of all modes.
+- **Crash at f**, access violation at 0x23933a3, when the first checkpoint's opening video gave way to the scene in the engine. Cause and fix: STEP3.md, "Effects that only the first render draws", 1. The video itself, shown twice side by side, was fine.
+- In hsbs the mouse pointer in the game's menus belongs to the full-width picture: an entry shown at 0.04 of the display's width takes a click at 0.085.
+- Not reached: the close-up limit in a cutscene, depth of field, moving fog, a conversation.
+
 ## The next launches, planned 2026-12-29 [not run]
 
 **First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.

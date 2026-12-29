@@ -38,6 +38,8 @@ constexpr Sig kSigs[] = {
      "45 89 7b 08"},
     {rva::kStorePrevious, "previous-transform store",
      "40 53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 58 48 8b f9 c6 84 24 a0 00 00 00 00"},
+    {rva::kResetBatches, "reset draw batches",
+     "48 83 79 38 00 76 2b 48 8b 41 58 48 8b 51 40 48 c1 e2 04 48 03 d0 48 3b c2 74 17 0f 1f 44 00 00"},
     {rva::kJoinJob, "join job",
      "40 53 57 48 83 ec 28 80 7a 0b 00 48 8b da 48 8b f9 0f 85 ?? ?? ?? ?? 80 7a 0a 01 c6 42 0b 01 0f 85 ?? ?? ?? ?? "
      "48 8b 12 48 89 6c 24 40 4c 89 74 24 20 0f b6 42 04 90 3c 03 75 1e b9 04 00 00 00 b0 03 f0 0f b0 4a 04 75 07 f0 "

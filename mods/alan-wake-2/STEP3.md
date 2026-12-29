@@ -211,6 +211,10 @@ Recording also adds to each particle draw's handle count (+0x938). The commands 
 *Fix:* `Effects` saves counts and pointers before the first render and puts them back before the second, after the jobs are joined, if the lists are empty and where they were. Commands that only carry a lasting texture a step on (dispatch, swap, draw on top) are left out
 the second time (`stereo.effects_once`), or an effect would run at double speed. That filter is Aberrant's. What it can't read (shader-name kinds 6 and 7, resource type 3) counts as belonging to this render, so the step is repeated.
 
+*Particle draws keep a list of their own* (command +0x330: {batch table, first entry, count, ...}), which the recording fills (0x22cab70, 0x22c6ec0, 0x22c7410) and the declaration's pass walks (0x2340a90, 0x2393310). Entries come from a per-thread scratch allocator (0x2392ed0), and only the command's destructor empties
+the list (0x2340e60). Repeated without emptying it, the second eye's pass walks the first eye's entries, whose memory is in use again: **the crash of r21** (12 entries, the 7th garbage: 6 new ones and the first of 6 old ones). *Fix, since 0.1.4:* before the second render the list is emptied as the engine does it (three zeros and 0x1356a30, as in 0x22d0926).
+[static, r21's registers; the model in `test/effects_test.cpp` fails without it; not run in the game]
+
 **2. A history reset because both renders have the same frame number.** The flare pass (0x2364b10) keeps a ring of brightness samples per flare and empties it unless the flare was last seen in the update before (+0x8c against 0x39271d4). In the second render it was last seen in
 *this* update: ring empty, brightness 0. *Fix:* the second render starts from the state the first one started from.
 
