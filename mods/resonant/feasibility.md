@@ -118,7 +118,8 @@ Candidates here in section 9.
 | Streamline viewport (DLSS SR and RR history) | one static handle at `0x5cd49b0`, value 1 at `0x5cd49d0` | use another value for the right eye, with its own options and constants [S]. Constants set at `0x1d9b450`; evaluate at `0x1d9cee0` and in `0x3025770` |
 | TAA previous frame | `SSAA::m_pPreviousFrame` (`this+0x168`) | [Str][S] |
 | NRD instance | code `0x1d57c20`, `0x1d58330` | needs a second instance; largest single item [S] |
-| direct-light denoiser histories, SSAO, volumetric lighting | pointer members (names in strings) | [Str] |
+| SSAO | `rend::SSAO` (`renderer+0x108`) `+0x148[2]`, `+0x158[2]`, by the frame number's last bit | swapped per eye [S]; section 13 |
+| direct-light denoiser histories, volumetric lighting | pointer members (names in strings) | [Str] |
 | meshlet visibility and occlusion from the last frame | `g_bMeshletVisibilityPrevious`, `main_camera_occlusion` | shared use may cull objects in one eye [Str][G] |
 | auto exposure | `this+0x180` | should be *shared*: take the left eye's [S][G] |
 | jitter index, frame number, random seed | `0x617258c`, `0x6172590` | same for both eyes [S][G] |
@@ -249,7 +250,7 @@ Its traps, checked against this exe:
 **Measure first:** AS builds, initial candidates, reuse, path-trace dispatch, denoise/RR, each per eye.
 AS build time and initial candidates bound what sharing can save.
 
-## 11. Step 3: both eyes in one update (built, not run)
+## 11. Step 3: both eyes in one update (crashed at stage a, fixed, not run again)
 
 `src/pair.cpp`; the lab procedure is in [LAB.md](LAB.md). Everything here is [S] or checked against the stand-in program;
 only the game can show that a second call survives.
@@ -264,7 +265,9 @@ whose picture goes into both halves.
 | cut flag `0x6172561` | the game's; 1 when the pair is new or (stages a to c) always | the same value again (the left call's end cleared it) |
 | previous camera `rend::View+0x3b0..0x490`, last jitter `+0x498` | put back from the left eye's last frame, saved after | the right eye's |
 | graph's kept textures `0x6119610` | the left eye's list | the right eye's list |
+| ambient occlusion histories | the left eye's | the right eye's |
 | Streamline viewport `0x5cd49d0` | the game's (1) | 2 |
+| what the update made for one render (section 13) | as begin left it | put back |
 | previous transforms `0x3000100`, `0x321f900` | skipped | run |
 | views already culled `renderer+0xc8` | cleared by begin | cleared again (`0x309e7d0`) |
 | UI | painted and composited | composited |
@@ -306,7 +309,46 @@ Details in [LAB.md](LAB.md). [L] = live, 2026-12-29.
   - The UI (`ui::UIRenderer`) paints its views in `0x353e040` (drains a queue) and composites them in `0x353e3c0`.
   - DLSS options and constants are sent on every render, for the handle at `0x5cd49b0`.
 
+## 13. What one update makes for one render
+
+The first run of step 3 ([LAB.md](LAB.md)) died in the first pair, reading address 0 at `+0x323ded4` [L]. Everything else
+here is [S], and none of the fixes has run in the game.
+
+**Cause.** Begin puts its per-frame constant buffer (`renderer+0x490`) in the global `0x6172618` (`0x300f032`, the only
+writer), and the tail of `renderFrame` clears it (`0x30170ae`). The second call's lighting passes (`0x32023b0`: deferred
+point lights, and five more functions) read null. The buffer itself is still there. It is Control's first trap again.
+
+**Method.** Call graphs of begin (`0x300b8c0`) and `renderFrame` (`0x3012a20`), following direct calls and lambdas through
+their vtables: 1319 and 4264 functions. Compared: globals written by begin or outside against those read and cleared in the
+render; members emptied in the render and appended to outside it; every wait; every use of the frame number. **Virtual calls
+on engine objects aren't followed**, so a consumption behind one can be missing from this list.
+
+| Used up by the first call | What the second one would do | Fix in `pair.cpp` | From stage |
+|---|---|---|---|
+| constants pointer `0x6172618` | read null: the crash | put back | a |
+| frame fences `0x5ed7390`: end first frees every frame whose fence is done (`0x1d57700`), then queues {frame number, fence} (`0x1d575b0`). Both calls share a frame number | end of the second call frees the frame's memory, begin's buffers included, while its own GPU work isn't even submitted | drop the first call's entry; its work is still submitted | a |
+| `0x611975b` (from begin; cleared in the scene and HUD pass `0x3032947`) | miss the reset | put back | a |
+| `0x611975e` settings changed, used up in `0x3019380`, raises `0x611975d` (reset of DLSS, TAA and exposure histories), cleared by the tail | keep a stale right history after a settings change | raise `0x611975d` again | a |
+| SSAO: textures by frame number, last frame's released at the end of its filter (`0x2fa3c30`) | no history for the right eye, the right eye's for the left | each eye its own four pointers | d |
+| `GfxGraphEngine` (`renderer+0xe8`): command lists at `+0x28`, `+0x38`, `+0x48`, filled by the update's messages, emptied in `0x31b0eb0` and `0x31b1380` | leave these effects out of the right eye | put the counts back, and each particle command's handle count (`+0x648`), which recording adds to | f |
+
+Stage f runs those commands twice. They draw, dispatch, clear, resize or swap textures (vtables `0x52063f0` to `0x5206960`),
+so an effect that swaps its textures takes two whole steps per update: right in form, twice as fast. That is why f is the
+last stage. The list at `+0x58` (particles into textures) is left at once per update.
+
+**Looked for and not found:** Control's second trap, results that are popped once per update and waited for. Every job wait in
+the tree is on a job made in the same call or checks a generation number; GPU waits are on work already submitted.
+
+**Fine as they are:** the other globals the tail clears (`0x6172600` to `0x6172680`) are set again in each call or not read;
+the options and capture handle are read or counted, never moved out; object uploads are mapped and unmapped within a call;
+building the graph twice is something the engine does itself (loop at `0x3016f2d`).
+
+**Still different in the picture:** exposure, particles, clouds and shadow statistics step twice. In stages a to c both calls
+send Streamline constants for the same viewport and frame.
+
+The stand-in program plays all six, and `test/run` was seen to fail with each fix taken out in turn.
+
 ## Not established
 
-Whether a second call survives; any cost figure; the complete per-eye state; the camera-relative
+Whether a second call completes with section 13's fixes; any cost figure; the complete per-eye state; the camera-relative
 question; packet ids for begin and present (inferred from order); NoMoreFlat's method.

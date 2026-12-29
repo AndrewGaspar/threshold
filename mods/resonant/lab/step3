@@ -7,7 +7,7 @@
 #   watch   run it in the background: an Xid/NVRM line, the person's game or a stall takes OUR instance down
 #   launch  everything off        shot N   a screenshot        key K    one key, after looking at a screenshot
 #   stall   hold one Present for 7 s and check that the log says so
-#   walk    in the world, standing still, HUD visible: stages a to e, each checked; stops at the first bad one
+#   walk    in the world, standing still, HUD visible: stages 0 and a to f, each checked; stops at the first bad one
 #   try S   one stage             off      3D off again, compared with the start
 #   down    stop, fetch the log, down
 # Screenshots and logs go to build/lab/step3 (never into the repo).
@@ -43,8 +43,11 @@ halves() {  # FILE: difference of its halves, and of each half and the squeezed 
 }
 bad() {
   echo "STAGE $1 BAD: $2"
-  L set $I "${INI}mode=off" --wait; log >"$OUT/bad-$1.log"
-  echo "3D is off, the game still runs. Look at $OUT, then: $0 down"; exit 1
+  log >"$OUT/bad-$1.log"; grep -aE 'fault:|stall:|stereo:' "$OUT/bad-$1.log" | tail -40
+  if S "pgrep -f '[C]ONTROLResonant.exe' >/dev/null"; then
+    L set $I "${INI}mode=off" --wait; echo "3D is off, the game process still runs. Look at $OUT, then: $0 down"
+  else echo "the game is gone (a crash, not a hang). Look at $OUT, then: $0 down"; fi
+  exit 1
 }
 counters() {  # STAGE BEFORE AFTER CALLS: what the mod counted in between is what this stage should do
   python3 -I - "$@" <<'PY'
@@ -57,13 +60,20 @@ need = lambda ok, what: ok or bad.append(what)
 near = lambda x, want: abs(x - want) <= max(4, want * .02)
 need(a["hooked"] and a["stage"] == st, f"not in stage {st}")
 need(not a["stopped"] and not a["why"], f"no 3D: {a['why'] or 'stopped'}")
+if st == "0":  # one call as the game makes it, hooks in place
+    need(n == 0 and d("single") > 20, f"{n} pairs, {d('single')} single updates")
+    print(f"  {d('single')} updates, one call each")
+    if bad: print("  " + "; ".join(bad)); sys.exit(1)
+    sys.exit(0)
 need(n > 20, f"only {n} pairs")
 need(d("single") <= 2, f"{d('single')} updates without a pair")
+need(near(d("fences_held"), n), f"{d('fences_held')} frame fences held for {n} pairs")
+if st >= "f": need(d("effects_lost") == 0, f"effects lists not as expected {d('effects_lost')} times"); print(f"  effects repeated for {d('effects_repeated')} pairs")
 if st == "a": need(drawn == 0 and d("clears_skipped") == 0, "output was touched")
 else: need(near(drawn, 2 * n) and near(d("clears_skipped"), n), f"{drawn} draws, {d('clears_skipped')} clears skipped for {n} pairs")
 need(near(d("stores_skipped"), 2 * n) if st >= "d" else d("stores_skipped") == 0, f"{d('stores_skipped')} transform stores skipped for {n} pairs")
 need(d("restarts") <= (1 if st >= "d" else 0), f"histories restarted {d('restarts')} times")
-if st == "e": need(d("ui_skipped") > .9 * n and near(d("ui_painted"), d("ui_skipped")), f"UI painted {d('ui_painted')}, skipped {d('ui_skipped')} for {n} pairs")
+if st >= "e": need(d("ui_skipped") > .9 * n and near(d("ui_painted"), d("ui_skipped")), f"UI painted {d('ui_painted')}, skipped {d('ui_skipped')} for {n} pairs")
 order = r"a:F\[w.\]\(E\(\)\) F\[w.\]\(E\(\)\) P\(D\)$"
 got = max(c["orders"], key=c["orders"].get) if c["orders"] else "none"
 need(re.match(order, got), f"order {got}")
@@ -82,9 +92,9 @@ try() {
   [[ $(stalls) -le $(expected_stalls) ]] || abort "stage $s: the game stopped presenting"
   L shot $I "$o.png" --settle 1 || bad "$s" "no screenshot"
   counters "$s" "$o.before.json" "$o.after.json" "$o.calls.json" || bad "$s" "see above"
-  if [[ $s == a ]]; then
+  if [[ $s == 0 || $s == a ]]; then
     a=$(diff_of "$OUT/start.png" "$o.png"); echo "  against the start: $a (the HUD is missing, histories reset: noise is expected)"
-    awk -v a="$a" 'BEGIN{exit !(a!="" && a<.12)}' || bad a "the picture changed too much"
+    awk -v a="$a" 'BEGIN{exit !(a!="" && a<.12)}' || bad "$s" "the picture changed too much"
   else
     read -r l a b < <(halves "$o.png"); echo "  left against right $l; each half against the start $a $b"
     awk -v a="$a" -v b="$b" 'BEGIN{exit !(a!="" && b!="" && a<.09 && b<.09)}' || bad "$s" "a half isn't the squeezed picture"
@@ -145,7 +155,7 @@ stall)
 walk)
   ready; L set $I "${INI}mode=off" "${INI}separation=32.5" "${INI}convergence=4" --wait
   L shot $I "$OUT/start.png" --settle 2
-  for s in a b c d e; do try $s; done
+  for s in 0 a b c d e f; do try $s; done
   "$0" off ;;
 try) try "${2:?stage}" ;;
 off)
