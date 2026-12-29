@@ -3,6 +3,7 @@
 #include "core/present.h"
 #include "closeup.h"
 #include "engine.h"
+#include "probe.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
 
@@ -22,6 +23,7 @@ void features_register() {
   present_on([](IDXGISwapChain* sc, uint64_t) {
     trace_mark('D');
     aberrant::closeup_present(sc);
+    aberrant::probe_present(sc);
   });
 }
 

@@ -8,7 +8,7 @@ In the game's display settings:
 
 - **DLSS on** as the upscaler, any quality. With FSR the picture is noisy in 3D.
 - **Off:** path tracing, ray tracing, Ray Reconstruction, frame generation. With any of them on you get the normal flat picture, and `aberrant.log` says which one it was.
-- **HDR off for 3D for now**: HDR in 3D has only had a short test in a test setup (3840x2160, where it looked right), not on a real desktop. This is not a cure for the hang described next.
+- **HDR** can stay on: in the lab it passed with 3D at 3840x2160 (a short run in a test setup, not on a real desktop). Turning it off isn't known to prevent the hang described next; start without it once if you want to be cautious.
 
 Depth of field, motion blur, film grain, lens distortion and vignette can stay as you like them.
 

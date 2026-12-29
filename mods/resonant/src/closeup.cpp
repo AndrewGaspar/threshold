@@ -85,6 +85,8 @@ void closeup_install() {
     TH_LOG("stereo: no cutscene signal: the close-up limit treats cutscenes like play (slow)");
 }
 
+int closeup_signal() { return g_cinematic; }
+
 double closeup_separation(const stereo_common::Options& o, const uint8_t* view, bool cut, bool* step) {
   *step = false;
   const bool on = o.max_crossed > 0;

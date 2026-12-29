@@ -18,7 +18,9 @@
 #   full                 a launch of its own: full side-by-side, in a nested Hyprland (also shows the window tag)
 #   hdr [sdr]            a launch of its own at 3840x2160, half side-by-side, with HDR as the person has it, or without
 #   hdr-check hdr|sdr    in the world: both halves whole, two views, drawn the HDR way
-#   perf-launch, perf    a launch of its own; in the world, camera still: frame times under the GPU lock
+#   cut-launch           a launch with the probe (lab/debug.ini): what one eye lacks at a cut
+#   cut NAME SECONDS [part=value…]   from now on that long: when a half was black or darker, and what differed; parts as in lab/debug.ini
+#   perf-launch, perf    a launch of its own at 3840x2160 with HDR; in the world, camera still: 2D against 3D under the GPU lock
 #   restore              the instance's display and environment as `make` set them (after full, hdr, perf)
 set -uo pipefail
 OUT=${OUT:-$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)/build/lab/session}
@@ -201,14 +203,40 @@ perf)
   ready; conf '[trace]enabled=0'
   [[ -n ${DRY:-} ]] || L show $I | grep -qi 'sight' || { echo "needs sight=on (relaunch: $0 perf-launch)"; exit 1; }
   v='install:aberrant.ini:[stereo]'
+  load() { S "date +%T; cat /proc/loadavg; nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu,clocks.gr --format=csv,noheader
+    nvidia-smi pmon -c 1 -s um; ps -eo pcpu,etimes,comm --sort=-pcpu | head -8"; }
+  load | tee "$OUT/load-before.txt"
+  if [[ -z ${DRY:-} ]]; then "${SSH[@]}" "timeout 900 vmstat -t -S M 5" </dev/null >"$OUT/load-during.txt" 2>/dev/null & vm=$!; trap 'kill $vm 2>/dev/null' EXIT; fi
   L bench $I --gpu --frames --power --rounds 5 --settle 6 --window 20 --samples 0 --out "$OUT/perf" \
-    --variant off="${v}mode=off" --variant 3d="${v}mode=sbs;${v}stage=e" --variant 3d-f="${v}mode=sbs;${v}stage=f"
-  defaults ;;
+    --variant off="${v}mode=off" --variant 3d="${v}mode=sbs;${v}stage=e"; rc=$?
+  load | tee "$OUT/load-after.txt"; defaults; now_ok; exit $rc ;;
+cut-launch)
+  modcopy "$OUT/mod-cut" mode=sbs; cat "$here/debug.ini" >>"$OUT/mod-cut/aberrant.ini"
+  person_plays && exit 1; "$0" unwatch 2>/dev/null; L down $I; "$0" settings || exit 1
+  L edit $I display=1920x1080@60 display.hdr=off sight=off || exit 1
+  "$0" make && "$0" watch "${MINUTES:-30}" || exit 1; ready
+  launch --mod "$OUT/mod-cut" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  [[ -n ${DRY:-} ]] || log | grep -a 'probe: constants 1, shaders 1, UI 1' || { log | grep -aE 'probe|engine:'; echo "BAD: the probe isn't whole"; exit 1; }
+  echo "to a cut (a look before each key), and just before it: $0 cut NAME SECONDS" ;;
+cut)
+  n=${2:?name}; ready; now_ok; parts=(ui_paint=0 world_videos=0 hud_videos=0 stores=0 fx_batch=0 own_kept=1 own_ssao=1 own_view=1 own_viewport=1 hud=both)
+  conf "${parts[@]/#/[debug]}" || exit 1
+  if (($# > 3)); then mine=("${@:4}"); conf "${mine[@]/#/[debug]}" || exit 1; fi
+  [[ -n ${DRY:-} ]] || from=$(log | wc -l)
+  echo "$(date +%T) watching ${3:?seconds} s with: ${*:4}"; [[ -n ${DRY:-} ]] || sleep "$3"
+  now_ok; L shot $I "$OUT/cut-$n.png" --settle 0; [[ -z ${DRY:-} ]] || exit 0
+  log | tail -n +$((from + 1)) >"$OUT/cut-$n.log"; python3 -I "$here/cut.py" "$OUT/cut-$n.log" ;;
 perf-launch)
-  relaunch display=1920x1080@240 sight=on
-  launch --mod "$MOD" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  "$0" unwatch 2>/dev/null; person_plays && exit 1
+  L down $I; "$0" settings 3840x2160 hdr || exit 1
+  L edit $I display=3840x2160@240 display.hdr=on sight=on || exit 1
+  "$0" make && "$0" watch "${MINUTES:-25}" || exit 1
+  ready; launch --mod "$MOD" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  log | grep -aE 'swapchain|game build'
   echo "vertical sync and frame limit off in the game's menu, go into the world, stand still, then: $0 perf" ;;
 restore)
   L down $I; L edit $I display=1920x1080@60 display.hdr=off sight=off env.PROTON_ENABLE_WAYLAND= env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN= ;;
-*) sed -n 2,14p "$0"; exit 2 ;;
+*) sed -n 2,27p "$0"; exit 2 ;;
 esac

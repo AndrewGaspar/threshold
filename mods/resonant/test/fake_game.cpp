@@ -242,6 +242,23 @@ static void set_fg(uint32_t dlss, uint32_t fsr) {
 }
 static void count_fg() { fg_frames += at<uint32_t>(0x5cd4a24) || at<uint8_t>(0x5cd4a1d) || swapchain_kind || fg_fsr; }
 
+// The probe ([debug] probe): a constant and a shader per render; at a cut the second render lacks both.
+static bool lacks;       // from the next cut on
+static int constants_set, shaders_found;
+static void t_constant() { constants_set++; }
+static void t_shader() { shaders_found++; }
+static void probe_draws() {
+  if (!lacks || calls.size() % 2 == 0) {
+    const float fade[4] = {lacks ? 1.f : 0.f};
+    game(0x1da3c10, 5, (const void*)fade, uint64_t(0));
+    struct { const char* p; size_t n; } name{"to_black", 8};
+    static uint8_t program[0x100];
+    const uint32_t string[2] = {0x10000000, 4};
+    memcpy(program + 0x68, string, 8), memcpy(program + 0x70, "fade", 4);
+    game(0x31dfed0, (void*)program, (void*)&name);
+  }
+}
+
 static DWORD slow_ms;
 static void fake_render(void* self, const uint8_t* o) {
   renders++;
@@ -261,6 +278,7 @@ static void fake_render(void* self, const uint8_t* o) {
     game(0x321f900);
   }
   if (o[9]) game(0x353e040, self, 0, 0, 0, 0);
+  if (o[8] && at<int>(0x5ed7d10 + 5 * 0x10 + 8)) probe_draws();
   if (o[8]) {
     std::vector<Flare*> in;
     std::vector<Query*> q;
@@ -435,6 +453,9 @@ static void build_code() {
   thunk(p, (void*)t_videos);
   base[0x2f2cd90 + 0x2a] = 0xc3;
   video_obj[0x18] = 1;  // there is a video
+  fn(0x1da3c10, "48 89 6c 24 10 48 89 74 24 18 57 48 83 ec 20 48 63 c1 48 8b f2 48 03 c0 48 8d 0d 00 00 00 00", (void*)t_constant,
+     "48 83 c4 20 5f 48 8b 6c 24 10 48 8b 74 24 18 c3");
+  fn(0x31dfed0, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 48 83 ec 10 48 8b 41 50 8b 49 58", (void*)t_shader, "48 83 c4 10 5f c3");
   // Its 7th and 8th arguments become the body's 2nd and 3rd.
   p = base + 0x3018de0;
   put(p, "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 60 41 8b f1 45 8b e0 44 8b ea "
@@ -996,6 +1017,46 @@ int main(int argc, char** argv) {
     Sleep(600);
     frame(w);
     CHECK(calls.size() == 4 && calls[3].cut && both(3, 3));
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "probe") {
+    at<int>(0x5ed7d10 + 5 * 0x10 + 8) = 4, at<int>(0x5cf98e0) = 100;
+    at<uint32_t>(0x5fdf600 + 5 * 0x88) = 0x10000000, at<uint32_t>(0x5fdf600 + 5 * 0x88 + 4) = 10;
+    memcpy(&at<char>(0x5fdf600 + 5 * 0x88 + 8), "g_fFadeOut", 10);
+    const std::string ini = "[stereo]\nmode = sbs\nseparation = 50\n[debug]\nprobe = 1\n";
+    write_ini(ini.c_str());
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    const Opt w = make_options(true, true);
+    for (int i = 0; i < 200; i++) frame(w);
+    CHECK(calls.size() == 399 && constants_set == 399 && shaders_found == 399);
+    CHECK(count_of(read_log(), "probe: window") == 0);
+    at<uint8_t>(0x6172561) = 1, calls.push_back({});  // so that first eyes are even calls
+    lacks = true;
+    for (int i = 0; i < 70; i++) frame(w);
+    std::string l = read_log();
+    if (getenv("SHOW")) puts(l.c_str());
+    CHECK(count_of(l, "probe: window 1 from pair") == 1 && count_of(l, "probe: window ends") == 1);
+    CHECK(count_of(l, "constant g_fFadeOut: 1 and 0 times") == 3 && count_of(l, "shader fade to_black: 1 and 0 times") == 3);
+    CHECK(count_of(l, "g_fFadeOut is now 1 ") == 1);
+    // Each part on its own, live.
+    lacks = false;
+    calls.clear();
+    write_ini((ini + "ui_paint = 1\nworld_videos = 1\nhud_videos = 1\nstores = 1\nown_viewport = 0\nown_kept = 0\n").c_str());
+    Sleep(600);
+    frame(w);
+    CHECK(calls[0].paints == 1 && calls[1].paints == 1 && calls[0].videos == 3 && calls[1].videos == 3 && calls[0].stores == 2);
+    CHECK(calls[0].viewport == calls[1].viewport);
+    calls.clear();
+    write_ini((ini + "hud = 2\n").c_str());  // the UI is still painted once, by whoever draws it
+    Sleep(600);
+    frame(w);
+    CHECK(!calls[0].hud && calls[1].hud && calls[0].paints == 0 && calls[1].paints == 1);
+    write_ini((ini + "hud = 1\n").c_str());
+    Sleep(600);
+    frame(w);
+    CHECK(calls[2].hud && !calls[3].hud && calls[2].paints == 1);
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }

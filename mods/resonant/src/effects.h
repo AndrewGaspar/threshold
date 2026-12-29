@@ -20,12 +20,12 @@ static_assert(sizeof(EngineList) == 16);
 class Effects {
  public:
   explicit Effects(void* renderer);  // before the first eye
-  void again() const;                // after it
+  void again(bool batch) const;      // after it; batch: the one at +0x58 too (only to look for a fault, [debug] fx_batch)
 
  private:
   uint8_t* particle(uint32_t i) const { return static_cast<uint8_t**>(lists_[2].list)[i]; }
   uint8_t* engine_ = nullptr;
-  EngineList lists_[3]{};
+  EngineList lists_[3]{}, batch_{};
   std::vector<uint8_t*> commands_;    // of the first list
   std::vector<uint32_t> particles_;   // counts the first call adds to
 };

@@ -19,7 +19,7 @@ rc=0
 diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-z_.]*"' | tr -d '"' | sort) \
   <(awk -F'"' '/^\[option\./{o=$2} /^apply = "live"/{print o}' "$here/../dist/quiver-options.toml" | sort) &&
   echo "live options: as in the options page" || rc=1
-for how in ${CASES:-main wide wide-fg other-build other-bytes other-pair}; do
+for how in ${CASES:-main wide wide-fg other-build other-bytes other-pair probe}; do
   echo "== $how"
   (cd "$t" && timeout 120 wine ./fake_game.exe "$how" 2>/dev/null) || rc=1
   if [[ ${1:-} == -v && $how == main ]]; then cat "$t/aberrant.log"; else grep -E 'game build|engine:|stereo:' "$t/aberrant.log"; fi
@@ -34,6 +34,11 @@ if [[ -n $proton && -n $icd ]]; then
   cp "$proton"/vkd3d-proton/x86_64-windows/d3d12*.dll "$proton"/dxvk/x86_64-windows/dxgi.dll "$t/rows/"
   (cd "$t/rows" && WINEDLLOVERRIDES="d3d12,d3d12core,dxgi=n;mscoree,mshtml=" VK_DRIVER_FILES=$icd DXVK_LOG_LEVEL=none VKD3D_DEBUG=none \
     timeout 120 wine ./rows_test.exe 2>/dev/null) || rc=1
+  echo "== picture reading"
+  x86_64-w64-mingw32-g++ -std=c++20 -O1 -Wall -static -DUNICODE -D_UNICODE -DNOMINMAX -D__USE_MINGW_ANSI_STDIO=1 -I"$root/src" -I"$here/../src" \
+    "$here/probe_test.cpp" -o "$t/rows/probe_test.exe"
+  (cd "$t/rows" && WINEDLLOVERRIDES="d3d12,d3d12core,dxgi=n;mscoree,mshtml=" VK_DRIVER_FILES=$icd DXVK_LOG_LEVEL=none VKD3D_DEBUG=none \
+    timeout 120 wine ./probe_test.exe 2>/dev/null) || rc=1
 else
   echo "SKIPPED: no Proton or no integrated GPU"
 fi

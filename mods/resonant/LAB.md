@@ -260,6 +260,21 @@ with those skips switched off one by one. Other fades (falls, deaths, scene ends
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
+## The next slot (30 minutes, waits for the GO): the black left eye, then `perf`
+The probe (`src/probe.h`, `lab/debug.ini`, not in the package) needs `probe = 1` at launch, which `cut-launch` does. It reads nine rows of
+every presented picture back and logs each time a half is black or darker, with its length. From each cut, start or end of a
+cinematic, or black half on it logs for 60 pairs what only one of the two renders has: shader constants (by name; those that sound like a
+fade in any case), shaders, UI views, and words of the exe's data and the renderer object that the first render left changed for the second.
+What always differs is taken from a pair in 64 before, and listed once. Seen with stand-ins only.
+1. `cut-launch`. Look at each picture before a key. Load the save first: `cut load 25` just before (a fade from black, cheap).
+2. New Game; if the scene shows a way to skip it, use that from the second try on. `cut base 125` right after starting it.
+3. What only one render has at the black pictures tells which switch to try: `cut NAME 125 ui_paint=1`, `world_videos`, `hud_videos`, `stores`,
+   `fx_batch` (particles into textures, now once per update), `own_*=0`, and `hud=1`, `hud=2`: with the HUD in one render only, black that
+   goes with it is the HUD's. Without a hint: all of the first five at once, then halve. `[stereo]swap_eyes=1` tells the order from the eye.
+   The reverse reading (over for the second render, though right in the first) shows as a word in the data or a constant that differs.
+4. `perf-launch`, into the world, still, `perf`: 2D against 3D, 3840x2160 with HDR, the person's settings but for RT, PT, RR and frame
+   generation; rayblaster's load before, during and after is kept beside it. Then `restore`.
+
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 
 A saved game, back to the menu, a new game, and its whole opening scene into play: 37489 pairs, `missed`, `undrawn` and `effects lost` 0.

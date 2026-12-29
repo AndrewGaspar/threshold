@@ -89,6 +89,7 @@ constexpr History kHistories[] = {
 // In GfxGraphEngine: {pointer, u32 count, u32 capacity} of command pointers, filled by the update's
 // messages, emptied by the first render: all commands, those that draw in a pass, particle draws.
 constexpr size_t kEffectLists[] = {0x28, 0x38, 0x48};
+constexpr size_t kEffectBatch = 0x58;  // the same: particles drawn into textures
 constexpr size_t kParticleCount = 0x648;  // u32 in a particle command: recording it appends up to here
 
 // rend::Flare. Its function (0x31c90f0) puts one visibility sample per render into a ring and draws with the ring's mean. It

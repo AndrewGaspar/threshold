@@ -22,6 +22,7 @@
 #include "engine.h"
 #include "flares.h"
 #include "game.h"
+#include "probe.h"
 #include "stereo_common/options.h"
 #include "stereo_common/output.h"
 
@@ -130,6 +131,8 @@ constexpr size_t history_bytes() {
 }
 uint8_t g_other_histories[history_bytes()];
 bool g_history_reset = false;  // the first call reset the histories (settings changed)
+Parts g_parts;          // of this update
+bool g_painted = false;  // the UI, in this pair
 bool g_live = false;    // both g_state are of the update just before
 bool g_was_pair = false, g_world_seen = false;
 uint32_t g_sizes[5];    // of that update: output, render, upscaler
@@ -298,20 +301,21 @@ void hk_draw_hdr() {
 // --- once per update ---------------------------------------------------------------------------------------
 void (*o_store_objects)(void*);
 void hk_store_objects(void* self) {
-  if (g_eye == 1 && g_own_state) g_stores_skipped++;
+  if (g_eye == 1 && g_own_state && !g_parts.stores) g_stores_skipped++;
   else o_store_objects(self);
 }
 void (*o_store_others)();
 void hk_store_others() {
-  if (g_eye == 1 && g_own_state) g_stores_skipped++;
+  if (g_eye == 1 && g_own_state && !g_parts.stores) g_stores_skipped++;
   else o_store_others();
 }
 void (*o_paint_ui)(void*, int, int, int, char);
 void hk_paint_ui(void* self, int a, int b, int c, char d) {
-  if (g_eye == 2) {  // its queue is empty: the first eye's call painted, this one only composites
+  if (g_eye == 2 && g_painted && !g_parts.ui_paint) {  // its queue is empty: the first eye's call painted, this one only composites
     g_paints_skipped++;
     return;
   }
+  g_painted = true;
   g_paints++;
   o_paint_ui(self, a, b, c, d);
 }
@@ -319,12 +323,12 @@ void hk_paint_ui(void* self, int a, int b, int c, char d) {
 // Both eyes show the same picture of a video; two steps per update would also play it at double speed.
 void (*o_videos_world)(void*, float, float, uint8_t);
 void hk_videos_world(void* self, float dt, float real_dt, uint8_t which) {
-  if (g_eye == 2) g_videos_skipped++;
+  if (g_eye == 2 && !g_parts.world_videos) g_videos_skipped++;
   else o_videos_world(self, dt, real_dt, which);
 }
 void (*o_videos_hud)(void*, float, float, uint8_t);
 void hk_videos_hud(void* self, float dt, float real_dt, uint8_t which) {
-  if (g_eye == 2) g_videos_skipped++;
+  if (g_eye == 2 && !g_parts.hud_videos) g_videos_skipped++;
   else o_videos_hud(self, dt, real_dt, which);
 }
 
@@ -343,9 +347,12 @@ void load(void* self, const EyeState& s) {
   memcpy(static_cast<uint8_t*>(self) + kSelfJitter, &s.jitter, sizeof s.jitter);
 }
 void swap_kept(void* self) {
-  EngineList k = global<EngineList>(kGraphKept);
-  std::swap(k, g_other);
-  set_global(kGraphKept, k);
+  if (g_parts.own_kept) {
+    EngineList k = global<EngineList>(kGraphKept);
+    std::swap(k, g_other);
+    set_global(kGraphKept, k);
+  }
+  if (!g_parts.own_ssao) return;
   // Ambient occlusion keeps this frame's textures and frees the last one's itself, by the frame number,
   // which both eyes share. It makes the ones it misses.
   if (auto* ssao = field<uint8_t*>(self, kSelfSsao)) {
@@ -418,15 +425,21 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   g_history_reset = false;
   flares_begin();
   g_own_state = own;
+  g_parts = probe_parts();
+  g_painted = false;
+  static int was_cinematic = 0;
+  const int cinematic = closeup_signal();
+  probe_begin(g_pairs, game_cut || std::exchange(was_cinematic, cinematic) != cinematic);
   for (int eye : {1, 2}) {
     Frame e = f;
     uint8_t* copy = eye_copy(f.options, stage >= 'c' ? eye_offset_m(o, eye == 1 ? -1 : 1) : 0, o.convergence_m);
+    if (!(g_parts.hud & eye)) copy[kOptHud] = 0;
     e.options = copy;
     if (own) {
-      if (g_live) load(f.self, g_state[eye - 1]);
+      if (g_live && g_parts.own_view) load(f.self, g_state[eye - 1]);
       swap_kept(f.self);
       if (split) swap_histories(f.self, !g_live);
-      set_global(kSlViewport, eye == 1 ? viewport : viewport + 1);
+      set_global(kSlViewport, eye == 1 || !g_parts.own_viewport ? viewport : viewport + 1);
     }
     if (eye == 2) {
       void* culling;
@@ -436,10 +449,11 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
       set_global(kSceneReset, scene_reset);
       if (g_history_reset) set_global<uint8_t>(kHistoryReset, 1);
       if (scene_reset || g_history_reset) g_resets_repeated++;
-      if (effects) effects->again();
+      if (effects) effects->again(g_parts.fx_batch);
     }
     // The first call's end cleared the flag; if that call also met a new size, both start over.
     set_global<uint8_t>(kCutFlag, cut || changed ? 1 : game_cut);
+    probe_eye(f.self, eye);
     g_eye = eye;
     DWORD t = GetTickCount();
     r = render(e);
@@ -450,6 +464,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
     raise(eye == 1 ? g_first_ms : g_second_ms, ms);
     if (eye == 2 && ms > kSlowMs) trip("the second eye took " + std::to_string(ms) + " ms");
   }
+  probe_eye(f.self, 0);
   g_own_state = false;
   set_global(kSlViewport, viewport);
   g_live = own;
@@ -519,6 +534,7 @@ void pair_presented() {
 
 void pair_register() {
   effects_register();
+  probe_register();
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
     if (id == "stereo.stage") {
       bool ok = v.size() == 1 && (v[0] == '0' || (v[0] >= 'a' && v[0] <= kLastStage));
@@ -543,6 +559,7 @@ bool pair_install() {
   ok &= flares_ok();
   if (!ok) return false;
   closeup_install();
+  probe_install();
   return target_hook(kSwapchainMode, (void*)hk_swapchain_mode, (void**)&o_swapchain_mode) &&
        target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
        target_hook(kDrawGamma, (void*)hk_draw_gamma, (void**)&o_draw_gamma) &&
@@ -626,6 +643,7 @@ std::string pair_json() {
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
            g_videos_skipped.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
   return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"closeup\":" + closeup_json() +
+         ",\"probe\":" + probe_json() +
          ",\"display\":" + hypr_status() + "}";
 }
 

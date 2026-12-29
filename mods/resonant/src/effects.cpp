@@ -132,12 +132,17 @@ std::vector<uint8_t*> without_steps(const std::vector<uint8_t*>& all) {
 Effects::Effects(void* renderer) : engine_(get<uint8_t*>(renderer, kSelfEffects)) {
   if (!engine_) return;
   for (int i = 0; i < 3; i++) lists_[i] = get<EngineList>(engine_, kEffectLists[i]);
+  batch_ = get<EngineList>(engine_, kEffectBatch);
   auto** c = static_cast<uint8_t**>(lists_[0].list);
   commands_.assign(c, c + lists_[0].count);
   for (uint32_t i = 0; i < lists_[2].count; i++) particles_.push_back(get<uint32_t>(particle(i), kParticleCount));
 }
 
-void Effects::again() const {
+void Effects::again(bool batch) const {
+  if (batch && engine_ && batch_.count) {
+    const EngineList now = get<EngineList>(engine_, kEffectBatch);
+    if (!now.count && now.list == batch_.list) memcpy(engine_ + kEffectBatch + 8, &batch_.count, 4);
+  }
   if (!engine_ || !(lists_[0].count | lists_[1].count | lists_[2].count)) return;
   for (int i = 0; i < 3; i++) {
     EngineList now = get<EngineList>(engine_, kEffectLists[i]);
