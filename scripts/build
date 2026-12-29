@@ -3,9 +3,16 @@
 #   (nothing)  Control: build/mod and build/package
 #   GAME       mods/GAME: build/GAME/mod and build/GAME/package
 #   all        Control and every game in mods/
+#   test       the host tests of src/stereo_common (g++, no game or mingw)
 # Each mod folder holds dxgi.dll, <id>.ini and the Quiver manifest and options.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ $# -gt 0 && $1 == test ]]; then
+  out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+  g++ -std=c++20 -Wall -Wextra -Isrc src/stereo_common/test/view_test.cpp src/stereo_common/view.cpp -o "$out/view_test"
+  "$out/view_test"
+  exit
+fi
 targets=()
 if [[ $# -gt 0 && $1 == all ]]; then
   targets=(--target all games); shift
