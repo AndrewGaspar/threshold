@@ -3,15 +3,17 @@
 #   fps-ab A_MOD B_MOD [OUT] [INSTANCE]     about 3 minutes a launch; six launches
 # The first four have [fg] enabled = 1 and measure 2D and 3D (hsbs), each with frame generation off and at 2x;
 # the last two (A B) have [fg] enabled = 0 and measure 2D and 3D. Each launch is measured under the lab's GPU lock.
-# A run in which something was compiling (cargo, rustc, ninja, a compiler) before, during or after is marked BUSY and
+# busy[...] names what else was running at the end of a row (a compiler, or anything over half a core): such a row
 # doesn't count. renderer.ini and the saves are put back. Stops if the person starts a game.
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../.."
 self=$PWD/tools/lab/fps-ab
 export QUIVER_SOURCE=${QUIVER_SOURCE:-agent:fps-ab} QUIVER_LAB_OWNER=${QUIVER_LAB_OWNER:-agent:fps-ab}
 q() { quiver lab "$@"; }
+down() { local l; l=$(timeout 20 quiver lab list); grep "^$N " <<<"$l" | grep -q ' down '; }  # list can hang after its rows
 idle() { q limits | grep '^now:' | grep -q 'none of your games is running'; }
-busy() { ps -eo comm=,pcpu= | awk '$1 ~ /^(cargo|rustc|ninja|cc1|cc1plus|clang|clang\+\+|ld|lld|ld\.lld|mold|java|.*-g\+\+.*)$/ && $2 > 5 {print $1}' | sort -u | tr '\n' ' '; }
+busy() { ps -eo comm=,pcpu= | awk '$1 ~ /^(cargo|rustc|ninja|cc1|cc1plus|clang|clang\+\+|ld|lld|ld\.lld|mold|java|.*-g\+\+.*)$/ && $2 > 5 {print $1}
+  $2 > 50 && $1 !~ /^(Control_DX12|wineserver|gamescope|ps$)/ {print $1}' | sort -u | tr '\n' ' '; }
 if [[ ${1:-} == measure ]]; then  # NAME INSTANCE FG OUT, under the lock
   name=$2 N=$3 fg=$4 O=$5
   set_() { q set "$N" "install:threshold.ini:$1" --wait >/dev/null 2>&1; }
@@ -40,13 +42,13 @@ A=$1 B=$2 O=${3:-$HOME/.cache/threshold/scratch/fps-ab} N=${4:-control}
 I=$HOME/Games/quiver-lab/instances/$N V="$HOME/Games/quiver-lab/instances/$N/prefix/drive_c/users/steamuser/Documents/My Games/Control/Saves"
 no() { echo "fps-ab: $*" >&2; exit 3; }
 idle || no "the person is playing (or no answer)"
-q list | grep "^$N " | grep -q ' down ' || no "$N is not down"
+down || no "$N is not down"
 [[ -e $O ]] && no "$O exists: move it away"
 mkdir -p "$O/keep" && cp "$I/install/renderer.ini" "$O/keep/" && cp -r "$V" "$O/keep/Saves" || no "no backup"
 restore() {
   trap - EXIT
   timeout 90 quiver lab down "$N" | tail -1
-  q list | grep "^$N " | grep -q ' down ' || no "$N is not down: files NOT restored, copies in $O/keep"
+  down || no "$N is not down: files NOT restored, copies in $O/keep"
   cp "$O/keep/renderer.ini" "$I/install/renderer.ini"; cp "$O/keep/Saves/"* "$V/"
   cmp "$O/keep/renderer.ini" "$I/install/renderer.ini" && diff -r "$O/keep/Saves" "$V" && echo "$N down, files restored"
 }
