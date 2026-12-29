@@ -21,6 +21,7 @@ while [[ $1 == -* ]]; do shift 2; done; shift;
 gone() { [[ $(date +%s) -lt $(cat "$HOME/drop" 2>/dev/null || echo 0) ]]; }
 cd "$HOME"; gone && exit 255; bash -c "$*"; rc=$?; gone && exit 255; exit $rc
 S
+printf '#!/bin/sh\necho busy 1\n' >"$t/.local/bin/vmstat"  # one line: the real one would outlive the rehearsal
 printf '#!/bin/sh\necho "${FREE:-24000}"\n' >"$t/.local/bin/nvidia-smi"
 cat >"$t/.local/bin/quiver" <<'Q'
 #!/usr/bin/env python3
