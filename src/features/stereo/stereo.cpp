@@ -1725,6 +1725,8 @@ void on_present(IDXGISwapChain* sc, uint64_t frame) {
 std::string g_output_req, g_output_now;  // req empty until the config names it (then auto by default)
 std::string g_tag_layout;
 bool g_tag_on = true;
+bool g_output_fixed = false;   // stereo_start ran: its hooks and the swapchain's width follow g_output_start
+std::string g_output_start;
 bool larger_swapchain_ok() {
   return process_env("WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN") == "1" && process_env("PROTON_ENABLE_WAYLAND") == "1";
 }
@@ -1743,10 +1745,14 @@ void apply_output_locked() {
            ds == 1 ? "stereo" : ds == 2 ? "stereo sr" : ds == 0 ? "mono" : "unknown", larger_swapchain_ok() ? "yes" : "no");
   }
   if (v == "half") v = "hsbs";
+  // Later on only hsbs can go to none and back (the same swapchain); anything else would pack, tag and report a
+  // layout the swapchain doesn't have.
+  if (g_output_fixed) {
+    std::string can = g_output_start != "hsbs" ? g_output_start : v == "none" ? v : "hsbs";
+    if (can != v) TH_LOG("stereo: output %s takes effect at the next launch: %s until then", v.c_str(), can.c_str());
+    v = can;
+  }
   if (v == g_output_now) return;
-  if (!g_output_now.empty() && present_frame() > 0)
-    TH_LOG("stereo: output %s -> %s takes effect at the next launch (the swapchain exists)", g_output_now.c_str(),
-           v.c_str());
   g_output_now = v;
   bool wide = v == "full" || v == "sbs";
   bool packed = (wide || v == "hsbs") && !g_disabled.load();
@@ -2063,6 +2069,8 @@ void stereo_start() {
   {
     std::lock_guard lk(g_pmu);
     if (g_output_now.empty()) apply_output_locked();  // no [stereo] output key: auto
+    g_output_start = g_output_now;
+    g_output_fixed = true;
   }
   if (!check_build()) {
     std::lock_guard lk(g_pmu);
@@ -2162,6 +2170,10 @@ void stereo_start() {
   }
   g_hooked = true;
   TH_LOG("stereo: hooks installed (output %s)", g_output_now.c_str());
+  // Started without a packed output, 3D can't come on before the next launch, so none of these does anything.
+  if (g_pack.load() != 0)
+    quiver_live({"stereo.mode", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes",
+                 "stereo.ui_markers", "stereo.ui_reticle", "stereo.ui_pause", "stereo.per_eye", "stereo.dlss_per_eye"});
 }
 
 }  // namespace th

@@ -1,4 +1,5 @@
 #pragma once
+#include <initializer_list>
 #include <string>
 
 #include "quiver_mod.h"
@@ -13,8 +14,10 @@ void quiver_init();
 void quiver_report(const std::string& id, const std::string& text, bool persist);
 void quiver_text(const std::string& metric, const std::string& text);
 
-// Option ids the mod applies live (sent as `set` while the game runs).
-void quiver_live(const char* id);
+// Announce the option ids the mod applies while the game runs: Quiver sends a `set` only for these and treats
+// the others as "from the next start". Call it from a feature's start, once what applies them is in place; the
+// SDK sends the whole list again after a reconnect.
+void quiver_live(std::initializer_list<const char*> ids);
 // The packing of the presented image ("sbs", "hsbs", "mono"), so Quiver's Sight HUD/panel draws
 // once per eye (mod protocol 3, quiver_set_stereo_layout). Any thread; kept until the SDK is open.
 void quiver_stereo_layout(const char* layout);

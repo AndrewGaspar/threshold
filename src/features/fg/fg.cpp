@@ -26,6 +26,7 @@
 #include "core/log.h"
 #include "core/module.h"
 #include "core/present.h"
+#include "core/quiver.h"
 #include "features/fg/common.h"
 #include "features/fg/engine.h"
 #include "features/fg/hdr.h"
@@ -1501,6 +1502,8 @@ void fg_start() {
   present_before_resize(before_resize);
   metrics_init();
   TH_LOG("fg: enabled (count %u)", S.count.load());
+  quiver_live({"fg.active", "fg.count", "fg.count_min", "fg.count_max", "fg.target_hz", "fg.fps_limit", "fg.auto_cap",
+               "fg.reflex", "fg.hudless", "fg.pace", "fg.camera"});
 }
 
 }  // namespace th
