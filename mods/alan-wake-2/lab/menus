@@ -21,9 +21,15 @@ def dist(shot, ref, crop):
                         "(", ref, "-crop", crop, "+repage", "-colorspace", "gray", ")", "null:"], capture_output=True, text=True)
     try: return float(r.stderr.split("(")[1].split(")")[0])
     except (ValueError, IndexError): return 1.0
-if len(sys.argv) > 1:   # menus test: every reference must match only itself
+if sys.argv[1:] == ["test"]:   # menus test: every reference must match only itself
     for n, c, _ in S: print(n, [round(dist(f"{OUT}/ref/{m}.png", f"{OUT}/ref/{n}.png", c), 2) for m, _, _ in S])
     sys.exit()
+if sys.argv[1:2] == ["do"]:    # menus do s1: only that screen's key or click, after a look at the picture
+    a = {n: a for n, _, a in S}[sys.argv[2]]; sys.exit(subprocess.run(LAB + a).returncode)
+if len(sys.argv) > 1 and sys.argv[1] == "look":  # one picture and which known screen it is; no key
+    shot = OUT + "/menu.png"; subprocess.run(LAB + ["shot", I, shot, "--settle", "0"], capture_output=True)
+    v, n, act = min((dist(shot, f"{OUT}/ref/{n}.png", c), n, a) for n, c, a in S)
+    print(n if v <= 0.08 else "none", round(v, 3), " ".join(act) if v <= 0.08 else "", shot); sys.exit()
 last, shot = time.time(), OUT + "/menu.png"
 while time.time() - last < 60:
     if subprocess.run([os.path.dirname(os.path.abspath(__file__)) + "/slot", "live"], stdout=subprocess.DEVNULL).returncode: time.sleep(2); continue  # aborted, or no answer

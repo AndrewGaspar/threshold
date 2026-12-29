@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""judge LOG: is 3D on, by the mod's log alone? Prints one line; exit 0 = on, 1 = FAIL, 2 = wait (loading, a menu, too early), 4 = not asked for.
+judge replay DIR: the same question every second of saved runs (DIR/rNN/overlap.log, DIR/events.jsonl), with what `slot guard` would have
+done, by the times in the logs. `slot on3d` uses this; nothing here ever stops a game.
+FAIL needs LIMIT s of a drawn world with 3D asked for in which the pairs, or from stage e the pictures with both eyes, didn't rise; REFUSED s when the log says why.
+(r18's two stretches of world were 34 and 41 s long. `judge replay` on r13 to r20: no FAIL where 3D worked.)"""
+import datetime, json, os, re, sys
+LIMIT, REFUSED = 30, 15
+
+
+class Judge:
+    def __init__(s):
+        s.o = {"mode": "off", "pair": "0", "stage": "e"}; s.since = s.world = s.good = None; s.prev = s.now = None; s.why = ""; s.fault = None; s.t = 0
+
+    def wanted(s): return (s.o["mode"] == "sbs" or s.o["pair"] == "1") and s.o["stage"] != "0"
+
+    def line(s, l):
+        m = re.match(r"\[ *([\d.]+) +\d+\] (.*)", l)
+        if not m: return
+        t, x = float(m[1]), m[2]; s.t = t
+        if x.startswith("fault: 0x"): s.fault = s.fault or x
+        if m := re.match(r" *stereo\.(mode|pair|stage) = (\S+)", x):
+            was = (s.wanted(), dict(s.o)); s.o[m[1]] = m[2]
+            if was != (s.wanted(), s.o): s.since, s.good, s.prev, s.now, s.why = t, None, None, None, ""
+        elif m := re.match(r"trace: (rendering-world|rendering-no-world|not-rendering)", x):
+            if m[1] != "rendering-world": s.world = None
+            elif s.world is None: s.world = t; s.prev = s.now = None
+        elif m := re.match(r"stereo: (no 3D: .*)", x): s.why = m[1]
+        elif m := re.match(r"trace: +pair=stage (.), pairs (\d+)(?:.*; now (.*))?", x):
+            if m[1] == s.o["stage"]: s.prev, s.now = s.now, [int(m[2]), None, None]; s.why = m[3] or ""
+            if m[1] == s.o["stage"] and m[1] < "e": s.rising()
+        elif (m := re.match(r"trace: +picture=.*both eyes (\d+), .*failed (\d+)(?:; now: (.*))?", x)) and s.now and s.o["stage"] >= "e":
+            s.now[1:] = int(m[1]), int(m[2]); s.why = s.why or m[3] or ""; s.rising()
+
+    def rising(s):
+        a, b = s.prev, s.now
+        if a and b[0] > a[0] and (b[1] is None or (a[1] is not None and b[1] > a[1] and b[2] == a[2])): s.good = s.t
+
+    def verdict(s, t):
+        if not s.wanted(): return 4, "3D isn't asked for"
+        if s.world is None: return 2, "WAIT: the world isn't drawn yet (loading, a video or a menu)"
+        if s.good and t - s.good < LIMIT:
+            return 0, f"3D IS ON: stage {s.o['stage']}, pairs {s.now[0]}, pictures with both eyes {s.now[1]}, failed {s.now[2]}"
+        n = t - max(s.since, s.world, s.good or 0)
+        if n < (REFUSED if s.why else LIMIT): return 2, f"WAIT: {n:.0f} s of drawn world, 3D not seen yet"
+        return 1, f"FAIL: NO 3D in {n:.0f} s of drawn world: {s.why or 'the pairs or the pictures with both eyes do not rise'}"
+
+
+def replay(d):
+    here = os.path.dirname(os.path.realpath(__file__))
+    w = open(here + "/freeze-watch").read(); g = open(here + "/slot").read()
+    stall = int(re.search(r"STALL:-(\d+)", w)[1]); life = int(re.search(r"LIFE:-(\d+)", g)[1])
+    ev = [json.loads(l) for l in open(d + "/events.jsonl")]
+    for r in sorted(x for x in os.listdir(d) if re.fullmatch(r"r\d+", x)):
+        lines = open(f"{d}/{r}/overlap.log", errors="replace").read().splitlines()
+        j, seen, down = Judge(), [], []
+        stamp = [float(m[1]) if (m := re.match(r"\[ *([\d.]+)", l)) else None for l in lines]
+        end = int(max(x for x in stamp if x is not None)) + 1; i = 0
+        for t in range(end + 1):
+            while i < len(lines) and (stamp[i] is None or stamp[i] <= t): j.line(lines[i]); i += 1
+            c, m = j.verdict(t)
+            if not seen or seen[-1][1] != c: seen.append((t, c, m))
+            if j.fault and not down: down.append(f"{t} s: {j.fault[:60]}")
+        # the longest time without a present, second by second; the end by the kill isn't one
+        gap, start = 0, None
+        for e in (e for e in ev if e.get("run") == r and e["event"].startswith("mod state")):
+            at = datetime.datetime.fromisoformat(e["at"][:26] + "+00:00").timestamp()
+            if e["event"].endswith(" not-rendering"): start = start or at
+            elif start: gap, start = max(gap, at - start), None
+        if gap >= stall: down.append(f"{gap:.0f} s without a frame")
+        if end >= life: down.append("the time limit")
+        first = re.search(r"\[ *([\d.]+) +\d+\] first present", "\n".join(lines))
+        print(f"{r}: {end} s, first present {first[1] if first else '-'} s, longest gap {gap:.0f} s (limit {stall}); guard: {'DOWN at ' + '; '.join(down) if down else 'leaves it up'}")
+        for t, c, m in seen:
+            if c in (0, 1): print(f"    {t:5d} s  {m}")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["replay"] and len(sys.argv) == 3: replay(sys.argv[2]); sys.exit()
+    if len(sys.argv) != 2: sys.exit(__doc__)
+    j = Judge()
+    for l in open(sys.argv[1], errors="replace"): j.line(l)
+    c, m = j.verdict(j.t); print(("fault in the log: " + j.fault + "; " if j.fault else "") + m); sys.exit(1 if j.fault else c)

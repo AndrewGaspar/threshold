@@ -465,7 +465,9 @@ Build 7db69d1, GE-Proton11-19-hypxr-r2, hsbs. **3D never came on**: the mod mist
 
 ## The next launches, planned 2026-12-29 [not run]
 
-**First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn; else it says why and ends the run within a minute).
+**First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.
+`effects_once` is off by default since 0.1.3: in Aberrant, where the filter comes from, both halves showed the same view with it, while every counter looked right.
+`lab/judge replay DIR` asks the same questions of saved logs: of r13 to r20 the guard ends only r16 (crash), and only r15 at e (function not recognised) and r18 (HDR) count as "no 3D".
 
 Common to all: a frozen build in `build/release/COMMIT`; before each launch `slot check` (nobody plays, build, Proton), then `INSTANCE=... RELEASE=COMMIT lab/slot up`, `run0`, `lab/menus`, one instance at a time, `slot stop` after. An Xid or NVRM line, a hang or a black screen stops the run by
 the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is e. **Order: A, D, B, C**, each on the coordinator's word, with other games' launches in between.

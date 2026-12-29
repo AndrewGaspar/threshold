@@ -101,8 +101,8 @@ apply = "live"
 [option."stereo.effects_once"]
 type = "bool"
 label = "Effects take one step per frame"
-help = "For test stage f. Off: the second eye repeats every step of an effect's simulation, which plays it at double speed."
-default = true
+help = "For test stage f; not tested yet. On, an effect or the depth may be lost. Off: the second eye repeats every step of an effect's simulation, which plays it at double speed."
+default = false
 level = "debug"
 apply = "live"
 

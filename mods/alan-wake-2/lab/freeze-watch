@@ -6,9 +6,9 @@
 # stall. Pauses while loading are captured too: harmless.
 # EVENTS:LINES instead of a pid: wait for the next "process up" in that file, after its first LINES lines.
 # A line starting with HANG is a verdict, and `slot guard` ends the run on it: THREAD isn't there START s
-# after the game's start (39 s was the slowest good one), or it slept for STALL s (7 s was the longest good one).
+# after the game's start (it isn't there before the first screen has got its key: r19), or it slept for STALL s (7 s was the longest good one).
 # ptrace_scope=1 on rayblaster: syscall numbers and native backtraces aren't readable from here.
-pid=$1 name=${2:-vkd3d-swapchain} START=${START:-75} STALL=${STALL:-20}
+pid=$1 name=${2:-vkd3d-swapchain} START=${START:-600} STALL=${STALL:-30}
 now() { date '+%F %T.%3N'; }
 sw() { awk '/ctxt_switches/{s+=$2} END{print s+0}' "/proc/$pid/task/$1/status" 2>/dev/null; }
 sample() {   # tid ticks switches state wchan name

@@ -126,7 +126,7 @@ void report_eye(const void* ri, const uint8_t* game, const Options& o, int eye) 
 // ---- both eyes in one frame
 
 Pair g_pair;
-std::atomic<bool> g_pair_ready{false}, g_effects_once{true};
+std::atomic<bool> g_pair_ready{false}, g_effects_once{false};
 constexpr int kShown = -1;  // the eye rendered last, which gets the HUD: the left one
 std::atomic<char> g_stage{kDefaultStage};
 
@@ -465,7 +465,7 @@ void pair_config(const std::string& id, const std::string& v) {
     if (!ok && !v.empty()) TH_LOG("stereo: stage \"%s\" doesn't exist: %c", v.c_str(), kDefaultStage);
     g_stage = ok ? v[0] : kDefaultStage;
   } else if (id == "stereo.effects_once") {
-    g_effects_once = !(v == "0" || v == "false" || v == "off" || v == "no");
+    g_effects_once = v == "1" || v == "true" || v == "on" || v == "yes";
   }
 }
 

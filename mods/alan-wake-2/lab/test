@@ -47,10 +47,13 @@ reset; (sleep 2; "$L/slot" tape t1 >"$T/tape.log" 2>&1; ok "tape: fetched, and r
 echo "2026 rayblaster kernel: NVRM: Xid (PCI:0000:01:00): 109, test" >>"$T/journal") & guard 10
 ok "an Xid stops at once and is kept" 'grep -q Xid "$G/ABORT" && grep -q "109, test" "$G/gpu-faults.log" && grep -q "lab down" "$T/calls" && ! ls -d "$G"/hang-* 2>/dev/null'
 reset; echo '{"playing":[{"name":"Some Game"}]}' >"$T/playing"; guard 10; ok "the person's game stops it" 'grep -q "Some Game" "$G/ABORT"'
-reset; touch "$T/noplay"; guard 25; ok "no answer about the person stops it" 'grep -q "tell whether" "$G/ABORT"'
+reset; touch "$T/noplay"; guard 25; ok "no answer about the person is a warning" '[[ ! -e $G/ABORT ]] && grep -q "tell whether" "$G/WARN"'
+reset; mkdir -p "$HOME/Games/quiver-lab/instances/overlap/lab/runs/r1"; echo "[ 9.0 8] fault: 0xc0000005 on thread 8" >"$HOME/Games/quiver-lab/instances/overlap/lab/runs/r1/overlap.log"; guard 15
+ok "a crash in the log stops it, and the log is kept" 'grep -q 0xc0000005 "$G/ABORT" && [[ -s $G/overlap.log ]]'; rm -r "$HOME/Games/quiver-lab/instances/overlap/lab/runs/r1"
+reset; echo "now the process is gone" >"$G/freeze.log"; guard 6; ok "a game that is gone is a warning" '[[ ! -e $G/ABORT ]] && grep -q "is gone" "$G/WARN"'
 reset; echo "HANG now nothing presented" >"$G/freeze.log"; guard 40
 ok "a hang: evidence, then down" 'grep -q "nothing presented" "$G/ABORT" && ls "$G"/hang-*/hang.png >/dev/null && grep -q "lab down" "$T/calls"'
-reset; cp "$T/dark.png" "$T/screen.png"; guard 60; ok "a black screen stops it" 'grep -q "black screen" "$G/ABORT"'
+reset; cp "$T/dark.png" "$T/screen.png"; guard 25; ok "a black screen is only a warning" '[[ ! -e $G/ABORT ]] && grep -q "black screen" "$G/WARN"'
 reset; LIFE=4 guard 20; ok "its time is limited" 'grep -q "4 s are over" "$G/ABORT" && grep -q "lab down" "$T/calls"'
 echo x >"$G/ABORT"; ok "a step after that refuses" '! "$L/slot" live >"$T/l.log" && grep -q "ABORTED: x" "$T/l.log"'
 reset; touch "$T/nonet"; ok "a step without the network refuses" '! "$L/slot" key Return >"$T/l.log" && grep -q "no answer" "$T/l.log"'; rm "$T/nonet"
@@ -81,7 +84,7 @@ watch() { "$T/fake" "$1" "$2" & local p=$!; kids+=($p); echo '{"event":"process 
   START=4 STALL=5 timeout "$3" bash "$L/freeze-watch" "$T/events:1" >"$T/w.log" 2>&1; kill $p; }
 watch 1 60 14; ok "watch: a running game, found by its event" 'grep -q "vkd3d-swapchain after" "$T/w.log" && ! grep -q ^HANG "$T/w.log"'
 watch 0 4 18; ok "watch: presents that stop" 'grep -q "^HANG.*nothing presented" "$T/w.log" && grep -q "stalled for 4 s" "$T/w.log"'
-watch 1 0 10; ok "watch: no picture at all" 'grep -q "^HANG.*no vkd3d-swapchain" "$T/w.log" && grep -q "fake" "$T/w.log"'
+watch 1 0 14; ok "watch: no picture at all" 'grep -q "^HANG.*no vkd3d-swapchain" "$T/w.log" && grep -q "fake" "$T/w.log"'
 
 reset; echo old >"$HOME/Games/quiver-lab/instances/overlap/events.jsonl"; export MOD=$T/mod
 mkdir -p "$HOME/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2"
@@ -99,15 +102,19 @@ touch "$T/same"; "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a setting 
 touch "$T/dead"; "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a game that doesn't answer stops the walk" '(($? != 0)) && grep -q "STOP: the game" "$T/stage.log"'; rm "$T/dead"
 echo "[ 1.0 8] fault: 0xc0000005" >>"$T/rayblaster/log/overlap.log"
 "$L/slot" stage a 1 >"$T/stage.log" 2>&1; ok "stage: a fault in the log stops the walk" 'grep -q "STOP: a fault" "$T/stage.log"'; sed -i '/fault:/d' "$T/rayblaster/log/overlap.log"
-lg=$T/rayblaster/log/overlap.log; magick -size 100x100 gradient:gray20-white gradient:gray30-white +append "$T/screen.png"
-status() { echo "[1] trace:   pair=stage e, pairs $1, longest 1 + 1 ms$3"; echo "[1] trace:   picture=hsbs, both eyes $2, one eye twice 3, failed 0"; }
-(for i in 1 2 3 4 5; do status ${i}00 ${i}00 "" >>"$lg"; sleep 2; done) & "$L/slot" on3d >"$T/on.log" 2>&1; r=$?; wait $!
-ok "on3d: goes on when pairs and both eyes rise" '(( r == 0 )) && grep -q "3D IS ON" "$T/on.log" && grep -q "mode=sbs.*stage=e --wait" "$T/calls" && ! grep -q "lab down" "$T/calls"'
-(for i in 1 2 3 4 5; do status 500 500 "; now no 3D: frame generation is on" >>"$lg"; sleep 2; done) & w=$!
-echo "[1] stereo: no 3D: frame generation is on [FSR setting 1]" >>"$lg"; : >"$T/calls"
-ON3D_S=8 "$L/slot" on3d >"$T/on.log" 2>&1; r=$?; wait $w
-ok "on3d: a refusal ends the run, with its reason and value" '(( r != 0 )) && grep -q "NO 3D" "$T/on.log" && grep -q "FSR setting 1" "$T/on.log" && grep -q "lab down" "$T/calls"'
-sed -i '/pair=/d; /picture=/d; /stereo: no 3D/d' "$lg"
+lg=$T/rayblaster/log/overlap.log; cp "$lg" "$T/lg"
+status() { echo "[ $1 8] trace: $4"; echo "[ $1 8] trace:   pair=stage e, pairs $2, longest 1 + 1 ms$3"; echo "[ $1 8] trace:   picture=hsbs, both eyes $2, one eye twice 3, failed 0"; }
+sbs() { cp "$T/lg" "$lg"; echo "[ 10.0 8]   stereo.mode = sbs" >>"$lg"; : >"$T/calls"; }
+magick -size 960x1080 xc: +noise Random -resize 25% -resize 960x1080! "$T/n.png"; magick "$T/n.png" \( "$T/n.png" -roll +9+0 \) +append "$T/two.png"; magick "$T/n.png" "$T/n.png" +append "$T/same.png"
+cp "$T/two.png" "$T/screen.png"; sbs; for i in 1 2 3; do status $((10 + i)) ${i}00 "" rendering-world >>"$lg"; done; "$L/slot" on3d >"$T/on.log" 2>&1; r=$?
+ok "on3d: pairs rise and the halves differ" '(( r == 0 )) && grep -q "3D IS ON" "$T/on.log" && grep -q "depth:.*ok" "$T/on.log" && grep -q "mode=sbs.*stage=e --wait" "$T/calls"'
+cp "$T/same.png" "$T/screen.png"; "$L/slot" on3d >"$T/on.log" 2>&1; r=$?
+ok "on3d: the same view twice fails though every counter rises" '(( r != 0 )) && grep -q "3D IS ON" "$T/on.log" && grep -q "BAD: both" "$T/on.log" && ! grep -qE "lab (down|kill)" "$T/calls"'
+sbs; for i in $(seq 1 20); do status $((10 + i)) 0 "; now no 3D: frame generation is on [FSR setting 1]" rendering-world >>"$lg"; done; "$L/slot" on3d >"$T/on.log" 2>&1; r=$?
+ok "on3d: a refusal is said, with its value, and the game stays up" '(( r != 0 )) && grep -q "FAIL: NO 3D.*FSR setting 1" "$T/on.log" && ! grep -qE "lab (down|kill)" "$T/calls"'
+sbs; for i in $(seq 1 60); do status $((10 + i)) 0 "" rendering-no-world >>"$lg"; done; "$L/slot" on3d >"$T/on.log" 2>&1; r=$?
+ok "on3d: no world yet is no failure (r20)" '(( r == 2 )) && grep -q "WAIT: the world" "$T/on.log" && ! grep -qE "lab (down|kill)" "$T/calls"'
+cp "$T/lg" "$lg"; "$L/depth" selftest >"$T/d.log" 2>&1; ok "depth: selftest" 'grep -q PASSED "$T/d.log"'
 echo "2026 rayblaster kernel: NVRM: Xid 31 late" >"$T/journal"
 "$L/slot" stop >"$T/stop.log" 2>&1; ok "stop: a late GPU fault is still reported" 'grep -q "Xid 31 late" "$T/stop.log" && [[ ! -e $G/looking ]]'
 ok "stop: the guard is gone, its log is here" '! kill -0 $gp 2>/dev/null && grep -q watching "$OUT/guard/guard.log"'
