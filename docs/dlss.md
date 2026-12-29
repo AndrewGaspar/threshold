@@ -236,6 +236,8 @@ The `off` path live (laptop `control`, output 1920x1080, `quiver lab metrics con
 | r70 | the same off and on with 3D switched off live | the same values |
 | r70 | `hsbs`, 1680x1050 windowed: off and on within one pause, the right eye's feature still alive (r66's case) | `off`, `1680×1050`; then `DLSS DLAA K` |
 
-In a process started with DLSS off, switching it on froze the picture for about 9 s once (r70; the stall log's stack is in nvngx_dlss.dll,
-so NGX loading), and keys pressed then were lost. Later switches took no such time. Not compared with the game without the mod.
-Not run: a launch in mono (3D off from the start).
+| r71 | launched in mono, 2x frame generation: off and on, paused and in the world; quarry flare, pause, resume | `off`, `1280×720`; then `DLSS Quality K` |
+
+In a process started with DLSS off, the first switch-on freezes the picture for about 10 s, and keys pressed then can be lost. The game does this
+without the mod too: 9.7 s unmodded (r72), 10.4 s with v16 (r73), from the key press to the menu's new tick, one run each, screenshots
+polled about every 0.55 s; the second switch-on took 0.9 s in both. The stall log's stack is in nvngx_dlss.dll (r70), so probably NGX loading.
