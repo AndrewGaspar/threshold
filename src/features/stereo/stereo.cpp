@@ -1020,6 +1020,26 @@ void dejitter_start() {
 // rows of the left eye's linear depth, requested at Present (comfort_present) and read when the
 // GPU is done with them, usually one or two frames later.
 stereo_comfort::Limiter g_limit;
+using InputQuery_t = bool(__fastcall*)(void*);
+InputQuery_t g_playerControl, g_conversation;
+void* const* g_inputMgr;
+void cinematic_start() {
+  g_inputMgr = static_cast<void* const*>(module_export(kInput, kExpInputInstance, "stereo"));
+  void* pc = module_export(kInput, kExpPlayerControl, "stereo");
+  void* cv = module_export(kInput, kExpConversation, "stereo");
+  if (!g_inputMgr || !pc || !cv || !sig_match(pc, kSigPlayerControl) || !sig_match(cv, kSigConversation)) {
+    g_inputMgr = nullptr;
+    TH_LOG("stereo: InputManager not matched: the close-up limit treats cinematics like play (slow)");
+    return;
+  }
+  g_playerControl = reinterpret_cast<InputQuery_t>(pc);
+  g_conversation = reinterpret_cast<InputQuery_t>(cv);
+}
+// A cinematic (the player has no control) or a conversation, not play.
+bool in_cinematic() {
+  void* im = g_inputMgr ? *g_inputMgr : nullptr;
+  return im && (!g_playerControl(im) || g_conversation(im));
+}
 constexpr int kDepthRows = 18, kDepthStep = 32;  // 18 x 60 samples at 1920x1080
 constexpr double kNearFraction = 0.05;           // near over 5 % of the image
 uint64_t g_depth_want = 0;                       // the pair whose depth Present reads (0: none)
@@ -1039,8 +1059,9 @@ double limited_separation(const Params& p, const void* view, uint64_t id) {
   f.separation = p.separation_mm / 1000.0;
   f.screen = p.convergence_m;
   f.m00 = c[0] > 0.05 && c[0] < 50 ? c[0] : 0;
-  for (int k = 0; k < 3; k++) f.pos[k] = m[9 + k];
+  for (int k = 0; k < 3; k++) f.pos[k] = m[9 + k], f.fwd[k] = m[6 + k];
   f.cut = rglob<uint8_t>(kRvaCameraCut) != 0;
+  f.cinematic = p.max_crossed > 0 && in_cinematic();
   g_limit.s.max_crossed = p.max_crossed / 100.0;
   if (p.max_crossed > 0) {
     static std::vector<float> z;
@@ -1507,10 +1528,10 @@ std::string status_json() {
   char cb[512];
   snprintf(cb, sizeof cb,
            ",\"comfort\":{\"max_crossed\":%.2f,\"near_m\":%.3f,\"separation_mm\":%.2f,\"crossed_pct\":%.2f,\"unlimited_pct\":%.2f,"
-           "\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
+           "\"cinematic\":%s,\"limiting\":%s,\"limited_frames\":%llu,\"cuts\":%llu,\"snaps\":%llu,\"depth_reads\":%llu,\"depth_misses\":%llu,\"depth_lag\":%llu},"
            "\"dejitter\":{\"on\":%s,\"passes\":%llu,\"odd\":%llu,\"upscales\":%llu,\"early\":%d}}",
            p.max_crossed, g_limit.near_m(), g_limit.effective() * 1000, g_limit.effective_disparity() * 100,
-           g_limit.requested_disparity() * 100, g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
+           g_limit.requested_disparity() * 100, g_limit.cinematic_now() ? "true" : "false", g_limit.limiting() ? "true" : "false", (unsigned long long)g_n_limited.load(),
            (unsigned long long)g_limit.cuts(), (unsigned long long)g_n_snap.load(), (unsigned long long)g_n_depth_read.load(),
            (unsigned long long)g_n_depth_miss.load(), (unsigned long long)g_depth_lag,
            o_buildGraph && g_depth_dejitter.load() ? "true" : "false", (unsigned long long)g_n_dejitter.load(),
@@ -1799,6 +1820,7 @@ void stereo_start() {
   }
   eyestate_start(g_rimg);
   dejitter_start();
+  cinematic_start();
   g_dlss_on = reinterpret_cast<const bool*>(module_export(kRenderer, kExpDLSSEnabled, "stereo"));
   if (g_pack.load() != 0) {
     UiEngine ue;

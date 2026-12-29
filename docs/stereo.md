@@ -761,10 +761,20 @@ against 1.57 in play; session log), so at 32.5 mm the close-up is about 36 % (co
   image is lowered until it fits. The screen plane stays where it is.
 - **Near depth**: 18 rows x 60 samples of the left eye's linear depth, read back without waiting (2 frames
   old in the lab).
-- **Cuts** (the engine's flag renderer+0x802923, or a jump of the camera or zoom beyond what a slow frame explains): the separation is
-  what a surface at 0.5 m would allow until the new shot is measured, then the measured value at once. Such a
-  step is flagged to the engine as a camera cut; without that it was one frame of motion blur, opposite
-  in each eye (captured). Otherwise it eases: down 0.1 s, up 0.5 s after 0.4 s with room for it.
+- **Cinematics and conversations: quick.** Known by `input::InputManager`: no player control (live: off through the
+  opening cinematic, on in play, re/levels.md) or `isConversationOn` (static: set by the exe's conversation HUD,
+  exe+0x5fb9c2; **not seen live yet**). On a cut (the engine's flag renderer+0x802923, or a jump of the camera or
+  zoom beyond what a slow frame explains) the separation starts from the depth last measured for a similar shot
+  (camera within 0.5 m, 15 degrees and 10 % of zoom; the last 8 shots), else from what a surface at 0.8 m allows,
+  and eases (0.12 s) to the first measurement. Only a cut the engine did not report raises its flag; the
+  measurement never does, so history is reset once per cut. No measurement in 6 frames: back to the user's
+  separation. Later changes ease: down 0.1 s, up 0.5 s after 0.4 s with room for it.
+- **Play: slow, and only for what stays.** The limit must be exceeded without a break for 0.5 s; then the
+  separation eases down (0.5 s) to what that whole half second allows. It comes back (1.5 s) after 5 s with 15 % of
+  room. No guess, no step and no reset; an engine cut starts again from the user's separation. So a near thing
+  can exceed the limit for a moment.
+- **Offline simulation** (`tools/stereo-comfort-sim.cpp`; not the game): objects at 0.5 m for 0.1-0.3 s leave 32.5 mm
+  untouched; a 0.8-1.2 m sway settles at one value.
 - **Everything follows it in the same frame**: both eyes, convergence, markers, crosshair, outline, and
   frame generation through the cameras. While it eases, motion vectors hold the real change.
 - **Default 3 %.** Shibata, Kim, Hoffman and Banks, "The zone of comfort" (Journal of Vision 11(8):11, 2011)
@@ -773,6 +783,8 @@ against 1.57 in play; session log), so at 32.5 mm the close-up is about 36 % (co
   themselves were not read. Walking around the lobby and brushing past things reached 2.45 % (live, 60 polls), so 3 %
   leaves that alone and 2 % would not.
 
+Measured before the split into play and cinematics (45ec36c):
+
 | lab, laptop | without | limit 3 | limit 2 |
 |---|---|---|---|
 | Photo Mode close-up of Jesse's head (0.83 m, m00 4.0): status | 12.4 % | 2.99 % (7.8 mm) | 1.99 % (5.2 mm) |
@@ -780,7 +792,7 @@ against 1.57 in play; session log), so at 32.5 mm the close-up is about 36 % (co
 | opening cinematic, one sample (0.58 m, m00 2.2): status | 10.5 % | 2.94 % (9.1 mm) | |
 
 Not checked: the Ahti scene itself, the Odyssey 3D, aiming a weapon (the lab save has none), how the first
-two frames after a cut look in 3D, frame-time cost. The limit does not cover things *behind* the
+two frames after a cut look in 3D, frame-time cost, and anything of the play/cinematic split in the game. The limit does not cover things *behind* the
 screen: at m00 5.9 the far background is 4.8 % behind at full separation (computed).
 
 ## Options (`[stereo]`, Quiver page "Stereoscopic 3D")

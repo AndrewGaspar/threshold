@@ -238,6 +238,16 @@ constexpr size_t kViewClip20 = kViewM + 0xd0 + 8 * 8;  // rend::View: viewToClip
 // clears it).
 constexpr uintptr_t kRvaCameraCut = 0x802923;  // u8
 
+// Cinematics and conversations (static; player control live, re/levels.md "Cinematics and player control"):
+// input::InputManager::isPlayerControlEnabled is false in cinematics; isConversationOn is set by the exe's
+// conversation HUD (exe+0x5fb9c2).
+constexpr wchar_t kInput[] = L"input_rmdwin10_f.dll";
+constexpr char kExpInputInstance[] = "?sm_pInstance@InputManager@input@@0PEAV12@EA";
+constexpr char kExpPlayerControl[] = "?isPlayerControlEnabled@InputManager@input@@QEAA_NXZ";
+constexpr char kSigPlayerControl[] = "80 79 7e 00 74 09 80 79 7d 00 74 03 b0 01 c3";
+constexpr char kExpConversation[] = "?isConversationOn@InputManager@input@@QEAA_NXZ";
+constexpr char kSigConversation[] = "0f b6 41 76 c3";
+
 // The render graph's persisted "lineardepthcopy" (R16_FLOAT, metres, render size; read next frame as
 // previouslineardepth): the left eye's after a pair (eyestate swaps the right eye's list back).
 constexpr uint64_t kHashLinearDepthCopy = 0xca970354dafdca24ull;
