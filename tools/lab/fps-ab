@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Frame rates of two builds, alternating launches (A B A B), in the lobby:
 #   fps-ab A_MOD B_MOD [OUT] [INSTANCE]     about 3 minutes a launch; six launches
+#   RUNS='B4:0 A4:0' fps-ab ...             other launches: NAME:FG, a name starts with its build's letter
 # The first four have [fg] enabled = 1 and measure 2D and 3D (hsbs), each with frame generation off and at 2x;
 # the last two (A B) have [fg] enabled = 0 and measure 2D and 3D. Each launch is measured under the lab's GPU lock.
 # busy[...] names what else was running at the end of a row (a compiler, or anything over half a core): such a row
@@ -12,8 +13,8 @@ export QUIVER_SOURCE=${QUIVER_SOURCE:-agent:fps-ab} QUIVER_LAB_OWNER=${QUIVER_LA
 q() { quiver lab "$@"; }
 down() { local l; l=$(timeout 20 quiver lab list); grep "^$N " <<<"$l" | grep -q ' down '; }  # list can hang after its rows
 idle() { q limits | grep '^now:' | grep -q 'none of your games is running'; }
-busy() { ps -eo comm=,pcpu= | awk '$1 ~ /^(cargo|rustc|ninja|cc1|cc1plus|clang|clang\+\+|ld|lld|ld\.lld|mold|java|.*-g\+\+.*)$/ && $2 > 5 {print $1}
-  $2 > 50 && $1 !~ /^(Control_DX12|wineserver|gamescope|ps$)/ {print $1}' | sort -u | tr '\n' ' '; }
+busy() { ps -eo pcpu=,comm= | awk '$2 ~ /^(cargo|rustc|ninja|cc1|cc1plus|clang|clang\+\+|ld|lld|ld\.lld|mold|java|.*-g\+\+.*)$/ && $1 > 5 {print $2}
+  $1 > 50 && $2 !~ /^(Control_DX12|wineserver|gamescope|ps$)/ {print $2}' | sort -u | tr '\n' ' '; }
 if [[ ${1:-} == measure ]]; then  # NAME INSTANCE FG OUT, under the lock
   name=$2 N=$3 fg=$4 O=$5
   set_() { q set "$N" "install:threshold.ini:$1" --wait >/dev/null 2>&1; }
@@ -66,5 +67,7 @@ run() {  # NAME MOD FG
   tr -d '\r' <"$(ls -d "$I"/lab/runs/r* | sort -V | tail -1)/threshold.log" >"$O/$1.log"
   timeout 90 quiver lab down "$N" | tail -1
 }
-run A1 "$A" 1; run B1 "$B" 1; run A2 "$A" 1; run B2 "$B" 1; run A3 "$A" 0; run B3 "$B" 0
+for r in ${RUNS:-A1:1 B1:1 A2:1 B2:1 A3:0 B3:0}; do  # NAME:FG
+  if [[ $r == A* ]]; then run "${r%:*}" "$A" "${r#*:}"; else run "${r%:*}" "$B" "${r#*:}"; fi
+done
 echo "build/state: game updates/s (median min max), pairs/s, shown/s (fg verb)"; column -t "$O/rows.txt"
