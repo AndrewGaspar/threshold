@@ -46,7 +46,8 @@ class Pair {
  public:
   // Call from the hook on the world render. render(eye, moved): eye -1 left, +1 right; moved = from that
   // eye's position. `shown` is rendered last: the engine puts the HUD on that one and presents it.
-  void run(const PairEngine& e, int shown, char stage, const std::function<void(int eye, bool moved)>& render);
+  // fresh: start the histories over, as at a camera cut.
+  void run(const PairEngine& e, int shown, char stage, bool fresh, const std::function<void(int eye, bool moved)>& render);
   // An update with one world render.
   void single(const PairEngine& e);
   // From the hook on the previous-transform store (0x222a9d0): true = leave it to the second call.

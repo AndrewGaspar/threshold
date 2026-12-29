@@ -33,6 +33,10 @@ class Effects {
 bool flares_prepare();       // install the hooks
 void flares_call(int call);  // 1 or 2: this render of a pair comes next; 0: no pair
 
+// Videos on screens in the world take their step inside the render. Those that count the time themselves would play at
+// double speed: only the first render of an update steps them. False = the hook isn't possible.
+bool videos_prepare();
+
 std::string effects_status();
 
 }  // namespace overlap

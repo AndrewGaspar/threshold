@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 
+#include "stereo_common/rows.h"
 #include "stereo_common/view.h"
 
 namespace overlap {
@@ -43,6 +44,9 @@ constexpr uintptr_t kPoolRelease = 0x22271d0;  // (pool*, pooled texture*)
 // Effects that a render uses up (STEP3.md, "Effects that only the first render draws"). Both hooked.
 constexpr uintptr_t kFlares = 0x2364b10;       // (engine*, view count, List*)
 constexpr uintptr_t kDrawQueries = 0x22d08f0;  // (engine*, List*): occlusion queries; empties its command list first
+constexpr uintptr_t kVideos = 0x21c18f0;        // (VideoStreamerFactory*, u8 location, float seconds): next pictures. The world's have location 1
+constexpr uintptr_t kTimelineCameras = 0x1e18ca0;  // coregame::timelinecamera::update_cameras (entity*, world, world, time*, share*)
+constexpr uintptr_t kApplySettings = 0x22368e0;    // (RI*, const settings*, u32 flags): copies them to RI+0x5d0, remakes the swapchain
 // Globals
 constexpr uintptr_t kTemporalFrame = 0x39271d4;  // u32, one value for all of a frame
 constexpr uintptr_t kFrameCount = 0x3b6f3c0;     // u64
@@ -52,6 +56,7 @@ constexpr uintptr_t kRtScene = 0x38a494f;        // u8: ray-tracing structures a
 constexpr uintptr_t kDlssReady = 0x377f29e;      // u8
 constexpr uintptr_t kRayRecon = 0x377f29f;       // u8: Ray Reconstruction this frame
 constexpr uintptr_t kFgMode = 0x377f2c8;         // i32: 0 = the game's frame generation is off
+constexpr uintptr_t kFgWanted = 0x3b6ff40;       // i32: DLSS frame generation the settings ask for; becomes kFgMode in the frame
 constexpr uintptr_t kSlViewport = 0x377f250;     // u32: Streamline viewport id
 constexpr uintptr_t kAaMode = 0x38a6fa8;         // i32: 0 off, 2 DLSS, 3 FSR, 4 no jitter
 constexpr uintptr_t kRenderW = 0x3ae46a0, kRenderH = 0x3ae46a4;  // i32
@@ -80,6 +85,17 @@ constexpr size_t kRiPicture = 0x448;        // pooled texture*: the finished pic
 constexpr size_t kRiPictureOwned = 0x460;   // u8: the HUD made it (no world), the end of the frame gives it back
 constexpr size_t kRiCopy = 0x130;           // the copy program's object
 
+constexpr size_t kRiSettings = 0x5d0;       // the applied settings
+constexpr size_t kSettingsSize = 0xbc, kSetFsrFg = 0x74, kSetDlssFg = 0x80;  // i32: frame generation, 0 = off
+
+// An entry of the kept list; its texture is a pooled one, whose first word is the d3d texture.
+constexpr size_t kKeptSize = 0x70, kKeptKind = 0x54, kKeptTexture = 0x60;  // kind u32, 0 = a texture; +0 the name's hash
+constexpr uint64_t kLinearDepthName = 0xca970354dafdca24;                  // FNV-1a of "lineardepthcopy"
+constexpr th::stereo_common::RowsTexture kD3dTexture{.width = 0x00, .height = 0x04, .flags = 0x28, .untracked = 0x50, .resource = 0x70,
+                                                     .holder = 0x40, .in_place = 0x30, .value = 0x18};
+// The timeline camera's entity: an array of {cameras*, u32 count}, and which one is this player's.
+constexpr size_t kTimelineCameras = 0x10, kTimelineIndex = 0x20;
+
 // The texture pool: an SRW lock with owner thread and depth, then the list.
 constexpr size_t kPoolLock = 8, kPoolOwner = 0x10, kPoolDepth = 0x14, kPoolList = 0x18, kPoolCount = 0x20;
 constexpr size_t kEntrySize = 0x68, kEntryDesc = 8, kDescSize = 0x30, kEntryUsed = 0x38;
@@ -101,7 +117,8 @@ constexpr int32_t kNameLimit = 0x2400;
 // A lens flare: ring of brightness samples {u64 index, u64 held}, {int on, float fade}, the frame it was last seen in,
 // and its two occlusion queries.
 constexpr size_t kFlareRing = 0x48, kFlareFade = 0x68, kFlareSeen = 0x8c, kFlareQueries[] = {0x38, 0x40};
-constexpr size_t kQueryPixels = 0x80;  // u32: the last result
+// An occlusion query: results drawn and read so far (u64), four in flight; the last result and the update that read it (u32).
+constexpr size_t kQueryDrawn = 0x00, kQueryRead = 0x08, kQueryPixels = 0x80, kQueryPolled = 0x84;
 
 // Owners of jobs that the end of the frame joins, and the handle in each
 constexpr struct { size_t owner, handle; } kRiJobs[] = {{0x200, 0x2a8}, {0x1a8, 0x628}, {0x1e8, 0x60}};

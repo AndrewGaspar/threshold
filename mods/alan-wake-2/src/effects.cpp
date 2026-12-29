@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <unordered_map>
 
 #include "engine.h"
@@ -140,62 +141,155 @@ struct List {
   uint8_t** data;
 };
 
+template <typename T>
+T& at(uint8_t* p, size_t off) {
+  return *reinterpret_cast<T*>(p + off);
+}
+
 std::atomic<int> g_call{0};
-std::atomic<uint32_t> g_flares{0}, g_flares_again{0}, g_draws_held{0};
+std::atomic<uint32_t> g_flares{0}, g_flares_again{0}, g_drawn[2]{}, g_one_eye{0};
+std::mutex g_mu;  // all below: the recording may use other threads
 
 // A flare takes one step per render, but notes the update it was last seen in: the second render found "not in the
-// update before", emptied its samples and drew it black. Both renders now start from the same state.
+// update before", emptied its samples and drew it black. Both renders now start from the same state, with the same
+// query results, and take the same step.
 struct FlareState {
   uint8_t* flare;
   uint8_t ring[16], fade[8], seen[4];
-  uint32_t pixels[2];
+  uint64_t result[2];
 };
-std::vector<FlareState> g_states;  // of the pair in progress; the two recordings never overlap
+std::vector<FlareState> g_states;  // from before the first render; the pair in progress
 
-uint32_t* pixels(uint8_t* flare, int i) {
-  auto* q = field<uint8_t*>(flare, kFlareQueries[i]);
-  return q ? reinterpret_cast<uint32_t*>(q + kQueryPixels) : nullptr;
+// A query has four results in flight. A render polls it first and draws it last, and a poll after a draw in the same
+// update returns 0 pixels, since the query's begin hasn't run. So a query is drawn once per update. When both eyes have
+// it they take turns, and both flares use the result of the eye that saw more of the light: one that is hidden from one
+// eye only still has its flare, in both. (As in Aberrant, but there the poll is a function that can be hooked.)
+struct Seen {
+  uint32_t pixels = 0, update = 0;  // 0: none yet
+};
+struct Query {
+  uint8_t slot[4] = {1, 1, 1, 1};  // the eye that drew each of the results in flight
+  uint64_t read = ~0ull;           // the engine's count at our last look
+  Seen eye[2];
+  uint32_t used = 0, second = 0, drawn = 0;  // the last update that had it; that the second eye had it in; that drew it
+};
+std::unordered_map<uint8_t*, Query> g_queries;
+// Drawn by the first render: counted as drawn only after the second one's poll, which would spoil the result.
+std::vector<uint8_t*> g_hidden;
+constexpr uint32_t kOld = 16;  // updates
+
+uint32_t update_number() { return global<uint32_t>(rva::kTemporalFrame); }
+
+void unhide() {
+  for (uint8_t* q : g_hidden) at<uint64_t>(q, kQueryDrawn)++;
+  g_hidden.clear();
+}
+
+// Has the engine's poll left a new result? Of which eye?
+Query& look(uint8_t* q, uint32_t t) {
+  Query& s = g_queries[q];
+  s.used = t;
+  const uint64_t read = at<uint64_t>(q, kQueryRead);
+  if (read != s.read && read && at<uint32_t>(q, kQueryPolled) == t) s.eye[s.slot[(read - 1) & 3] - 1] = {at<uint32_t>(q, kQueryPixels), t};
+  s.read = read;
+  return s;
+}
+
+// The result this update's flare uses, in the place the engine reads it from.
+void choose(uint8_t* flare, uint32_t t) {
+  uint8_t* q[2] = {at<uint8_t*>(flare, kFlareQueries[0]), at<uint8_t*>(flare, kFlareQueries[1])};
+  if (!q[0] || !q[1]) return;
+  Query *a = &look(q[0], t), *b = &look(q[1], t);  // (references into the map stay good)
+  const Seen *best = nullptr, *best_total = nullptr;
+  int had = 0, saw = 0;
+  bool fresh = false;
+  for (int e = 0; e < 2; e++) {
+    const Seen &v = a->eye[e], &n = b->eye[e];
+    if (!v.update || !n.update || t - v.update > kOld || t - n.update > kOld) continue;
+    had++, saw += v.pixels > 0;
+    fresh |= t - n.update <= 1;  // the second render's poll may have taken the last update's
+    if (!best || v.pixels > best->pixels || (v.pixels == best->pixels && n.pixels > best_total->pixels)) best = &v, best_total = &n;
+  }
+  if (!best) return;
+  if (had == 2 && saw == 1) g_one_eye++;
+  at<uint32_t>(q[0], kQueryPixels) = best->pixels, at<uint32_t>(q[1], kQueryPixels) = best_total->pixels;
+  if (fresh) at<uint32_t>(q[0], kQueryPolled) = at<uint32_t>(q[1], kQueryPolled) = t;
 }
 
 uint64_t (*o_flares)(void*, uint64_t, List*);
 uint64_t flares_hook(void* engine, uint64_t views, List* list) {
   const int call = g_call;
-  if (call == 1) {
+  if (call) {
+    std::lock_guard lk(g_mu);
+    const uint32_t t = update_number();
     for (uint64_t i = 0; i < list->count; i++) {
       uint8_t* f = list->data[i];
-      FlareState s{f, {}, {}, {}, {}};
-      memcpy(s.ring, f + kFlareRing, sizeof s.ring);
-      memcpy(s.fade, f + kFlareFade, sizeof s.fade);
-      memcpy(s.seen, f + kFlareSeen, sizeof s.seen);
-      for (int k = 0; k < 2; k++)
-        if (auto* p = pixels(f, k)) s.pixels[k] = *p;
-      g_states.push_back(s);
-    }
-    g_flares += uint32_t(list->count);
-  } else if (call == 2) {
-    for (uint64_t i = 0; i < list->count; i++) {
-      uint8_t* f = list->data[i];
+      choose(f, t);
+      uint8_t* q[2] = {at<uint8_t*>(f, kFlareQueries[0]), at<uint8_t*>(f, kFlareQueries[1])};
+      if (call == 1) {
+        FlareState s{f, {}, {}, {}, {}};
+        memcpy(s.ring, f + kFlareRing, sizeof s.ring);
+        memcpy(s.fade, f + kFlareFade, sizeof s.fade);
+        memcpy(s.seen, f + kFlareSeen, sizeof s.seen);
+        for (int k = 0; k < 2; k++)
+          if (q[k]) memcpy(&s.result[k], q[k] + kQueryPixels, 8);
+        g_states.push_back(s);
+        g_flares++;
+        continue;
+      }
       auto s = std::find_if(g_states.begin(), g_states.end(), [&](auto& x) { return x.flare == f; });
-      if (s == g_states.end()) continue;
+      if (s == g_states.end()) continue;  // only this eye has it: a step of its own
       memcpy(f + kFlareRing, s->ring, sizeof s->ring);
       memcpy(f + kFlareFade, s->fade, sizeof s->fade);
       memcpy(f + kFlareSeen, s->seen, sizeof s->seen);
-      for (int k = 0; k < 2; k++)  // a result that arrived between the two waits for the next update's poll
-        if (auto* p = pixels(f, k)) *p = s->pixels[k];
+      for (int k = 0; k < 2; k++)
+        if (q[k]) memcpy(q[k] + kQueryPixels, &s->result[k], 8);
       g_flares_again++;
     }
   }
   return o_flares(engine, views, list);
 }
 
-// A query polled after it was drawn in the same update returns 0 pixels, since its begin hasn't run. So only the last
-// render draws them, as many as the game would alone. The first still calls: it has to empty the command list.
 uint64_t (*o_draw_queries)(void*, List*);
 uint64_t draw_queries_hook(void* engine, List* list) {
-  if (g_call != 1) return o_draw_queries(engine, list);
-  g_draws_held++;
-  List none{0, list->data};
-  return o_draw_queries(engine, &none);
+  const int call = g_call;
+  if (!call) return o_draw_queries(engine, list);
+  std::lock_guard lk(g_mu);
+  if (call == 2) unhide();
+  const uint32_t t = update_number();
+  std::vector<uint8_t*> mine;
+  std::vector<uint64_t> before;
+  for (uint64_t i = 0; i < list->count; i++) {
+    uint8_t* q = list->data[i];
+    Query& s = g_queries[q];
+    s.used = t;
+    const bool shared = s.second && t - s.second <= 1;
+    if (call == 2) s.second = t;
+    if (call == 1 ? shared && (t & 1) : s.drawn == t) continue;
+    s.drawn = t;
+    mine.push_back(q), before.push_back(at<uint64_t>(q, kQueryDrawn));
+  }
+  List l{mine.size(), mine.data()};  // also when empty: the call empties its command list first
+  const uint64_t r = o_draw_queries(engine, &l);
+  for (size_t i = 0; i < mine.size(); i++) {
+    if (at<uint64_t>(mine[i], kQueryDrawn) == before[i]) continue;  // the camera is inside it: skipped
+    g_queries[mine[i]].slot[before[i] & 3] = uint8_t(call);
+    g_drawn[call - 1]++;
+    if (call == 1) at<uint64_t>(mine[i], kQueryDrawn)--, g_hidden.push_back(mine[i]);
+  }
+  return r;
+}
+
+// ---- videos
+
+std::atomic<uint32_t> g_videos_at{0}, g_videos_held{0};
+void (*o_videos)(void*, uint8_t, float);
+void videos_hook(void* factory, uint8_t location, float seconds) {
+  if (location == 1) {  // the HUD has others. It may run as a job, but a render waits for the job of the one before
+    const uint32_t t = update_number();
+    if (g_videos_at.exchange(t) == t && g_call) return void(g_videos_held++);
+  }
+  o_videos(factory, location, seconds);
 }
 
 }  // namespace
@@ -234,15 +328,30 @@ bool flares_prepare() {
   return ok;
 }
 
+bool videos_prepare() {
+  static const bool ok = install(rva::kVideos, reinterpret_cast<void*>(videos_hook), reinterpret_cast<void**>(&o_videos));
+  return ok;
+}
+
 void flares_call(int call) {
-  if (call == 1) g_states.clear();
+  if (call != 2) {
+    std::lock_guard lk(g_mu);
+    unhide();
+    g_states.clear();
+    // A query that is gone may come back as another one at the same address: forget it soon.
+    const uint32_t t = update_number();
+    std::erase_if(g_queries, [&](const auto& e) { return t - e.second.used > kOld; });
+  }
   g_call = call;
 }
 
 std::string effects_status() {
-  char b[200];
-  snprintf(b, sizeof b, "effect lists repeated %u, not as expected %u, steps held back %u, mixed %u; flares %u, again %u; query draws held back %u",
-           g_repeated.load(), g_lost.load(), g_held.load(), g_mixed.load(), g_flares.load(), g_flares_again.load(), g_draws_held.load());
+  char b[320];
+  snprintf(b, sizeof b,
+           "effect lists repeated %u, not as expected %u, steps held back %u, mixed %u; flares %u, again %u; queries drawn by the first eye %u, "
+           "by the second %u; lights only one eye saw %u; video steps held back %u",
+           g_repeated.load(), g_lost.load(), g_held.load(), g_mixed.load(), g_flares.load(), g_flares_again.load(),
+           g_drawn[0].load(), g_drawn[1].load(), g_one_eye.load(), g_videos_held.load());
   return b;
 }
 

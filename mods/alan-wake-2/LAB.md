@@ -456,23 +456,32 @@ Still open: `output=sbs`, depth of field in a cutscene, frame rate without the 6
 ## The next launches, planned 2026-12-29 [not run]
 
 Common to all: a frozen build in `build/release/COMMIT`; before each launch `slot check` (nobody plays, build, Proton), then `INSTANCE=... RELEASE=COMMIT lab/slot up`, `run0`, `lab/menus`, one instance at a time, `slot stop` after. An Xid or NVRM line, a hang or a black screen stops the run by
-the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is e.
+the guard, and there is no second try without a word from the coordinator. Every picture is looked at before it is passed on, and shows no story content. Since the first package `stereo.mode = sbs` replaces `pair = 1`, and the default stage is e. **Order: A, D, B, C**, each on the coordinator's word, with other games' launches in between.
 
-### A. hsbs: effects, moving fog, a cutscene with blur
+### A. hsbs: effects, moving fog, a cutscene with blur and close-ups
 
 Instance `overlap` as in r17 (GE-Proton11-19-hypxr-r2), output hsbs. About 15 minutes. In `create`, depth of field is set off: set `m_bDepthOfField` true in the clone's `renderer.ini` before `up`, and say so in the results.
+**Start with `slot opt max_crossed=0`** and leave it until step 8: the limit is new, on by default from stage c, and would change the separation in the comparisons.
 
 | Step | Do | Pass |
 |---|---|---|
 | 1 | Lake House save (Load screen), turn to the lamp, still. `slot stage e`, `slot pair e packed` | The known fault: distortion and glow in the right half only |
 | 2 | `slot stage f`, `slot pair f packed` | Both in both halves. Log without "stay in one eye" |
 | 3 | `mode=left`, `mode=right`, a shot each | Each half of step 2 looks like its one-eye picture, effects included |
-| 4 | `effects=` line in the log, a minute apart | repeated and query draws held back rise with the pairs, "not as expected" 0, again about equal to flares |
+| 4 | `effects=` line in the log, a minute apart | repeated rises with the pairs, "not as expected" 0, again about equal to flares, queries drawn by the first and second eye about equal, together one per query and update |
 | 5 | `effects_once=0` for 20 s, then 1; `slot tape` of each | With 1 the distortion moves as fast as in `mode=left`; with 0 it may be faster |
-| 6 | Turn so that the lamp leaves one eye's edge first, then hide it behind something | No flicker, no flare that stays |
+| 6 | Turn so that the lamp leaves one eye's edge first, then hide it behind something, from one eye first | No flicker, no flare that stays. Hidden from one eye: the flare is in both halves, and "lights only one eye saw" rises |
+| 6b | A screen in the world with a video, if one is near: `slot tape` at f and in `mode=left` | Same speed; "video steps held back" rises |
 | 7 | Moving fog: walk and turn slowly at the forest checkpoint, `slot tape fog 30`, `lab/flicker` on both halves, against `mode=left` | Halves equal within r17's range (0.97 to 1.07), no trail in one half only |
 | 8 | A conversation with the blur on (first one the save offers) | The sharp cut-out fits the person in both halves. In Control it was shifted, differently per eye |
-| 9 | In 8, note the closest face and its shift between the halves in % of the width | Feeds the close-up limit; over 3 % is what the limit is for |
+| 9 | Still in 8, `max_crossed=0`: note the closest face and its shift between the halves in % of the width | The amount without the limit; compare with "it asks for" in the next step |
+| 10 | `slot opt max_crossed=3`, trace on, the same shots or the same scene again. `closeup=` line in the log | readings rise, missed 0 (else its reason: the size, the format or the state is not what we read), near about the face's distance in metres, **cutscene yes**, a few updates old |
+| 11 | The close-up itself, a pair | The face's shift is at most about 3 %, both eyes still differ. No jump in depth but at a cut; after a cut no trail or shimmer that lasts |
+| 12 | Back in play: walk past things, aim, stand close to a wall | cutscene no within a second. The separation stays 32.5 mm, but for the wall: slowly down after half a second, back after 5 s |
+| 13 | With frame generation off in the settings: `flags` line | fg 0, and no "frame generation" line (that hook is for sbs only) |
+
+Decides: whether conversations count as cutscenes. If 10 says "cutscene no" in one, note whether the "signal" is alive or silent; the limit then works at play's pace and 7.5 %.
+If the limit misbehaves, `max_crossed=0` takes it out while the game runs; if the game crashes at the first pair, retry nothing: the depth reading (`rows`) at Present and the camera hook are the new code at stage e.
 
 If step 2 crashes: back to e is the shipped default, so nothing else waits for it.
 
@@ -482,6 +491,7 @@ The same instance. The setting must be there at the start: copy the release fold
 
 - Log: the back buffer made at twice the width; no "hsbs in this run"; `picture=sbs (wide)`, failed 0. The swapchain in the `flags` and trace lines is 3840x1080.
 - Menu and loading: the same picture in both halves, each full width. World: left eye left, right eye right, HUD in both, nothing cut off, nothing squeezed.
+- **Frame generation**: the clone's settings have it off, so the first launch says nothing about it. Then switch it on in the game's display settings while running: one log line "kept off", `flags` stays fg 0, the picture stays right. Stop, launch again with it on in the settings: the same from the first frame. Switch it back off at the end.
 - `mode=off`: still two halves, both the game's camera. Pause menu, one load of another save.
 - A swapchain that fails (vkd3d or gamescope error, black screen): stop; the finding is that this Proton doesn't take it.
 

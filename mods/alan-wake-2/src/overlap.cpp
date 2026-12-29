@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "closeup.h"
 #include "core/config.h"
 #include "core/hook.h"
 #include "core/hyprland.h"
@@ -28,6 +29,7 @@
 #include "core/quiver.h"
 #include "effects.h"
 #include "engine.h"
+#include "framegen.h"
 #include "pair.h"
 #include "picture_engine.h"
 #include "tape.h"
@@ -155,7 +157,7 @@ std::string refusal(const void* ri, char stage) {
   if (global<uint8_t>(rva::kPathTracing)) return "path tracing is on: turn it off in the game's display settings";
   if (global<uint8_t>(rva::kRtScene)) return "ray tracing is on: turn it off in the game's display settings";
   if (global<uint8_t>(rva::kRayRecon)) return "Ray Reconstruction is on: turn it off in the game's display settings";
-  if (global<int32_t>(rva::kFgMode)) return "frame generation is on: turn it off in the game's display settings";
+  if (framegen_on(ri)) return "frame generation is on: turn it off in the game's display settings";
   if (stage >= 'b' && global<int32_t>(rva::kAaMode) != 2) return "the upscaler isn't DLSS: choose it in the game's display settings";
   if (!field<void*>(ri, kRiMainView)) return "no main view yet";
   return {};
@@ -191,7 +193,7 @@ PairEngine pair_engine(void* ri) {
 // (menu, video, ray tracing on) goes into both halves, so that the display can stay in 3D. Frame generation needs the
 // game's own picture.
 void decide_pack(void* ri) {
-  g_pack = g_wide || (pair_wanted() && g_stage >= 'e' && !global<int32_t>(rva::kFgMode));
+  g_pack = g_wide || (pair_wanted() && g_stage >= 'e' && !framegen_on(ri));
   if (!g_pack) return;
   std::string why = picture_refusal(ri);
   g_pack = why.empty();
@@ -201,7 +203,7 @@ void decide_pack(void* ri) {
 }
 
 // One frame with two renders; false if it can't be, and then nothing was done.
-bool render_pair(void* ri, void* view, void* light, void* capture, const Options& o) {
+bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
   const char stage = g_stage;  // once per frame: a change can't fall between the two calls
   std::string why = refusal(ri, stage);
   {
@@ -215,6 +217,8 @@ bool render_pair(void* ri, void* view, void* light, void* capture, const Options
   if (!why.empty()) return false;
   alignas(16) uint8_t before[kViewSize];
   memcpy(before, view, kViewSize);
+  bool step = false;
+  if (stage >= 'c') o.separation_mm = closeup_separation(o, view, global<uint8_t>(rva::kCameraCut), &step);
   static int logged = 0;  // the renderer's thread only; the last line before a crash says which call it was
   const bool log = logged < 3;
   int call = 0;
@@ -222,7 +226,7 @@ bool render_pair(void* ri, void* view, void* light, void* capture, const Options
   if (log) TH_LOG("stereo: pair %d, stage %c", ++logged, stage);
   const bool both_effects = stage >= 'f';
   const Effects effects(both_effects ? field<uint8_t*>(global_at<uint8_t>(rva::kEffectEngine), 0) : nullptr);
-  g_pair.run(pair_engine(ri), kShown, stage, [&](int eye, bool moved) {
+  g_pair.run(pair_engine(ri), kShown, stage, step, [&](int eye, bool moved) {
     if (both_effects) flares_call(call + 1);
     if (call) effects.again(!g_effects_once);
     const void* v = moved ? eye_view(view, o, eye) : view;
@@ -384,6 +388,8 @@ void extra(std::vector<std::string>& kv) {
         g_pair.restarts.load(), g_pair.resets_repeated.load(), g_pair.stores_skipped.load(), why.empty() ? "" : "; now no 3D: ",
         why.c_str());
   }
+  if (pair_wanted() && g_stage >= 'c') kv.push_back("closeup=" + closeup_status());
+  if (uint32_t n = framegen_refused()) add("frame generation=kept off %u times", n);
   if (pair_wanted() && g_stage >= 'f') kv.push_back("effects=" + effects_status());
   if (g_wide || (pair_wanted() && g_stage >= 'e')) {
     std::string why;
@@ -471,8 +477,10 @@ void hook_if_wanted() {
   if (trace_active() || options().mode != Mode::off) hook_engine();
   if (pair_wanted()) {
     prepare_pair();
+    if (g_stage >= 'c') closeup_prepare();
     if (g_stage >= 'e') picture_prepare();
     if (g_stage >= 'f' && !flares_prepare()) TH_LOG("stereo: the lens flares stay in one eye");
+    if (g_stage >= 'f' && !videos_prepare()) TH_LOG("stereo: videos in the world may play too fast");
   }
 }
 
@@ -482,8 +490,8 @@ void widen_if_wanted() {
   g_layout = options_latch_output();
   if (g_layout != Output::sbs) return;
   std::string why;
-  if (!pair_wanted() || g_stage < 'e' || !o_frame || !o_hud || !o_end || !picture_prepare_wide())
-    why = "needs mode = sbs when the game starts";
+  if (!pair_wanted() || g_stage < 'e' || !o_frame || !o_hud || !o_end || !picture_prepare_wide() || !framegen_keep_off())
+    why = "needs mode = sbs, and the build of the game the mod knows, when the game starts";
   else if (th::hypr_display_stereo_now() == 2)
     why = "isn't possible: this display's 3D mode takes half side by side only";
   if (!why.empty()) {
@@ -518,6 +526,7 @@ void features_register() {
   });
   present_on([](IDXGISwapChain* sc, uint64_t) {
     if (overlap::g_layout == Output::sbs) overlap::g_wide = present_width_scale(sc) == 2;
+    overlap::closeup_present(sc);
     if (!trace_active()) return;
     trace_mark('D');
     std::lock_guard lk(overlap::g_mu);

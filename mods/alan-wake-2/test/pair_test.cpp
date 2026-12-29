@@ -65,9 +65,9 @@ struct Model {
     return {view, &reset, &mode_changed, &viewport, &kept, {&light[0], &light[1]}, blur_camera, frame,
             [this] { jobs_open = 0; }, [this] { roll(); }, [this](void* t) { delete static_cast<Hist*>(t), live_textures--; }};
   }
-  void update(int shown, char stage) {
+  void update(int shown, char stage, bool fresh = false) {
     object += 1, eye_x += 10;  // the world and the camera move
-    if (shown) pair.run(engine(), shown, stage, [&](int eye, bool moved) { render(eye, eye_x + (moved ? eye : 0)); });
+    if (shown) pair.run(engine(), shown, stage, fresh, [&](int eye, bool moved) { render(eye, eye_x + (moved ? eye : 0)); });
     else pair.single(engine()), render(0, eye_x);
     roll(), cut = 0, jobs_open = 0, frame++;  // the end of the frame
   }
@@ -103,6 +103,10 @@ int main() {
     CHECK(m.seen[0].reset && m.seen[2].reset);
     m.cut = 1;
     m.update(shown, 'c');
+    CHECK(m.seen[0].reset && m.seen[2].reset);
+    m.update(shown, 'c');
+    CHECK(!m.seen[0].reset && !m.seen[2].reset);
+    m.update(shown, 'c', true);  // the separation stepped
     CHECK(m.seen[0].reset && m.seen[2].reset);
     m.update(shown, 'c');
     CHECK(!m.seen[0].reset && !m.seen[2].reset);

@@ -1,7 +1,7 @@
 format = 1
 surface = "overlap"
 title = "Overlap"
-help = "Alan Wake II: stereoscopic 3D (first test version). Distortion and lamp glow are still in one eye only, and nothing limits the depth of close-ups yet."
+help = "Alan Wake II: stereoscopic 3D (first test version). Distortion and lamp glow are still in one eye only."
 
 [match]
 files = ["overlap.ini"]
@@ -15,7 +15,7 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes"]
 
 [[page]]
 id = "development"
@@ -38,7 +38,7 @@ apply = "live"
 [option."stereo.output"]
 type = "enum"
 label = "Output"
-help = "Half side-by-side keeps the game's width and squeezes each eye into one half. Full (not tested yet) is twice as wide and needs 3D on at launch, frame generation off and a Proton that allows a swapchain larger than its window."
+help = "Half side-by-side keeps the game's width and squeezes each eye into one half. Full (not tested yet) is twice as wide, keeps the game's frame generation off, and needs 3D on at launch and a Proton that allows a swapchain larger than its window."
 values = [
   { value = "hsbs", label = "Half side-by-side" },
   { value = "sbs", label = "Full side-by-side (untested)" },
@@ -84,6 +84,18 @@ step = 0.5
 unit = "m"
 special = [{ value = 0, label = "Parallel" }]
 default = 4.0
+apply = "live"
+
+[option."stereo.max_crossed"]
+type = "float"
+label = "Close-up limit"
+help = "How far things may come out of the screen, in percent of its width. When something comes closer, the whole picture gets less depth until it fits (not tested yet)."
+min = 0
+max = 10
+step = 0.5
+unit = "%"
+special = [{ value = 0, label = "Off" }]
+default = 3.0
 apply = "live"
 
 [option."stereo.effects_once"]

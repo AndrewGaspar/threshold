@@ -24,14 +24,14 @@ void Pair::drop_lighting(const PairEngine& e) {
     if (void* old = std::exchange(t, nullptr)) e.release(old);
 }
 
-void Pair::run(const PairEngine& e, int shown, char stage, const std::function<void(int, bool)>& render) {
+void Pair::run(const PairEngine& e, int shown, char stage, bool fresh, const std::function<void(int, bool)>& render) {
   const bool own = stage >= 'b', moved = stage >= 'c', lighting = stage >= 'd';
   const bool reset = *e.history_reset || *e.mode_changed;
   const uint32_t viewport = *e.viewport;
   uint8_t camera[kPreviousSize];  // the shown eye's
 
   // Histories go on only from the update just before, with the same eye shown and the same things split.
-  const bool live = own_ && own && shown_ == shown && stage_ == stage && e.frame == frame_ + 1;
+  const bool live = !fresh && own_ && own && shown_ == shown && stage_ == stage && e.frame == frame_ + 1;
   if (!live && (own || own_)) restart(e);
   if (!live || reset) drop_lighting(e);
   if (own) {

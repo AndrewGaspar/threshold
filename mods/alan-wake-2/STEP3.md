@@ -1,4 +1,4 @@
-# Overlap step 3: both eyes in one frame (stages 0 to e have run in the game; f, the fix for effects, has not)
+# Overlap step 3: both eyes in one frame (stages 0 to e have run in the game; f, the fix for effects, and the close-up limit have not)
 
 2026-12-28. Continues the [feasibility note](../../games/alan-wake-2/feasibility.md), same build (Epic 1.2.11), RVAs in `AlanWake2.exe`.
 **Everything here is static analysis** (disassembly and decompilation) unless marked [inference]. Lab results are in [LAB.md](LAB.md).
@@ -215,25 +215,37 @@ the second time (`stereo.effects_once`), or an effect would run at double speed.
 *this* update: ring empty, brightness 0. *Fix:* the second render starts from the state the first one started from.
 
 **3. A query polled just after it was drawn.** The render polls each occlusion query (inlined in 0x2258680, at 0x2258b60) and draws it at the end (0x22d08f0). The second render polls what the first has just drawn, whose begin hasn't run: 0 pixels, and the slot is given back. *Fix:*
-only the last render draws them. The first still calls the function with an empty list, since it also has to clear its command list. A flare in the right eye's view only therefore has no fresh result; Aberrant lets the eyes take turns, but hooks the poll for it, which is inlined here.
+a query is drawn by one render per update. When both eyes have it they take turns, and both flares use the result of the eye that saw more of the light in the last 16 updates, so a light that one eye can't see still has its flare, in both (Aberrant's rule). Aberrant hooks the poll for it, which is inlined here; instead,
+what the first render draws is counted as drawn (query +0) only after the second one's poll. Cost: a light that disappears keeps its flare one update longer.
+
+**4. Videos that take their step in the render.** 0x2259c80 calls 0x21c18f0 for the videos on screens in the world (location 1; the HUD's come later, from 0x223aa00). Those timed by Bink's own clock don't mind a second call, but those the game times itself (flag 8, 0x21c2c00; seeking, state 5) add the frame time
+at each call and would play at double speed. *Fix:* the second render of an update skips the call; the picture is a texture that stays. The render's frame time (0x3927228) is set outside the world render (0x2268550), so nothing else that uses it sees a wrong step.
 
 **Everything else that is used up once.** Searched: each list whose count the world render's call tree (2577 functions) clears, about 160 functions; each comparison with the frame numbers; the virtual calls on the engine's objects. The rest is built and used within one render, or already in the
 table above. The search missed 0x2348390 (it clears the count through another register; found by reading), so it is **not proof** that nothing is left. Not looked at: the ray-tracing paths, off with 3D.
 
-`test/effects_test.cpp` runs the real `effects.cpp` against a model of the three, and shows each fault without the fix. The step filter's layouts come from the commands' execute functions; the test checks our reading of them, not the game.
+`test/effects_test.cpp` runs the real `effects.cpp` against a model of them, and shows each fault without the fix. The step filter's layouts come from the commands' execute functions; the test checks our reading of them, not the game.
 
-## The close-up limit: plan (not built)
+## The close-up limit
 
-`src/stereo_common/comfort.h` (moved there by Aberrant, 452a6c3, not on origin yet) lowers the separation of the whole picture when something comes too far out of the screen. Option as in the other games: `stereo.max_crossed`, percent of the width, default 3, 0 = off; it comes with
-`stereo_common/options.*`. It needs two things from the game. Both found [static], neither seen live.
+Built in `src/closeup.cpp`, on from stage c, `stereo.max_crossed` percent of the width (default 3, 0 = off). [static; stand-in test `test/closeup_test.cpp`; **not run in the game**, nor has `src/stereo_common/comfort.h` with this game's inputs]
+It lowers the separation of the whole picture when something comes too far out of the screen: quickly in cutscenes, slowly and 2.5 times looser in play. It needs two things from the game.
 
 **Near depth.** The graph keeps last frame's linear depth under the name "lineardepthcopy" (FNV-1a 0xca970354dafdca24, declared at 0x225d43a, read back as "previouslineardepth"). In the kept list (0x3ae3a70 {pointer, u32 count}, the one `pair.h` swaps) entries are 0x70 bytes: +0 name hash,
-+0x54 kind (0 = texture), +0x60 pooled texture, whose first word is the d3d texture. The engine has the same lookup itself (0x12ee3b0). In a d3d texture: width +0, height +4, flags +0x28, "no barriers" +0x50, ID3D12Resource +0x70 (0x20388d0, 0x203b7d0); where the resource state is kept isn't read yet,
-probably +0x38 or +0x40. After an update the list is the shown eye's, so it can be read at Present, by Aberrant's `rows.cpp` (a few rows copied to a readback buffer), which should move to `stereo_common` rather than be copied. If the format isn't R16 or R32 float, it refuses.
++0x54 kind (0 = texture), +0x60 pooled texture, whose first word is the d3d texture. The engine has the same lookup itself (0x12ee3b0). In a d3d texture: width +0, height +4, flags +0x28, "no barriers" +0x50, ID3D12Resource +0x70 (0x20388d0, 0x203b7d0); the resource state is at +0x18 of the block that +0x40 points to, or
+without one of the block at +0x30 (0x204b5ef). At Present the list is the shown eye's; `stereo_common/rows` copies 18 rows of it without waiting, ten times a second, and in every update while a new shot has no reading. The nearest 5 % count. It refuses another size than the render's or another format than R16 or R32
+float; the log then says "no depth reading" and nothing is limited. That the values are metres is [inference], from the name and from Control.
 
-**Cutscene signal.** `coregame::timelinecamera::update_cameras` (0x1e18ca0; bytes from its start match once) runs for each player camera and blends the cameras that timelines have put on it. First argument: {inputs, outputs, active cameras, ?, index}; `active cameras + index * 0x10` = {pointer, u32 count}. **Count > 0: a timeline holds the camera.**
-Its neighbour `applyTimelineCameras` (0x1ae0cf0) sees only start and end marks. The renderer's `g_bCinematicActive` exists as a name; in CONTROL Resonant it is never written, not checked here. Unknown until a run: whether ordinary conversations use a timeline camera, and whether something in play does.
-No word from the hook for 500 ms counts as play, as in Aberrant.
+**Cutscene signal.** `coregame::timelinecamera::update_cameras` (0x1e18ca0) runs for each player camera and blends the cameras that timelines have put on it. First argument: {inputs, outputs, active cameras, ?, index}; `active cameras + index * 0x10` = {pointer, u32 count}. **Count > 0 within the last 250 ms: a cutscene.**
+Its neighbour `applyTimelineCameras` (0x1ae0cf0) sees only start and end marks. Unknown until a run: whether ordinary conversations use a timeline camera, and whether something in play does.
 
-**Then**: before the pair, `Limiter::update` with the view's m00, position and direction and the engine's cut flag (0x38a4962) gives the separation for both eyes; a step (`snapped()`) restarts the histories through `Pair`'s existing path. Test with a stand-in list and hook, as `effects_test.cpp`.
+**Then**: before the pair, `Limiter::update` with the view's m00, position and direction and the engine's cut flag (0x38a4962, set before the world render) gives the separation for both eyes; a step (`snapped()`) starts both eyes' histories over, through `Pair::run`'s `fresh`.
 
+## Frame generation
+
+[static; `test/closeup_test.cpp` for the hook; not run in the game] Every setting reaches the renderer through 0x22368e0 (RI, settings, flags). It copies them to `RI+0x5d0`: +0x74 = FSR frame generation (`RI+0x644`), +0x80 = DLSS's (`RI+0x650`, zeroed if DLSS-G isn't available), which goes to 0x3b6ff40 and in the frame (0x2259c80, 0x2060130)
+to Streamline's switch 0x377f2c8. It then compares FSR's with the swapchain's own flag (+0x4e) and has the swapchain made anew (0x204b050). The first swapchain (0x226e300) is always made without.
+
+- **hsbs**: no 3D while either is on; the game's own full picture, no window tag. Read from the settings, so from the first frame (up to 2429920: DLSS's only, a frame late).
+- **sbs**: the back buffer is twice as wide for the whole run, so frame generation has no picture it could use. `src/framegen.cpp` hooks 0x22368e0 and passes a copy of the settings with both at 0: at launch and when it is switched on later. One log line. The game's menu may go on showing it as on. Without the hook, sbs falls back to hsbs.
+- Not covered: what a driver adds after present (NVIDIA Smooth Motion). Where DLSS-G isn't available the game puts FSR's swapchain around the real one even with frame generation off (0x204bd30); whether that one takes a wider buffer is unknown. With DLSS-G available it doesn't.

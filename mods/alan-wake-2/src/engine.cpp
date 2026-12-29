@@ -66,6 +66,13 @@ constexpr Sig kSigs[] = {
     {rva::kDrawQueries, "draw occlusion queries",
      "48 8b c4 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 88 fc ff ff 48 81 ec 38 04 00 00 "
      "c5 f8 29 70 a8 c5 f8 29 78 98"},
+    {rva::kVideos, "videos",
+     "48 89 5c 24 18 88 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 40 c5 f8 29 74 24 30 c5 f8 28 f2"},
+    {rva::kTimelineCameras, "timeline cameras",
+     "48 8b c4 4c 89 40 18 48 89 50 10 53 56 57 41 54 41 55 41 56 41 57 48 81 ec b0 01 00 00 c5 fc 10 09 c5 fb 10 41 20 "
+     "c5 f8 29 70 b8"},
+    {rva::kApplySettings, "apply settings",
+     "48 8b c4 55 53 48 8d 68 a1 48 81 ec 88 00 00 00 c5 f8 10 02 48 89 70 e8 41 8b d8 48 8d b1 d0 05 00 00"},
 };
 
 std::string file_version() {
@@ -116,6 +123,7 @@ template uint8_t global<uint8_t>(uintptr_t);
 template int32_t global<int32_t>(uintptr_t);
 template uint32_t global<uint32_t>(uintptr_t);
 template uint64_t global<uint64_t>(uintptr_t);
+template const uint8_t* global<const uint8_t*>(uintptr_t);
 
 template <typename T>
 T* global_at(uintptr_t r) {
