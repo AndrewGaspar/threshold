@@ -31,6 +31,7 @@ add_library(threshold SHARED
   src/features/features.cpp
   src/features/rsettings.cpp
   src/features/dlss.cpp
+  src/features/render_scale.cpp
   src/features/nav.cpp
   src/features/fg/fg.cpp
   src/features/fg/trace.cpp

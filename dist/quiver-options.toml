@@ -15,7 +15,7 @@ reload = "poll"
 [[page]]
 id = "general"
 title = "General"
-options = ["game.skip_intro", "dlss.legacy_model"]
+options = ["game.skip_intro", "dlss.render_scale", "dlss.legacy_model"]
 
 [[page]]
 id = "stereo"
@@ -169,6 +169,26 @@ type = "bool"
 label = "Skip intro videos"
 default = true
 apply = "restart"
+
+[option."dlss.render_scale"]
+type = "enum"
+label = "DLSS render resolution"
+help = "The DLSS mode: how much of the output resolution the game renders before DLSS upscales it (per eye in 3D; needs the game's DLSS on). A render resolution picked in Control's menu wins until this option or the output size changes; back on Game, your own last choice returns."
+values = [
+  { value = "game", label = "Game (Control's menu)" },
+  { value = "dlaa", label = "DLAA (100%)" },
+  { value = "quality", label = "Quality (66.7%)" },
+  { value = "balanced", label = "Balanced (58%)" },
+  { value = "performance", label = "Performance (50%)" },
+  { value = "ultra_performance", label = "Ultra Performance (33.3%)" },
+]
+default = "game"
+apply = "live"
+
+# Quiver's DLSS Super Resolution scale tweak drives the option above.
+[provides."dlss.sr.scale"]
+option = "dlss.render_scale"
+map = { app = "@keep", dlaa = "dlaa", quality = "quality", balanced = "balanced", performance = "performance", ultra_performance = "ultra_performance", custom = "@keep" }
 
 [option."dlss.legacy_model"]
 type = "bool"

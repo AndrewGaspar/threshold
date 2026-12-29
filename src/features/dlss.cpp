@@ -2,8 +2,10 @@
 
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -75,6 +77,10 @@ std::string preset_hints(void* params, int feature) {
 std::mutex g_sr_mu;
 std::set<void*> g_sr;  // live SR feature handles (stereo's per-eye DLSS makes two)
 
+// The label of each SR feature created, by its sizes: the game keeps features and reuses them without a
+// new CreateFeature when a render size comes back.
+std::map<std::array<unsigned, 4>, std::string> g_sr_text;
+
 unsigned get_ui(void* params, const char* name) {
   unsigned v = 0;
   return g_GetUI && params && g_GetUI(params, name, &v) == 1 ? v : 0;
@@ -100,6 +106,10 @@ void report_sr(void* params) {
   }
   const unsigned w = get_ui(params, "Width"), h = get_ui(params, "Height");
   const unsigned ow = get_ui(params, "OutWidth"), oh = get_ui(params, "OutHeight");
+  {
+    std::lock_guard lk(g_sr_mu);
+    g_sr_text[{w, h, ow, oh}] = text;
+  }
   char res[48];
   snprintf(res, sizeof res, "%u\u00d7%u", w, h);
   ::quiver_text(quiver_sdk(), g_m_upscaler, text.c_str());
@@ -160,6 +170,21 @@ uint32_t __cdecl hk_ReleaseFeature(void* handle) {
 }
 
 }  // namespace
+
+void dlss_reused(unsigned w, unsigned h, unsigned ow, unsigned oh) {
+  std::string text;
+  {
+    std::lock_guard lk(g_sr_mu);
+    auto it = g_sr_text.find({w, h, ow, oh});
+    if (it == g_sr_text.end() || g_sr.empty()) return;  // the coming CreateFeature reports it
+    text = it->second;
+  }
+  char res[48];
+  snprintf(res, sizeof res, "%u\u00d7%u", w, h);
+  ::quiver_text(quiver_sdk(), g_m_upscaler, text.c_str());
+  ::quiver_text(quiver_sdk(), g_m_res, res);
+  TH_LOG("dlss: HUD: upscaler \"%s\" (seen before), render %ux%u -> %ux%u", text.c_str(), w, h, ow, oh);
+}
 
 void dlss_register() {
   cfg_listen("dlss.ray_reconstruction", [](const std::string&, const std::string& v) {

@@ -338,9 +338,47 @@ Frame pacing is the vsync interval plus the "DX12:Wait for present" fence spin (
   DLSS "quality" is chosen as a render resolution: `initializeDLSSSettings` (coregame 0x1cb110, export) and `addDLSSResolutionOptions`
   (0x1cad00, export) list `getRenderResolutionForOutputResolution(out, mode)` for modes 3, 0, 1, 2, 4, 5 (UltraPerf, Perf, Balanced, Quality, UltraQuality, DLAA),
   plus DLAA of 1.25x / 1.333x / 1.5x the output (super-sampled entries).
+- Mode values in the menu's list are NGX's own (static, d3d `populateListsOfGoodRenderResolutions` 0x1ef40):
+  for each output resolution passed in and each `PerfQualityValue` 0..4 it calls `DLSSOptimalSettingsCallback`
+  (`Width/Height` = output, `RTXValue` 0) and stores `OutWidth/OutHeight` in the DLSSData+0xa8 map
+  (entry +0x24 widths, +0x3c heights, by mode); mode 5 (DLAA) stores the largest
+  `DLSS.Get.Dynamic.Max.Render.*` (entry +0x54/+0x58). `getRenderResolutionForOutputResolution(outW, outH, mode, &w, &h)`
+  (0x1f340) reads that map; it dereferences `[d3d+0x111be0]` (DLSSData*) without a null check, and returns false for an
+  output that isn't in the map.
+
 - Live state: `rend::RenderOptions::DLSSEnabled` (renderer export, the result of resetDLSSFeature each frame).
 - Debug tweakables (strings): `dlss:Enable DLSS SR`, `dlss:Enable DLSS RR (requires SR)`, `dlss:Show info`,
   `DX12:Decompress before present`, `DX12:Wait for present`, `SSAA:Temporal Jitter Scale`.
+
+### 5.1 The menu's live apply path (static, coregame; used by `src/features/render_scale.cpp`)
+
+| What | Where | How established |
+|---|---|---|
+| `coregame::GameWindow::sm_pInstance` / `getInstance()` | coregame 0x89d788 / 0xabe40 | export, static |
+| `GameWindow` holds the live `rend::UserRendererSettings` (0xb0 bytes, the renderer.ini fields) at **+0x84**: so output = +0xf4/+0xf8, render = **+0xfc/+0x100**, `m_eDLSSQuality` = +0xdc | | static: `getUserRendererSettings` 0xad680 copies +0x84..+0x134 |
+| Recursive mutex: SRW lock +0x138, owner thread id +0x140, depth +0x144 (`getUserRendererSettingsMutex` returns +0x138) | | static: 0xad680, 0xad010, 0x5e9b0 |
+| `getUserRendererSettings()` (returns the struct by hidden pointer in rdx) | coregame 0xad680 | export, static |
+| **`setUserRendererSettings(const UserRendererSettings&, MatchClosestResolution)`** | coregame **0xad010** | export, static. Locks, copies the struct to +0x84, window-mode / output-resolution handling (WindowX86 at +0x50 vtable calls; `waitUntilQueueEmpty` only on exclusive-fullscreen transitions), sets the push flag +0x149, `UserRendererSettings::save` (renderer.ini), `WindowX86::queueUserSettingChangedEvent`, then the listeners at +0x28 (count +0x30) |
+| Who calls it: the Graphics menu, `UIGraphicsOptionsModel::updateModel` (0x1ce830), with the model's copy at coregame **0x8a2ac0** and `MatchClosestResolution = 0`; also `GameWindow::handleAppEvent` (resize/display events) | coregame 0x1cea15 | static (callers) |
+| `queueRendererSettingsPush()` = set +0x149 | coregame 0xad790 | export, static |
+| `dispatchPreRenderingBeginCalls()`: if +0x149, `pushRenderSettings()` | coregame 0xad7a0 | export, static; game thread per frame (re/stereo.md call tree) |
+| `pushRenderSettings()`: clears +0x149, `RendererInterfaceWrapper` vtable +0x28 (window size) and **+0x20 (the settings, +0x84)**, `ui::System::resize`, writes `coreshared::g_vRenderResolution` = render (+0xfc), or the output size under conditions on settings +0x60/+0x68 (names not resolved) and DLSS | coregame 0xad7f0 | export, static |
+
+The user confirmed live (rayblaster, 2026-12-28) that the menu's Render Resolution change applies without a
+restart (base frame rate doubled at 1920x1080), so the renderer side handles a new render size.
+
+| More | Where | How established |
+|---|---|---|
+| Constructor: loads renderer.ini; borderless and output != monitor: output = render = monitor size | coregame 0xab880 | static; live r27 |
+| Output change while running (`WindowResizeEvent`, `DisplayChangedEvent`): keeps the render/output ratio, clamped to 0.25-2 | coregame 0xab670 | static |
+| `setUserRendererSettings` halves the output into render when the output changed, DLSS is on, render > output and `m_ePostProcessQuality` (+0x68) is 1 or negative | coregame 0xad010 | static |
+| `onUserRenderSettingChanged` copies the new settings into the menu's model (0x8a2ac0), so the menu shows them and later menu changes keep them | coregame 0x1c9760 | static; live r25 |
+| Menu, display mode to Windowed with DLSS on: render = NGX Quality | coregame 0x1c8ef0 | static; live r29 |
+
+Threshold calls `getUserRendererSettings` (0xb0 bytes), sets +0x78/+0x7c and calls `setUserRendererSettings(&s, 0)`
+before the original `dispatchPreRenderingBeginCalls`, which pushes it in the same frame. The game caches
+its DLSS features by size, so returning to an earlier size makes no new `CreateFeature` (live, r25, r29).
+Stereo's right-eye feature follows each change (live, r30).
 
 ---
 
