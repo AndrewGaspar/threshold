@@ -171,10 +171,9 @@ bool packed_now() {
 // render-target pool (so `end`'s blit can sample it), kept until the size or format changes.
 void* g_sbs = nullptr;
 int g_sbs_w = 0, g_sbs_h = 0, g_sbs_fmt = -1;
-void* sbs_texture(void* r, void* cc) {
-  if (!cc || !g_tex2d_init || !g_rt_alloc) return nullptr;
+void* sbs_texture_fmt(void* r, int fmt) {
+  if (!g_tex2d_init || !g_rt_alloc) return nullptr;
   int w = rglob<int>(kRvaOutputSize), h = rglob<int>(kRvaOutputSize + 4);
-  int fmt = at<int8_t>(cc, kNtPixelFormat);
   if (g_sbs && g_sbs_w == 2 * w && g_sbs_h == h && g_sbs_fmt == fmt) return g_sbs;
   void* mgr = at<void*>(r, kRRtManager);
   if (!mgr) return nullptr;
@@ -190,6 +189,8 @@ void* sbs_texture(void* r, void* cc) {
          gpu_describe(gpu_native(g_sbs)).c_str());
   return g_sbs;
 }
+
+void* sbs_texture(void* r, void* cc) { return cc ? sbs_texture_fmt(r, at<int8_t>(cc, kNtPixelFormat)) : nullptr; }
 
 // Frames without a pair (menus, videos, loads) are duplicated into a second 2W texture of the same
 // kind, so the side-by-side texture keeps the last pair (the pause background takes both eyes from
@@ -1337,6 +1338,9 @@ void __fastcall hk_renderHUD(void* r) {
     // except the engine's own background quad, and `end` blits it like a pair.
     int w = rglob<int>(kRvaOutputSize), h = rglob<int>(kRvaOutputSize + 4);
     void* sbs = g_sbs;  // the pairs' side-by-side texture (the colour target's format)
+    // The resolution was changed in the pause menu: the texture anew at the new size (its content is not needed).
+    if (!cct && sbs && (g_sbs_w != 2 * w || g_sbs_h != h) && w > 0 && h > 0 && ui_pause_resizable())
+      sbs = sbs_texture_fmt(r, g_sbs_fmt);
     if (cct || !sbs || g_sbs_w != 2 * w || g_sbs_h != h || !ui_pause_prepare(r, gpu_native(sbs), w, h)) {
       if (!cct) ui_pause_cancel("no side-by-side texture or a colour target set");
       o_renderHUD(r);

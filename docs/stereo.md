@@ -487,6 +487,16 @@ Since the laptop freeze (below) the design is (branch `wip/stereo-ui-pause-fix`)
   background is then the last pair before the stop. Before this, in `hsbs`, that menu showed the
   squeezed pair in each eye (main too).
 - `output = hsbs` needs nothing special now: both eyes come from the side-by-side texture, 1:1.
+- **A resolution change from the pause menu (`hsbs`; fix unverified).** Seen in the lab: the background showed both eyes in each
+  half (four pictures) until the game was resumed. Cause: the side-by-side texture no longer had the output's size, so the paused
+  path ended ("pause background ends (no side-by-side texture ...)", 5 ms after `ResizeBuffers` 1680x1050, control r59) and the
+  engine drew its own capture into both halves; in `hsbs` that capture is the packed back buffer, both squeezed eyes. Fix: the
+  side-by-side texture is made anew at the new size, and while our copy does not fit, the engine's background quad is
+  drawn once with its viewport over both halves, so each eye's part of the capture lands in its own half (half the horizontal
+  detail until the game is resumed; back at the old resolution our copy is used again). `stereo status` `ui.bg_wide`
+  counts these frames. In `full` / `sbs` nothing changes: the capture is the left eye only, so that background goes flat.
+  Check that would prove it: `hsbs`, pause, change the resolution, confirm, one shot (one picture per half, the background's disparity
+  about as before, the menu in both halves), `bg_wide` rising, resume, one shot.
 - Brightness: the copy is the pre-gamma frame and the engine's background was the back buffer. The
   pause dims the wall to 0.600 (`full`, r21) / 0.599 (`hsbs`, r19) of the world's brightness, as the
   engine's own pause did (0.600, r12), so `end`'s blit is an identity here (SDR, default brightness;
