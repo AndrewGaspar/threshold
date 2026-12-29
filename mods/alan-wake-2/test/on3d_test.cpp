@@ -76,20 +76,23 @@ static uint64_t g_present(void*) { return 0; }
 static void g_store(void*) { stores++; }
 static uint64_t (*world)(void*, void*, void*, void*) = g_world;
 static void (*apply)(void*, const uint8_t*, uint32_t) = g_apply;
-static uint64_t g_frame(void* r, void*, void* view, void*) {  // 0x223b870
+static uint64_t g_frame(void* r, void* params, void* view, void*) {  // 0x223b870
   var<uint8_t>(0x38a494e) = var<int>(0x3ae3d30) == 1;                               // 0x2268550
   var<uint8_t>(0x38a494f) = var<int>(0x3ae3d30) || at<int>(r, 0x618);
   var<uint8_t>(0x377f29f) = var<uint8_t>(0x377f29e) && var<int>(0x3b6ff44);
   var<int>(0x377f2c8) = var<int>(0x3b6ff40);                                        // 0x2060130
-  return world(r, view, nullptr, nullptr);
+  if (at<bool>(params, 8)) return world(r, view, nullptr, nullptr);
+  return at<void*>(r, 0x448) = &pictures[picture_no++ % 8], 0;
 }
 static uint64_t (*frame)(void*, void*, void*, void*) = g_frame;
 static uint64_t (*hud)(void*) = g_hud, (*end)(void*) = g_end, (*present)(void*) = g_present;
 static void (*store)(void*) = g_store;
 
+static bool in_world = true;  // a menu, video or loading screen renders no world
 static void updates(int n) {
   static uint8_t params[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
   static uint8_t swapchain[16];
+  params[8] = in_world;
   for (int i = 0; i < n; i++) var<uint64_t>(0x3b6f3c0)++, var<uint32_t>(0x39271d4)++, frame(ri, params, game_view, nullptr), hud(ri), end(ri), present(swapchain);
 }
 
@@ -114,7 +117,8 @@ static void config(const std::string& id, const std::string& v) {
   for (auto& l : listeners)
     if (!id.compare(0, l.first.size(), l.first)) l.second(id, v);
 }
-static int composed;
+static int composed, halves_drawn;
+static std::string told;  // Quiver and the window
 
 namespace overlap {
 const Build& build() { static const Build b{1, 1, "stand-in", true}; return b; }
@@ -162,6 +166,7 @@ PictureEngine picture_engine(void* r, th::stereo_common::Output) {
   e.make = [](void*, int) -> void* { return &both; };
   e.draw = [](void*, int half, void* from) {
     static void* left;
+    halves_drawn++;
     if (!half) left = from;
     else composed += left != from;
   };
@@ -188,9 +193,9 @@ void logf(const char* f, ...) {
 void cfg_listen(const std::string& p, std::function<void(const std::string&, const std::string&)> f) { listeners.push_back({p, f}); }
 void hook_batch_begin() {}
 void hook_batch_end() {}
-void hypr_set_window_tag(const std::string&) {}
+void hypr_set_window_tag(const std::string& t) { told += "tag[" + t + "] "; }
 int hypr_display_stereo_now() { return 0; }
-void quiver_stereo_layout(const char*) {}
+void quiver_stereo_layout(const char* l) { told += std::string(l) + "@" + std::to_string(worlds) + " "; }  // and after how many world renders
 void present_on(PresentFn) {}
 void present_log_faults() {}
 void present_set_width_scale(unsigned) {}
@@ -212,12 +217,17 @@ int main() {
   camera();
   var<uint8_t>(0x377f29e) = 1;  // DLSS is there
   const Settings r18{.hdr = 1, .aa = 2};
+  auto tells = [&](const char* what) {
+    if (told != what) printf("FAIL: want \"%s\", told \"%s\"\n", what, told.c_str()), fails++;
+    told.clear();
+  };
 
   th::features_register();
   config("stereo.mode", "off"), config("stereo.max_crossed", "0");
   th::features_start();
   apply(ri, block(r18).data(), 5), updates(10);
   CHECK(worlds == 10 && frame == g_frame);  // off: no hook, one render
+  tells("mono@0 ");
   for (const char* stage : {"c", "d", "e", "f"}) {
     config("stereo.stage", stage), config("stereo.mode", "sbs");
     with(r18);
@@ -226,15 +236,34 @@ int main() {
   }
   CHECK(said.empty() && huds == ends);
 
+  // What Quiver and the window are told: side by side from the first picture with both eyes until 3D goes off, also in
+  // menus and videos between; never before, whatever the menus do.
+  config("stereo.mode", "off"), updates(1), told.clear();
+  auto drawn = [&] { return ends - halves_drawn / 2; };  // updates whose picture stayed the game's own
+  in_world = false, worlds = 0, config("stereo.mode", "sbs");
+  int own = drawn();
+  updates(5), tells(""); CHECK(drawn() == own + 5);
+  in_world = true, updates(1), tells("tag[stereo-hsbs] hsbs@2 "); CHECK(drawn() == own + 5);
+  in_world = false, updates(5), in_world = true, updates(5), tells(""); CHECK(drawn() == own + 5);
+  worlds = 0, config("stereo.mode", "off"), updates(1), tells("tag[] mono@1 "); CHECK(drawn() == own + 6);
+  worlds = 0, config("stereo.mode", "sbs"), updates(2), tells("tag[stereo-hsbs] hsbs@2 ");
+  config("stereo.stage", "d"), worlds = 0, updates(2), tells("tag[] mono@2 ");
+  config("stereo.stage", "f"), worlds = 0, updates(2), tells("tag[stereo-hsbs] hsbs@2 ");
+  // Ray tracing chosen in a menu, and off again there: the game's own picture until there is a pair.
+  Settings rays = r18;
+  rays.rt = 1, in_world = false, worlds = 0, apply(ri, block(rays).data(), 5), updates(2), tells("tag[] mono@0 ");
+  apply(ri, block(r18).data(), 5), updates(2), tells("");
+  in_world = true, updates(1), tells("tag[stereo-hsbs] hsbs@2 ");
+
   // What rules it out: one render from the game's camera, and the log says why, with the value.
   auto refused = [&](Settings s, const char* why, const char* value) {
     with(r18);
     CHECK(both());
-    apply(ri, block(s).data(), 5), said.clear(), updates(2);
+    apply(ri, block(s).data(), 5), said.clear(), told.clear(), worlds = 0, updates(2);
+    tells(s.aa == 3 ? "tag[] mono@3 " : "tag[] mono@1 ");  // a new upscaler comes into force in the world render: one more pair
     if (said.find(why) == std::string::npos || said.find(value) == std::string::npos) printf("FAIL: want \"%s\", \"%s\" in: %s\n", why, value, said.c_str()), fails++;
     with(s);
-    if (!s.dlss_fg && !s.fsr_fg) CHECK(worlds == 10 && std::fabs(eyes[0]) < 1e-9);  // still packed, the same picture twice
-    else CHECK(one());
+    CHECK(one() && told.empty());
   };
   Settings s;
   s = r18, s.pt = 1, refused(s, "no 3D: path tracing is on", "path tracing 1 (setting 1)");

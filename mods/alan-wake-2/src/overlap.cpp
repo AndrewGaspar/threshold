@@ -135,6 +135,7 @@ Output g_layout = Output::hsbs;           // fixed at the start
 std::atomic<bool> g_wide{false};          // the back buffer is twice as wide: every update must be packed
 std::string g_no_picture;                 // g_mu: why the last update wasn't packed although it should be
 bool g_pack = false, g_packed = false;    // the renderer's thread: this update, and the last one
+bool g_on = false;                        // the renderer's thread: 3D is on, from the first pair until it is refused
 std::atomic<uint32_t> g_longest[2];  // ms, first and second call
 std::string g_no_pair = "nothing drawn yet";  // g_mu: why the last frame had one render although a pair is wanted
 std::string g_tripped;               // g_mu: why there is none until the setting is changed
@@ -148,6 +149,7 @@ void store_hook(void* objects) {
 
 bool pair_wanted() { return options().mode == Mode::sbs; }
 
+// Why there can be no 3D until something is changed; empty = nothing rules it out.
 std::string refusal(const void* ri, char stage) {
   {
     std::lock_guard lk(g_mu);
@@ -156,9 +158,7 @@ std::string refusal(const void* ri, char stage) {
   if (!g_pair_tried) return "getting ready";
   if (!g_pair_ready) return "a function it needs wasn't recognised";
   if (stage == '0') return "stage 0";
-  if (std::string why = settings_refusal(ri, stage); !why.empty()) return why;
-  if (!field<void*>(ri, kRiMainView)) return "no main view yet";
-  return {};
+  return settings_refusal(ri, stage);
 }
 
 void join_jobs(void* ri) {
@@ -187,14 +187,17 @@ PairEngine pair_engine(void* ri) {
   return e;
 }
 
-// Is this update's picture to hold both eyes? Decided once, at the start of the update. An update without a pair
-// (menu, video, ray tracing on) goes into both halves, so that the display can stay in 3D. Frame generation needs the
-// game's own picture.
+// May this update's picture hold both eyes? Decided once, at the start of the update. It does from the first pair on
+// (g_on); from then on an update without a pair (menu, video, loading) goes into both halves, so that the display
+// stays in 3D. Until then, and once 3D is off or refused, the picture is the game's own: Quiver and the window tag are
+// told "mono", and a display that isn't told would show two flat halves.
 void decide_pack(void* ri) {
   g_pack = g_wide || (pair_wanted() && g_stage >= 'e' && !framegen_on(ri));
+  if (g_on && (!g_pack || !refusal(ri, g_stage).empty())) g_on = false;
   if (!g_pack) return;
   std::string why = picture_refusal(ri);
   g_pack = why.empty();
+  if (!g_pack) g_on = false;
   std::lock_guard lk(g_mu);
   if (why != g_no_picture && !why.empty()) TH_LOG("stereo: the picture isn't put side by side: %s", why.c_str());
   g_no_picture = why;
@@ -204,6 +207,8 @@ void decide_pack(void* ri) {
 bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
   const char stage = g_stage;  // once per frame: a change can't fall between the two calls
   std::string why = refusal(ri, stage);
+  if (!why.empty()) g_on = false;  // the frame function has just put new settings into force
+  else if (!field<void*>(ri, kRiMainView)) why = "no main view yet";
   {
     std::lock_guard lk(g_mu);
     if (why != g_no_pair) {
@@ -240,11 +245,12 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
     if (g_pack) g_picture.keep(picture_engine(ri, g_layout), eye);
     call++;
   });
+  if (g_pack && g_picture.other(picture_engine(ri, g_layout))) g_on = true;
   if (log) TH_LOG("stereo:   both done");
   if (slow) {
     TH_LOG("stereo: the second render took over 2 s: no 3D until stereo.mode is set again");
     std::lock_guard lk(g_mu);
-    g_tripped = "the second render took over 2 s";
+    g_tripped = "the second render took over 2 s";  // the next update's decide_pack() switches 3D off
   }
   return true;
 }
@@ -312,8 +318,8 @@ uint64_t hud_hook(void* ri) {
   return r;
 }
 
-// Tell the display (window tag) and Quiver's overlay how the picture is laid out. Nothing before the first picture
-// with both halves: the window is left alone while 3D is off.
+// Tell the display (window tag) and Quiver's overlay how the picture is laid out. The window is left alone until the
+// first picture with both halves; Quiver hears "mono" at the start (features_start).
 void announce(bool packed) {
   const char* name = output_name(g_layout);
   TH_LOG("stereo: the picture %s%s", packed ? "is side by side: " : "is the game's own again", packed ? name : "");
@@ -324,7 +330,7 @@ void announce(bool packed) {
 uint64_t end_hook(void* ri) {
   trace_enter('E');
   bool packed = false;
-  if (g_pack) {
+  if (g_pack && (g_on || g_wide)) {
     packed = g_picture.compose(picture_engine(ri, g_layout), g_layout);
     if (packed && g_wide) picture_wide_end(true);
   }
@@ -538,6 +544,7 @@ void features_register() {
 
 void features_start() {
   overlap::g_started = true;
+  quiver_stereo_layout("mono");
   overlap::hook_if_wanted();
   overlap::widen_if_wanted();
   if (!trace_active() && options().mode == Mode::off)

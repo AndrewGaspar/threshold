@@ -21,7 +21,7 @@ The UI is therefore painted once per update, which CONTROL Resonant needed. The 
 | e | Later build. Both eyes in one picture, HUD in both. **The default** |
 | f | Effects, lens flares and occlusion queries for both renders (`src/effects.{h,cpp}`). **Not run in the game** |
 
-One render is made, with the reason in the log, when RT, PT, RR or frame generation is on, when the upscaler isn't DLSS (from stage b), when a function isn't recognised, or after a second render that took over 2 s (until `mode` is set again). The one picture still goes into both halves, so the display can stay in 3D, except with frame generation, which gets the game's own picture. Leaving or
+One render is made, with the reason in the log, when RT, PT, RR or frame generation is on, when the upscaler isn't DLSS (from stage b), when a function isn't recognised, or after a second render that took over 2 s (until `mode` is set again). Since 0.1.8 the picture is then the game's own, and Quiver and the window tag say "mono"; before, it went into both halves with "hsbs", except with frame generation. Leaving or
 re-entering the pair, a gap in updates and a change of the shown eye each restart the histories.
 
 **Not in 1d7734f**: stages d and e. Expect shadows and volumetric light to ghost or flicker up to stage c. The fog volume is shared in every stage.
@@ -157,7 +157,7 @@ Works in the game with hsbs (r17, [LAB.md](LAB.md)); sbs hasn't run. `src/pictur
   runs a second time, on the other eye's picture. So do, since 0.1.7, the update's queued shapes under and over the UI (0x2208f70), among them the game's fade to black (LAB.md, "One black half at a fade"). The UI has no depth of its own: it sits at the plane of the screen.
 - Before the end call (0x2239730) both pictures are drawn into the halves of a third pool texture with the engine's own copy (0x2367e50, copy.rfx). That one becomes `RI+0x448`, and the engine's end treats it as usual, HDR and gamma included.
 - **hsbs**: the third texture has the normal width. **sbs**: twice that; the back buffer is made twice as wide at the start, and the end's one viewport is widened with it. The game keeps seeing its own width.
-- An update with one render, a menu or a video goes into both halves. With sbs that holds for the whole run, also with 3D off.
+- Layout told to Quiver (`quiver_stereo_layout`) and window tag (`stereo-hsbs`): "mono" from the start, "hsbs" with the first update that has a pair, "mono" and no tag again with the update that switches 3D off or refuses it. Menus, videos and loading in between go into both halves and stay hsbs. The picture follows the same rule, so tag and picture always agree (`test/on3d_test.cpp`; not yet run in the game; the tag needs Hyprland, which the lab's container hasn't). With sbs every picture of the run is packed, also with 3D off.
 
 **Compared with Aberrant** (`wip/aberrant`, `mods/resonant/src/pair.cpp`, which has composed a picture in its game). It has no third texture: it lets the engine's end run per eye, straight into half of the back buffer, and sets viewport and scissor
 again after every bind. Ours draws two copies into a texture first and lets the end run once, because here the HUD call and the end stay single. It gets the device context from a function of its game; Alan Wake II inlines that, so we read the thread's

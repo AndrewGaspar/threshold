@@ -1,15 +1,17 @@
 # Overlap: stereoscopic 3D for Alan Wake II
 
-First test version (0.1.7), for the Epic version of the game (build 1.2.11; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
+First test version (0.1.8), for the Epic version of the game (build 1.2.11; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
 
 ## Before the first start
 
 In the game's display settings:
 
 - **DLSS on** as the upscaler, any quality.
-- **Off:** ray tracing, path tracing, Ray Reconstruction, frame generation. With any of them on you get the normal picture twice, without depth.
+- **Off:** ray tracing, path tracing, Ray Reconstruction, frame generation. With any of them on you get the game's normal picture, without 3D.
 
-Then set **3D mode** to *Side by side* on the mod's Options page in Quiver. It works while the game runs. Your display has to be in half side-by-side mode.
+Then set **3D mode** to *Side by side* on the mod's Options page in Quiver. It works while the game runs. 3D starts with the first picture of the game's world; the menus before that are normal.
+
+Under Hyprland you don't have to switch the display: while 3D is on, the mod puts the tag `stereo-hsbs` on the game's window, and a 3D display that Hyprland drives (the Odyssey 3D in its `sr` mode) shows both eyes. Any other 3D display has to be set to half side by side by hand.
 
 ## Options
 
@@ -28,7 +30,7 @@ If something in the picture looks wrong, change *Side-by-side test stage* on the
 
 - About twice the work for the graphics card. How many frames per second that costs hasn't been measured.
 - No 3D with ray tracing, path tracing, Ray Reconstruction or frame generation.
-- Menus, the loading screen and prerendered videos are flat, the same in both halves.
+- Once 3D is on, menus, the loading screen and prerendered videos are flat, the same in both halves.
 - The mouse pointer in the menus belongs to the full-width picture: it isn't where the squeezed entry is. The keyboard or a controller is easier.
 - Some effects may play too fast (not decided yet).
 - Tested for about an hour in all, in a few places of the game. Combat hasn't been tested.
