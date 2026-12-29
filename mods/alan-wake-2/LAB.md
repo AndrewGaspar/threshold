@@ -337,6 +337,27 @@ Our mod, a fresh container each, trace and stereo off until past the freeze poin
 
 No ending thread closed a Wine pipe in any of them. So the freeze did not come back in two usable runs of two, and **r12's black screen is open**: once in three starts on r2, not seen in our runs on 11-12. The instance stays on r2.
 
+### r12's start against the other runs
+
+2026-12-29, from the saved logs only. Seconds after the game's start:
+
+| Run | Swapchain | Telemetry name lookup | First Epic connection | Sign-in finished |
+|---|---|---|---|---|
+| r1, r2, r4, r10 | 28.5, 23.7, 39.1, 25.3 | 61, 41, 61, 46 | 40.0, 34.8, 50.2, 36.4 | 41.2, 35.9, 51.3, 37.5 |
+| r11 | 26.0 | 46 | 37.5 | 38.6 |
+| **r12** | **135.0** | 61 | 146.3 | 147.4 |
+| r13 | 24.3 | 46 | 35.3 | 36.4 |
+
+- **It diverged before any sign-in**, between 0.5 s (our DLL loaded) and the swapchain. The first Epic connection comes about 11 s after the swapchain in every run, r12 included, so the sign-in can't have caused the 135 s.
+  Part of the game ran on meanwhile: the telemetry lookup came at 61 s.
+- **Then a second time, after the sign-in.** It got the same kinds of answers in the same order as in r13. Every run stands still for about 5 s right after it; in r12 that never ended. One thread, the first new one after the wait, ran at about
+  130 %. In r13 the same thread is the busiest too while loading (92 to 130 %), but finishes.
+- **Our mod had hooked nothing in the engine**, in none of the three; only the dxgi proxy, its config and its log were active. r11 and r13 had the same.
+- Host load, free memory and video memory were alike. The one difference in the logs: only r12's vkd3d merged an old write cache ("Read-only cache is out of date"), in 3.4 ms, after the wait. One case, so a weak lead.
+
+**What would tell Proton from the sign-in**: thread samples and stacks at both points, no swapchain after 60 s and no present for 20 s after the sign-in. Frames in ntdll, Wine or the driver point one way, frames in Epic's SDK the other. `lab/slot`
+now takes them by itself. After that: the same start without our mod, without the vkd3d cache, and on 11-12. The sign-in itself stays untouched.
+
 ## Step 3 procedure: two world renders (not run yet)
 
 Rules of section 0. **Launch only when the coordinator says rayblaster is free.** RT, PT, FG off, DLSS on; r2 with fsync on (`NOFSYNC= lab/slot run0`; its "d3d12core in the prefix: WRONG" line is expected on r2, the script knows the 11-12 build).

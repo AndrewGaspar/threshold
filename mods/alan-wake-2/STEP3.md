@@ -30,7 +30,7 @@ The world render's other arguments can be passed twice [static]: `light` is a pl
 **May the bottom-level structure builds run twice in a frame? Not unchanged.** Two parts of the engine count renders as frames (below). The updates can be limited to the
 first eye, and a scheme for that exists on paper. With ray tracing off the question probably doesn't arise; lab run 1 shows whether it does (`rt.builds`).
 
-**Who owns the pointer-held histories?** Six owners are known, all members of the renderer object `RI`. The light denoisers, GI and specular are not resolved.
+**Who owns the pointer-held histories?** With ray tracing off: known, under Per-eye state, but for vector blur and one SSAO variant. The ray-tracing denoisers, GI and specular are not resolved.
 
 ## The frame
 
@@ -89,12 +89,12 @@ option of the exe and may avoid it), the async-queue variant (flag 0x3773243, se
 2026-12-29, after CONTROL Resonant crashed on its second render (section 13 of `mods/resonant/feasibility.md` on `wip/aberrant`). All static; none of the fixes has run.
 
 **Method.** Call graphs of the world render (2,577 functions, lambdas followed through their vtables, 13 added by hand), HUD, end and present. Compared: globals and pointer members written outside the render against those read and
-cleared in it, waits and job joins, uses of the frame number. **Virtual calls on engine objects aren't followed**, so the list can miss something.
+cleared in it, waits and job joins, uses of the frame number. **Virtual calls on engine objects aren't followed**, so the list can miss something; the two in the render's tail were read by hand (next section).
 A cross-check: when a frame has no world render, the frame function (0x223b870, from 0x223b9a0) does the per-update work itself, so that branch is the engine's own list.
 
 | Used up or rolled by the first call | What the second call would do | Fix |
 |---|---|---|
-| **Previous transforms.** The graph's last pass (0x223bf80) calls 0x222a9d0: it copies the GPU buffer bound as `g_sbInstanceLocalToWorld` over `g_sbInstancePreviousLocalToWorld` (0x222aa8b), does the same on the CPU, clears the dirty bits, and rolls the LODs (0x2230c60) | See previous = current: **no object motion in the right eye**, so smearing on moving things with DLSS. No crash | Skip 0x222a9d0 (one caller) in the left render. Whether its upload state (`+0x300`, `+0x3a8`) allows a skip is open |
+| **Previous transforms.** The graph's last pass (0x223bf80) calls 0x222a9d0: it copies the GPU buffer bound as `g_sbInstanceLocalToWorld` over `g_sbInstancePreviousLocalToWorld` (0x222aa8b), does the same on the CPU, clears the dirty bits, and rolls the LODs (0x2230c60) | See previous = current: **no object motion in the right eye**, so smearing on moving things with DLSS. No crash | Skip 0x222a9d0 (one caller) in the left render. A skip is safe as far as the code shows: next section |
 | History reset 0x3b6f3cb: raised by two messages (0x2237700, 0x226b4f0) and by a mode change (0x3b6f7e7), cleared by the render's tail (0x22681c5) | Keep a stale right history after a settings change. A camera cut is safe: 0x38a4962 stays set until the end call and raises it again | Note both flags before the first call, raise 0x3b6f3cb before the second |
 | Four jobs joined only by the end call: texture LODs (handle 0x38a6fb8, started by 0x2228340), mesh streaming (`RI+0x1e8`, +0x60), and the handles at `RI+0x200` +0x2a8 and `RI+0x1a8` +0x628 | Overwrite a handle, so the first job is never joined, and write what that job may still read | Join all four between the calls the way the end does: 0x2454100(job system at 0x392f370, handle). Joining twice is harmless (flag at +0xb) |
 
@@ -106,11 +106,23 @@ A cross-check: when a frame has no world render, the frame function (0x223b870, 
 | Frame fences freed by end | **Yes, corrected.** The end call frees finished frames by number (0x20271d0) and pushes {frame number, fence} to the list at 0x3989a48. Harmless while the end runs once per pair, as in this build. Present has a second fence and reclaim (0x203f400), also once. Two renders use more upload memory between presents |
 | Reset flag from begin | Yes, 0x3b6f3cb |
 | Settings-changed flag | Yes, 0x3b6f7e7. 0x3b6ff45 (resolution) is safe: it leaves the previous camera invalid until the end call, which counts as a cut |
-| SSAO textures by frame number | Owner `RI+0x108`, below; its swap isn't traced |
-| Effect command lists emptied by the render | Not found as such; effects behind virtual calls (`RI+0xe0`, `RI+0xe8`, slot 4, also in 0x223bf80) aren't read yet |
+| SSAO textures by frame number | Not by frame number: swapped once per render at `RI+0x438` (Per-eye state) |
+| Effect command lists emptied by the render | Not at these places: the virtual calls on `RI+0xe0` and `RI+0xe8` in 0x223bf80 are shadow slots, safe twice (next section) |
 
 Also stepping twice, both in 0x223bf80: the free lists of the ray-tracing builder (0x227d790) and nine id pools (0x22f54e0, `RI+0x248` to `+0x280` and `+0xd8`). An id freed by this update could be reused one render early [inference].
 Mesh streaming (`RI+0x1e8`, 0x22dab10) doesn't start again while its jobs run. The last render also decides which picture the HUD is drawn on (`RI+0x448`, set in 0x223bf80): the right eye's.
+
+## The unread parts of the render's tail: safe to run twice
+
+2026-12-29, static: disassembly of each function and its callers. **Nothing found makes the first build (1d7734f) unsafe to launch.** None of it has run twice in the game.
+
+| Part | What it does | Twice in one update |
+|---|---|---|
+| `RI+0xe0` slot 4 (0x2211cd0), `rend::ShadowInterfaceDepth`; `RI+0xe8` slot 4 (0x2212bf0), `rend::ShadowInterfaceColor` | Give back the shadow slots: count and pointers to zero, the first under its lock | Safe. The slots are handed out (slot 2, 0x2211ed0) by 0x21f73b0 and 0x2379670, both under 0x2258680, inside the same render. Each render clears what it made |
+| Transform store 0x222a9d0, **run twice** (stage a) | Copies current to previous for dirty objects, clears the dirty bits (0x2230ac0), rolls LODs (0x2230c60), empties the moved list | Safe. The second finds nothing dirty; previous = current, so no object motion in the shown eye |
+| The same, **left out of the first render** (stages b, c) | Dirty bits and list stay for the second render, which uploads the same transforms again. Sizes (0x22313e0), filling (0x2231060) and unmapping (0x2230d10) all happen inside one render | Safe on this evidence: for an update without a world the engine itself (0x223b870, other branch) runs 0x21fa020, 0x222b220, 0x2231280 and 0x2230c60 **without the store**. That branch ran live in every menu and video of r10. Repeating the upload within one update is reasoned, not something the engine does. Left over: the previous LOD isn't rolled between the calls |
+| 0x2281030, 0x22f54e0, 0x21fbea0, 0x2230a50 | Free empty pages; return freed ids; clear flags; statistics | No problem found. A freed id can be reused by the next render, as always; the next render is now in the same update, on the same queue |
+| 0x22e6640 | Swaps each object's visible-meshlet lists (+0xf8/+0x100, +0xe8/+0xf0) | The eyes share one history. Culling tests what wasn't visible before, so this costs time, not correctness [inference] |
 
 ## Per-eye state
 
@@ -119,17 +131,18 @@ Mesh streaming (`RI+0x1e8`, 0x22dab10) doesn't start again while its jobs run. T
 | Previous camera | `RI+0x598`: +0x3c0, +0x440, valid flag +0x4a0 | Yes. The end call stores one eye's; store the other's ourselves |
 | Persisted graph textures | List: pointer 0x3ae3a70, count 0x3ae3a78, capacity 0x3ae3a7c | Yes. Swap all three together |
 | DLSS and RR history | Streamline viewport id 0x377f250 (1) | Yes. Use 2 for the right eye |
-| TAA / supersampling | `RI+0x168` | Owner |
-| SSAO | `RI+0x108` | Owner |
-| Volumetric light | `RI+0x110` | Owner |
-| Deferred light filtering | `RI+0x118` | Owner, probable |
-| Vector blur | `RI+0x140` | Owner |
-| Post-process, auto-exposure | `RI+0x188`; two lens-distortion textures at +0x20, indexed by the parity of frame + 1 | Owner. **Share the exposure**, or the eyes differ in brightness |
-| NRD | Passed through its pass (0x229d380) | Partly. Off at first |
-| ReSTIR and direct-light denoisers (0x233a030; 0x236c500 through 0x2285d00), GI (0x22a7520), specular (0x2293850), deferred shadow buffers (0x2251c40) | - | **No**. The last one may matter with ray tracing off too |
+| SSAO, sun shadow and reflection filter (`SSAO::filterShadows`, 0x21e7a50) | `RI+0x438` (`m_pOldDeferredShadowBuffer`). Each render makes `RI+0x440`, then swaps the two | Yes. Exchange the pointer. 0x2251c40 makes a new texture when it is null or of the wrong size, so ours starts null |
+| Volumetric light (0x21b5a10, `temporal_blur`) | `[RI+0x110]+0x10`; +0x8 is this frame's | Yes. Exchange the pointer. Null makes it use +0x8 (0x21b5ec0), so ours starts null |
+| Fog volume (0x21bac90) | `RI+0x1b8`: +0, +8 swapped with +0x20, +0x28 at its start; flag 0x378d9c0 | Shared for now: the second eye blends with the first's fog of the same update, in coarse cells. Where its textures are made isn't found, so a second set needs more work |
+| Auto-exposure | `RI+0x188`, +0x10/+0x18 by parity of 0x39271d4, written by three frame packets (0x226b6e0, 0x23a96a0, 0x23a9750), never by a render | None needed: both eyes read the same value and write the same next one; the last counts. Equal brightness |
+| Lens distortion | Two textures at `RI+0x188`+0x20, by parity | None needed |
+| TAA / supersampling | `RI+0x168` (`SSAA::m_pPreviousFrame`, 0x2263ed0) | Not used with DLSS; without DLSS the pair is refused from stage b |
+| Previous depth, reflection, transparent depth and visibility | Names in the kept-texture list | Yes, with that list |
+| Vector blur | `RI+0x140` | Not resolved. Motion blur is off in the lab |
+| A second SSAO filter (0x238b2f0, when 0x3ae36c8 is 1) | 0x3ae3720 | Not resolved: when it is used isn't known |
+| Ray-tracing denoisers (0x2387b80 with `m_pColorHistory` 0x3ae39c8, 0x236c500, 0x233a030, 0x2388e80), NRD (0x229d380), GI (0x22a7520), specular (0x2293850) | - | Off: the pair is refused with ray tracing |
 
-For an owner object, the plan is Control's: a second set of the history textures, pointers swapped around the right eye's render. Which fields of each object are the textures isn't listed yet.
-Lab check at separation 0: any owner we missed shows up as a difference between the eyes.
+All static. This is Aberrant's way (`mods/resonant/src/pair.cpp`): exchange pointers, never copy, and let the engine make what is missing. Lab check at separation 0: an owner we missed shows up as a difference between the eyes.
 
 ## Composition and the HUD
 
