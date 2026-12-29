@@ -38,8 +38,9 @@ struct PairEngine {
 
 // Stages: 0 no second call; a: two calls, one camera, shared histories; b: each eye its own histories,
 // and object movement survives for the second; c: each eye its own camera; d: each eye its own shadow and
-// volumetric histories; e: both eyes in one picture (picture.h).
-constexpr char kLastStage = 'e', kDefaultStage = 'c';
+// volumetric histories; e: both eyes in one picture (picture.h); f: effects, lens flares and their queries for both
+// (effects.h).
+constexpr char kLastStage = 'f', kDefaultStage = 'e';
 
 class Pair {
  public:

@@ -1,13 +1,12 @@
-// Overlap: Alan Wake II in stereoscopic 3D, first two steps.
-//  1. trace.enabled = 1: which calls make up a frame, on which threads; the view; the renderer's
+// Overlap: Alan Wake II in stereoscopic 3D.
+//  1. stereo.mode = sbs: the world is rendered twice in every frame, once from each eye (pair.h, effects.h), and
+//     both go side by side into one picture (picture.h). stereo.stage limits what the second render gets, for
+//     finding faults.
+//  2. stereo.mode = left | right: one render per frame, from a copy of the game's view moved to that eye.
+//  3. trace.enabled = 1: which calls make up a frame, on which threads; the view; the renderer's
 //     flags; whether the presents that reach our dxgi are the game's. Reads only.
-//  2. stereo.mode = left | right: the world is rendered from a copy of the game's view moved to that
-//     eye. One render per frame, one eye at a time.
-//  3. stereo.pair = 1 with left | right: both eyes are rendered in every frame and that one is shown
-//     (pair.h). stereo.stage limits what the second render gets, for finding faults; its last stage
-//     puts both eyes in one picture (picture.h).
-// Nothing in the game is hooked until one of the two is switched on. Once hooked, the hooks stay and
-// pass straight through while both are off.
+// Nothing in the game is hooked until one of them is switched on. Once hooked, the hooks stay and
+// pass straight through while all are off.
 #include <windows.h>
 
 #include <dxgi.h>
@@ -22,9 +21,12 @@
 
 #include "core/config.h"
 #include "core/hook.h"
+#include "core/hyprland.h"
 #include "core/log.h"
 #include "core/present.h"
 #include "core/product.h"
+#include "core/quiver.h"
+#include "effects.h"
 #include "engine.h"
 #include "pair.h"
 #include "picture_engine.h"
@@ -61,7 +63,7 @@ struct Seen {
 std::mutex g_mu;
 Seen g_seen;
 
-// ---- step 2: the eye's view
+// ---- one eye's view
 
 // The engine keeps the view's address in a global during the call, and work it queued could read it
 // later, so copies outlive the call by several frames.
@@ -118,10 +120,11 @@ void report_eye(const void* ri, const uint8_t* game, const Options& o, int eye) 
   set_eye(b);
 }
 
-// ---- step 3: both eyes in one frame
+// ---- both eyes in one frame
 
 Pair g_pair;
-std::atomic<bool> g_pair_wanted{false}, g_pair_ready{false};
+std::atomic<bool> g_pair_ready{false}, g_effects_once{true};
+constexpr int kShown = -1;  // the eye rendered last, which gets the HUD: the left one
 std::atomic<char> g_stage{kDefaultStage};
 
 Picture g_picture;
@@ -140,6 +143,8 @@ void store_hook(void* objects) {
   if (!g_pair.skip_store()) o_store(objects);
 }
 
+bool pair_wanted() { return options().mode == Mode::sbs; }
+
 std::string refusal(const void* ri, char stage) {
   {
     std::lock_guard lk(g_mu);
@@ -147,11 +152,11 @@ std::string refusal(const void* ri, char stage) {
   }
   if (!g_pair_ready) return "a function it needs wasn't recognised";
   if (stage == '0') return "stage 0";
-  if (global<uint8_t>(rva::kPathTracing)) return "path tracing is on";
-  if (global<uint8_t>(rva::kRtScene)) return "ray tracing is on";
-  if (global<uint8_t>(rva::kRayRecon)) return "Ray Reconstruction is on";
-  if (global<int32_t>(rva::kFgMode)) return "frame generation is on";
-  if (stage >= 'b' && global<int32_t>(rva::kAaMode) != 2) return "the upscaler isn't DLSS";
+  if (global<uint8_t>(rva::kPathTracing)) return "path tracing is on: turn it off in the game's display settings";
+  if (global<uint8_t>(rva::kRtScene)) return "ray tracing is on: turn it off in the game's display settings";
+  if (global<uint8_t>(rva::kRayRecon)) return "Ray Reconstruction is on: turn it off in the game's display settings";
+  if (global<int32_t>(rva::kFgMode)) return "frame generation is on: turn it off in the game's display settings";
+  if (stage >= 'b' && global<int32_t>(rva::kAaMode) != 2) return "the upscaler isn't DLSS: choose it in the game's display settings";
   if (!field<void*>(ri, kRiMainView)) return "no main view yet";
   return {};
 }
@@ -182,9 +187,11 @@ PairEngine pair_engine(void* ri) {
   return e;
 }
 
-// Is this update's picture to hold both eyes? Decided once, at the start of the update.
+// Is this update's picture to hold both eyes? Decided once, at the start of the update. An update without a pair
+// (menu, video, ray tracing on) goes into both halves, so that the display can stay in 3D. Frame generation needs the
+// game's own picture.
 void decide_pack(void* ri) {
-  g_pack = g_wide || (g_pair_wanted && g_stage >= 'e' && options().mode != Mode::off);
+  g_pack = g_wide || (pair_wanted() && g_stage >= 'e' && !global<int32_t>(rva::kFgMode));
   if (!g_pack) return;
   std::string why = picture_refusal(ri);
   g_pack = why.empty();
@@ -194,14 +201,14 @@ void decide_pack(void* ri) {
 }
 
 // One frame with two renders; false if it can't be, and then nothing was done.
-bool render_pair(void* ri, void* view, void* light, void* capture, const Options& o, int shown) {
+bool render_pair(void* ri, void* view, void* light, void* capture, const Options& o) {
   const char stage = g_stage;  // once per frame: a change can't fall between the two calls
   std::string why = refusal(ri, stage);
   {
     std::lock_guard lk(g_mu);
     if (why != g_no_pair) {
       static int said = 0;
-      if (!why.empty() && said++ < 30) TH_LOG("stereo: one render per frame: %s", why.c_str());
+      if (!why.empty() && said++ < 30) TH_LOG("stereo: no 3D: %s", why.c_str());
       g_no_pair = why;
     }
   }
@@ -213,7 +220,11 @@ bool render_pair(void* ri, void* view, void* light, void* capture, const Options
   int call = 0;
   bool slow = false;
   if (log) TH_LOG("stereo: pair %d, stage %c", ++logged, stage);
-  g_pair.run(pair_engine(ri), shown, stage, [&](int eye, bool moved) {
+  const bool both_effects = stage >= 'f';
+  const Effects effects(both_effects ? field<uint8_t*>(global_at<uint8_t>(rva::kEffectEngine), 0) : nullptr);
+  g_pair.run(pair_engine(ri), kShown, stage, [&](int eye, bool moved) {
+    if (both_effects) flares_call(call + 1);
+    if (call) effects.again(!g_effects_once);
     const void* v = moved ? eye_view(view, o, eye) : view;
     if (log) TH_LOG("stereo:   call %d, %s eye", call + 1, eye < 0 ? "left" : "right");
     ULONGLONG t = GetTickCount64();
@@ -223,13 +234,13 @@ bool render_pair(void* ri, void* view, void* light, void* capture, const Options
     uint32_t ms = uint32_t(GetTickCount64() - t);
     if (ms > g_longest[call]) g_longest[call] = ms;
     slow |= call == 1 && ms > 2000;
-    if (v != view && eye == shown) report_eye(ri, before, o, eye);
+    if (v != view && eye == kShown) report_eye(ri, before, o, eye);
     if (g_pack) g_picture.keep(picture_engine(ri, g_layout), eye);
     call++;
   });
   if (log) TH_LOG("stereo:   both done");
   if (slow) {
-    TH_LOG("stereo: the second render took over 2 s: one render per frame until stereo.pair is set again");
+    TH_LOG("stereo: the second render took over 2 s: no 3D until stereo.mode is set again");
     std::lock_guard lk(g_mu);
     g_tripped = "the second render took over 2 s";
   }
@@ -269,7 +280,8 @@ uint64_t world_hook(void* ri, void* view, void* light, void* capture) {
   const int eye = mode_eye(o.mode);
   if (view) trace_view(view, kView);  // the game's own, before any move
   // The world render returns nothing its caller uses.
-  if (view && eye && g_pair_wanted && render_pair(ri, view, light, capture, o, eye)) return 0;
+  if (view && o.mode == Mode::sbs && render_pair(ri, view, light, capture, o)) return 0;
+  flares_call(0);
   if (field<void*>(ri, kRiMainView) && build().known) g_pair.single(pair_engine(ri));
   if (!view || !eye) {
     if (view) set_eye("the game camera");
@@ -298,6 +310,15 @@ uint64_t hud_hook(void* ri) {
   return r;
 }
 
+// Tell the display (window tag) and Quiver's overlay how the picture is laid out. Nothing before the first picture
+// with both halves: the window is left alone while 3D is off.
+void announce(bool packed) {
+  const char* name = output_name(g_layout);
+  TH_LOG("stereo: the picture %s%s", packed ? "is side by side: " : "is the game's own again", packed ? name : "");
+  th::hypr_set_window_tag(packed ? std::string("stereo-") + name : "");
+  th::quiver_stereo_layout(packed ? name : "mono");
+}
+
 uint64_t end_hook(void* ri) {
   trace_enter('E');
   bool packed = false;
@@ -306,11 +327,12 @@ uint64_t end_hook(void* ri) {
     if (packed && g_wide) picture_wide_end(true);
   }
   uint64_t r = o_end(ri);
+  flares_call(0);
   if (g_pack) {
     picture_wide_end(false);
     g_picture.done(picture_engine(ri, g_layout));
   }
-  if (packed != g_packed) TH_LOG("stereo: the picture %s", packed ? "holds both eyes" : "is the game's own again");
+  if (packed != g_packed) announce(packed);
   g_packed = packed;
   trace_leave('E');
   return r;
@@ -351,7 +373,7 @@ void extra(std::vector<std::string>& kv) {
   };
   add("frame=temporal %u (step %u), counter %llu", s.temporal, s.temporal_step, (unsigned long long)s.frame);
   add("eye=%s", s.eye.c_str());
-  if (g_pair_wanted) {
+  if (pair_wanted()) {
     std::string why;
     {
       std::lock_guard lk(g_mu);
@@ -359,10 +381,11 @@ void extra(std::vector<std::string>& kv) {
     }
     add("pair=stage %c, pairs %llu, longest %u + %u ms, history restarts %u, resets repeated %u, transform stores skipped %u%s%s",
         g_stage.load(), (unsigned long long)g_pair.pairs.load(), g_longest[0].load(), g_longest[1].load(),
-        g_pair.restarts.load(), g_pair.resets_repeated.load(), g_pair.stores_skipped.load(), why.empty() ? "" : "; now single: ",
+        g_pair.restarts.load(), g_pair.resets_repeated.load(), g_pair.stores_skipped.load(), why.empty() ? "" : "; now no 3D: ",
         why.c_str());
   }
-  if (g_wide || g_stage >= 'e') {
+  if (pair_wanted() && g_stage >= 'f') kv.push_back("effects=" + effects_status());
+  if (g_wide || (pair_wanted() && g_stage >= 'e')) {
     std::string why;
     {
       std::lock_guard lk(g_mu);
@@ -416,7 +439,7 @@ void hook_engine() {
   });
 }
 
-// Only when stereo.pair is first set: one eye and the trace don't need it.
+// Only when both eyes are first wanted: one eye and the trace don't need it.
 void prepare_pair() {
   static std::once_flag once;
   std::call_once(once, [] {
@@ -430,8 +453,7 @@ void prepare_pair() {
 }
 
 void pair_config(const std::string& id, const std::string& v) {
-  if (id == "stereo.pair") {
-    g_pair_wanted = v == "1" || v == "true" || v == "on" || v == "yes";
+  if (id == "stereo.mode") {
     g_longest[0] = g_longest[1] = 0;
     std::lock_guard lk(g_mu);
     g_tripped.clear();
@@ -439,15 +461,18 @@ void pair_config(const std::string& id, const std::string& v) {
     const bool ok = v.size() == 1 && (v[0] == '0' || (v[0] >= 'a' && v[0] <= kLastStage));
     if (!ok && !v.empty()) TH_LOG("stereo: stage \"%s\" doesn't exist: %c", v.c_str(), kDefaultStage);
     g_stage = ok ? v[0] : kDefaultStage;
+  } else if (id == "stereo.effects_once") {
+    g_effects_once = !(v == "0" || v == "false" || v == "off" || v == "no");
   }
 }
 
 void hook_if_wanted() {
   if (!g_started) return;
   if (trace_active() || options().mode != Mode::off) hook_engine();
-  if (g_pair_wanted && options().mode != Mode::off) {
+  if (pair_wanted()) {
     prepare_pair();
     if (g_stage >= 'e') picture_prepare();
+    if (g_stage >= 'f' && !flares_prepare()) TH_LOG("stereo: the lens flares stay in one eye");
   }
 }
 
@@ -456,8 +481,13 @@ void hook_if_wanted() {
 void widen_if_wanted() {
   g_layout = options_latch_output();
   if (g_layout != Output::sbs) return;
-  if (!g_pair_wanted || g_stage < 'e' || options().mode == Mode::off || !o_frame || !o_hud || !o_end || !picture_prepare_wide()) {
-    TH_LOG("stereo: output = sbs needs mode, pair and stage = e when the game starts, and its hook: hsbs until then");
+  std::string why;
+  if (!pair_wanted() || g_stage < 'e' || !o_frame || !o_hud || !o_end || !picture_prepare_wide())
+    why = "needs mode = sbs when the game starts";
+  else if (th::hypr_display_stereo_now() == 2)
+    why = "isn't possible: this display's 3D mode takes half side by side only";
+  if (!why.empty()) {
+    TH_LOG("stereo: output = sbs %s: hsbs in this run", why.c_str());
     g_layout = Output::hsbs;
     return;
   }
@@ -479,7 +509,7 @@ void features_register() {
   trace_register();
   trace_extra(overlap::extra);
   overlap::tape_register();
-  options_register(mode_bit(Mode::off) | mode_bit(Mode::left) | mode_bit(Mode::right));
+  options_register(mode_bit(Mode::off) | mode_bit(Mode::left) | mode_bit(Mode::right) | mode_bit(Mode::sbs));
   // After the two above, so their new values are in place.
   cfg_listen("trace.", [](const std::string&, const std::string&) { overlap::hook_if_wanted(); });
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {

@@ -1,4 +1,4 @@
-# Overlap step 3: both eyes in one frame (all stages have run in the game; one bug open)
+# Overlap step 3: both eyes in one frame (stages 0 to e have run in the game; f, the fix for effects, has not)
 
 2026-12-28. Continues the [feasibility note](../../games/alan-wake-2/feasibility.md), same build (Epic 1.2.11), RVAs in `AlanWake2.exe`.
 **Everything here is static analysis** (disassembly and decompilation) unless marked [inference]. Lab results are in [LAB.md](LAB.md).
@@ -8,7 +8,7 @@
 `src/pair.{h,cpp}`: the order of steps, no addresses, with a host test (`test/pair_test.cpp`). `src/overlap.cpp`: hooks and refusals. Stages 0 to c ran in the game for 13 minutes on 2026-12-29, d for 1.6 ([LAB.md](LAB.md)). The test passes, and fails when any one of the fixes is taken out; it
 checks our logic against a model of the table below, not the game.
 
-With `stereo.pair = 1` and `mode = left | right`, both eyes are rendered inside the world hook: the other eye first, the **shown** eye last. So the engine puts the HUD on the shown eye and presents it, and HUD, end and present run once.
+With `stereo.mode = sbs`, both eyes are rendered inside the world hook: the right eye first, the left, the **shown** eye, last. (Up to r17: `stereo.pair = 1` with `mode = left | right`, the one named last.) So the engine puts the HUD on the shown eye and presents it, and HUD, end and present run once.
 The UI is therefore painted once per update, which CONTROL Resonant needed. The mode and stage are read once per update.
 
 | `stereo.stage` | The second render |
@@ -16,11 +16,12 @@ The UI is therefore painted once per update, which CONTROL Resonant needed. The 
 | 0 | None: hooks only |
 | a | Same camera, shared histories. Jobs joined between the calls, history reset repeated |
 | b | Adds a previous camera, kept textures and a Streamline viewport per eye; the previous-transform store is left to the last call. Whether its upload state allows that is this stage's question: it does (r14) |
-| c | Adds each eye's own camera. **The default**, and the last stage of build 1d7734f |
+| c | Adds each eye's own camera. The last stage of build 1d7734f |
 | d | Later build. Adds a shadow and a volumetric-light history per eye, the latter with its camera |
-| e | Later build. Both eyes in one picture, HUD in both |
+| e | Later build. Both eyes in one picture, HUD in both. **The default** |
+| f | Effects, lens flares and occlusion queries for both renders (`src/effects.{h,cpp}`). **Not run in the game** |
 
-One render is made, with the reason in the log, when RT, PT, RR or frame generation is on, when the upscaler isn't DLSS (from stage b), when a function isn't recognised, or after a second render that took over 2 s (until `pair` is set again). Leaving or
+One render is made, with the reason in the log, when RT, PT, RR or frame generation is on, when the upscaler isn't DLSS (from stage b), when a function isn't recognised, or after a second render that took over 2 s (until `mode` is set again). The one picture still goes into both halves, so the display can stay in 3D, except with frame generation, which gets the game's own picture. Leaving or
 re-entering the pair, a gap in updates and a change of the shown eye each restart the histories.
 
 **Not in 1d7734f**: stages d and e. Expect shadows and volumetric light to ghost or flicker up to stage c. The fog volume is shared in every stage.
@@ -109,7 +110,7 @@ A cross-check: when a frame has no world render, the frame function (0x223b870, 
 | Reset flag from begin | Yes, 0x3b6f3cb |
 | Settings-changed flag | Yes, 0x3b6f7e7. 0x3b6ff45 (resolution) is safe: it leaves the previous camera invalid until the end call, which counts as a cut |
 | SSAO textures by frame number | Not by frame number: swapped once per render at `RI+0x438` (Per-eye state) |
-| Effect command lists emptied by the render | **Probably somewhere** (r17: distortion and lamp glow only in the first render; place not found). Not at these places: the virtual calls on `RI+0xe0` and `RI+0xe8` in 0x223bf80 are shadow slots, safe twice (next section) |
+| Effect command lists emptied by the render | **Yes**, and lens flares and occlusion queries break too: last section |
 
 Also stepping twice, both in 0x223bf80: the free lists of the ray-tracing builder (0x227d790) and nine id pools (0x22f54e0, `RI+0x248` to `+0x280` and `+0xd8`). An id freed by this update could be reused one render early [inference].
 Mesh streaming (`RI+0x1e8`, 0x22dab10) doesn't start again while its jobs run. The last render also decides which picture the HUD is drawn on (`RI+0x448`, set in 0x223bf80): the right eye's.
@@ -193,7 +194,30 @@ The person playing Control reported two things in cutscenes. Both probably apply
 - 0x223bbe0 isn't the start of the frame's setup: it only takes GPU captures.
 - The 24-byte signatures there are not unique (0x223b870's matches 138 places). Use those in `src/engine.cpp`: each matches once in `.text`.
 
-## Open bug: effects that only the first render draws
+## Effects that only the first render draws
 
-Seen in r17 (and r14 in hindsight): the wavering distortion and the glow around a lamp are missing from the second render. Aberrant met both kinds in its game: lists of effect commands that the first render empties (put back before the second: `Effects` in its
-`src/pair.cpp`), and lens flares whose occlusion query the first render uses up. The same causes are likely here [inference]; the places in `AlanWake2.exe` have to be found. Test: the Lake House save, both halves of one frame, `mode=left` and `right`.
+Seen in r17 (and r14 in hindsight): the wavering distortion and the glow around a lamp are missing from the second render. All below is static, from disassembly. Three causes, the ones met in Control and CONTROL Resonant.
+Which of them makes the distortion and which the glow is [inference]: the lists carry distortion and particles, the flares the glow.
+
+**1. Command lists that a render empties.** `rend::GfxGraphEngine` (pointer at 0x3927248, also `RI+0xd8`) holds lists {pointer, u32 count, u32 capacity} of commands, filled by the game's messages:
+
+| List | Holds | Filled by | Emptied by |
+|---|---|---|---|
+| +0x28 | all commands | 0x23b2dc0, 0x23b2ea0, 0x23b2f80, 0x23b3020 | 0x2348390, the declaration (from 0x225ab60) |
+| +0x38 | those that draw into a render pass | 0x23b2dc0, 0x23b2ea0 | 0x23480f0, the recording (from 0x2234670 and its job twin 0x2252020) |
+| +0x48 | particle draws | 0x23b2c80, 0x23b2d20 | 0x23480f0 |
+
+Recording also adds to each particle draw's handle count (+0x938). The commands themselves are freed by frame number later (0x234b0a0), not in the render. The list at +0x68 (material changes) is stamped with the frame number and gives the same result twice.
+*Fix:* `Effects` saves counts and pointers before the first render and puts them back before the second, after the jobs are joined, if the lists are empty and where they were. Commands that only carry a lasting texture a step on (dispatch, swap, draw on top) are left out
+the second time (`stereo.effects_once`), or an effect would run at double speed. That filter is Aberrant's. What it can't read (shader-name kinds 6 and 7, resource type 3) counts as belonging to this render, so the step is repeated.
+
+**2. A history reset because both renders have the same frame number.** The flare pass (0x2364b10) keeps a ring of brightness samples per flare and empties it unless the flare was last seen in the update before (+0x8c against 0x39271d4). In the second render it was last seen in
+*this* update: ring empty, brightness 0. *Fix:* the second render starts from the state the first one started from.
+
+**3. A query polled just after it was drawn.** The render polls each occlusion query (inlined in 0x2258680, at 0x2258b60) and draws it at the end (0x22d08f0). The second render polls what the first has just drawn, whose begin hasn't run: 0 pixels, and the slot is given back. *Fix:*
+only the last render draws them. The first still calls the function with an empty list, since it also has to clear its command list. A flare in the right eye's view only therefore has no fresh result; Aberrant lets the eyes take turns, but hooks the poll for it, which is inlined here.
+
+**Everything else that is used up once.** Searched: each list whose count the world render's call tree (2577 functions) clears, about 160 functions; each comparison with the frame numbers; the virtual calls on the engine's objects. The rest is built and used within one render, or already in the
+table above. The search missed 0x2348390 (it clears the count through another register; found by reading), so it is **not proof** that nothing is left. Not looked at: the ray-tracing paths, off with 3D.
+
+`test/effects_test.cpp` runs the real `effects.cpp` against a model of the three, and shows each fault without the fix. The step filter's layouts come from the commands' execute functions; the test checks our reading of them, not the game.

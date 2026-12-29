@@ -1,7 +1,7 @@
 format = 1
 surface = "overlap"
 title = "Overlap"
-help = "Alan Wake II: stereoscopic 3D, in development. So far it only shows one eye at a time."
+help = "Alan Wake II: stereoscopic 3D (first test version). Distortion and lamp glow are still in one eye only, and nothing limits the depth of close-ups yet."
 
 [match]
 files = ["overlap.ini"]
@@ -15,24 +15,58 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.separation", "stereo.convergence", "stereo.swap_eyes", "stereo.pair", "stereo.stage", "stereo.output", "trace.enabled"]
+options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.swap_eyes"]
+
+[[page]]
+id = "development"
+title = "Development"
+options = ["stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"]
 
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Shows the game from one eye's position. Both eyes side by side are still being built (last step of Second render)."
+help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. There is no 3D while ray tracing, path tracing, Ray Reconstruction or frame generation is on: turn all four off in the game's display settings, and choose DLSS as the upscaler."
 values = [
   { value = "off", label = "Off" },
-  { value = "left", label = "Left eye only" },
-  { value = "right", label = "Right eye only" },
+  { value = "sbs", label = "Side by side" },
+  { value = "left", label = "Left eye only", level = "debug" },
+  { value = "right", label = "Right eye only", level = "debug" },
 ]
 default = "off"
+apply = "live"
+
+[option."stereo.output"]
+type = "enum"
+label = "Output"
+help = "Half side-by-side keeps the game's width and squeezes each eye into one half. Full (not tested yet) is twice as wide and needs 3D on at launch, frame generation off and a Proton that allows a swapchain larger than its window."
+values = [
+  { value = "hsbs", label = "Half side-by-side" },
+  { value = "sbs", label = "Full side-by-side (untested)" },
+]
+default = "hsbs"
+apply = "restart"
+
+[option."stereo.stage"]
+type = "enum"
+label = "Side-by-side test stage"
+help = "How much of the side-by-side mode is on. Each stage adds to the one before."
+values = [
+  { value = "0", label = "0: one render" },
+  { value = "a", label = "a: draw twice, show one" },
+  { value = "b", label = "b: each eye's DLSS history" },
+  { value = "c", label = "c: each eye's camera" },
+  { value = "d", label = "d: each eye's shadow and fog light history" },
+  { value = "e", label = "e: both eyes side by side (default)" },
+  { value = "f", label = "f: distortion, glow and lens flares in both (untested)" },
+]
+default = "e"
+level = "debug"
 apply = "live"
 
 [option."stereo.separation"]
 type = "float"
 label = "Eye separation"
-help = "Offset of each eye from the game camera, in millimetres (32.5 = a 65 mm interocular distance at the game's scale)."
+help = "Offset of each eye from the game camera, in millimetres (32.5 = a 65 mm interocular distance at the game's scale). Larger is deeper."
 min = 0
 max = 100
 step = 0.5
@@ -52,53 +86,36 @@ special = [{ value = 0, label = "Parallel" }]
 default = 4.0
 apply = "live"
 
+[option."stereo.effects_once"]
+type = "bool"
+label = "Effects take one step per frame"
+help = "For test stage f. Off: the second eye repeats every step of an effect's simulation, which plays it at double speed."
+default = true
+level = "debug"
+apply = "live"
+
 [option."stereo.swap_eyes"]
 type = "bool"
 label = "Swap eyes"
-help = "Exchange left and right."
+help = "Cross-eyed viewing, or a display that expects the right eye on the left."
 default = false
 apply = "live"
-
-[option."stereo.pair"]
-type = "bool"
-label = "Render both eyes"
-help = "Renders both eyes in every frame but still shows only the one chosen above. Needs DLSS on, and ray tracing, path tracing and frame generation off."
-default = false
-apply = "live"
-level = "debug"
-
-[option."stereo.stage"]
-type = "enum"
-label = "Second render"
-help = "How much of its own the second eye gets, for finding faults."
-values = [
-  { value = "0", label = "None" },
-  { value = "a", label = "Same camera, shared histories" },
-  { value = "b", label = "Same camera, own histories" },
-  { value = "c", label = "Own camera and histories" },
-  { value = "d", label = "Also own shadow and fog-light histories" },
-  { value = "e", label = "Both eyes side by side" },
-]
-default = "c"
-apply = "live"
-level = "debug"
-
-[option."stereo.output"]
-type = "enum"
-label = "Side-by-side format"
-help = "For Second render: Both eyes side by side. Full width needs 3D mode, Render both eyes and that step set before the game starts."
-values = [
-  { value = "hsbs", label = "Half width per eye" },
-  { value = "sbs", label = "Full width per eye" },
-]
-default = "hsbs"
-apply = "restart"
-level = "debug"
 
 [option."trace.enabled"]
 type = "bool"
-label = "Development log"
-help = "Writes the order of the engine's calls, the camera and the renderer's flags to overlap.log."
+label = "Log the engine's frame"
+help = "Writes the order and threads of the engine's render calls, and the camera, to overlap.log."
 default = false
-apply = "live"
 level = "debug"
+apply = "live"
+
+[option."trace.interval_ms"]
+type = "int"
+label = "Summary interval"
+min = 1000
+max = 60000
+step = 1000
+unit = "ms"
+default = 5000
+level = "debug"
+apply = "live"

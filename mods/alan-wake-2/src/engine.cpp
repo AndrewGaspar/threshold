@@ -60,6 +60,12 @@ constexpr Sig kSigs[] = {
      "48 89 5c 24 10 4c 89 4c 24 20 4c 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 d9"},
     {rva::kPoolRelease, "texture pool release",
      "48 89 5c 24 10 48 89 6c 24 18 56 57 41 56 48 83 ec 20 48 8b fa 4c 8b f1 48 8d 59 08"},
+    {rva::kFlares, "lens flares",
+     "48 8b c4 48 89 58 18 48 89 50 10 48 89 48 08 55 56 57 41 54 41 55 41 56 41 57 48 8d a8 98 fe ff ff "
+     "48 81 ec 30 02 00 00 c5 f8 29 70 b8"},
+    {rva::kDrawQueries, "draw occlusion queries",
+     "48 8b c4 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 88 fc ff ff 48 81 ec 38 04 00 00 "
+     "c5 f8 29 70 a8 c5 f8 29 78 98"},
 };
 
 std::string file_version() {

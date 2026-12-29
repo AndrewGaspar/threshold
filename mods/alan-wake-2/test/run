@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The offline tests: two on the host, one under Wine in a throwaway prefix. No game, no display, no lab.
+# The offline tests: three on the host, two under Wine in a throwaway prefix. No game, no display, no lab.
 set -euo pipefail
 cd "$(dirname "$0")/.."; t=$(mktemp -d)
 d0=${DISPLAY:-:0}
 export WINEPREFIX=$t/pfx WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" DISPLAY= WAYLAND_DISPLAY=
 trap 'wineserver -k 2>/dev/null || true; rm -rf "$t"' EXIT
 f=(-std=c++20 -Wall -Wextra -Isrc -I../../src); rc=0
-for n in pair picture; do
+for n in pair picture effects; do
   g++ "${f[@]}" test/${n}_test.cpp src/$n.cpp $(grep -o 'src/stereo_common[^ ]*\.cpp' test/${n}_test.cpp | sed 's|^|../../|' | sort -u) -o "$t/$n"
   echo "== $n"; "$t/$n" || rc=1
 done

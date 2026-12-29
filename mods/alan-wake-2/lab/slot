@@ -8,8 +8,8 @@
 #   slot key KEY                one key, then a screenshot (look at it before the next one)
 #   slot trace                  trace on (live), 15 s, call order, view, flags
 #   slot eye left|right|off MM  one moved eye, screenshot
-#   slot opt K=V...             [stereo] settings, live: opt pair=1 stage=a
-#   slot stage 0|a|b|c|d|e      one step of the walk: set it, 60 s, screenshot, call order, verdict
+#   slot opt K=V...             [stereo] settings, live: opt mode=sbs stage=a
+#   slot stage 0|a|...|f        one step of the walk: set it, 60 s, screenshot, call order, verdict
 #   slot pair NAME              a left and right picture side by side, edges cut off (HUD, subtitles): $OUT/pair-NAME.png
 #   slot tape NAME [N]          N (30) consecutive frames of the running game in $OUT/NAME.raw; lab/flicker compares them
 #   slot freeze                 the game is stuck: Wine's own debugger lists every thread's stack. LAST step
@@ -170,10 +170,10 @@ opt)
   live; shift; a=(); for x in "$@"; do a+=("install:overlap.ini:[stereo]$x"); done
   setw "${a[@]}"; live ;;
 stage)
-  live; l=$(log)/overlap.log; "$SELF" opt pair=1 "stage=$2"; sleep "${3:-60}"; live
+  live; l=$(log)/overlap.log; "$SELF" opt mode=sbs "stage=$2"; sleep "${3:-60}"; live
   shot "stage-$2" 1; Q call $I calls || { log >/dev/null; grep -m3 'fault:' "$l" || true; say "STOP: the game doesn't answer"; exit 1; }
   l=$(log)/overlap.log; ! grep -m3 'fault:' "$l" || { say "STOP: a fault in the log"; exit 1; }
-  grep -E 'one render per frame|took over|access violation|picture ' "$l" | tail -5 || true
+  grep -E 'no 3D|took over|access violation|picture ' "$l" | tail -5 || true
   # A pair that began and didn't end names the call that is stuck or crashed.
   awk '/stereo: pair [0-9]+, stage/{a++} /both done/{b++} END{print "pairs logged: " a+0 ", finished: " b+0; exit a!=b}' "$l" || { say "STOP: a pair didn't finish"; exit 1; }
   live; say "stage $2: clean so far; look at stage-$2.png" ;;

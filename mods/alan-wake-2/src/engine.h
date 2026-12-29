@@ -40,6 +40,9 @@ constexpr uintptr_t kBindTargets = 0x2025540;  // (targets*, 0)
 constexpr uintptr_t kCopy = 0x2367e50;         // (copy program*, d3d texture*, -, -, w, h): over the whole viewport
 constexpr uintptr_t kPoolGet = 0x2227350;      // (pool*, desc*, name, pooled texture**)
 constexpr uintptr_t kPoolRelease = 0x22271d0;  // (pool*, pooled texture*)
+// Effects that a render uses up (STEP3.md, "Effects that only the first render draws"). Both hooked.
+constexpr uintptr_t kFlares = 0x2364b10;       // (engine*, view count, List*)
+constexpr uintptr_t kDrawQueries = 0x22d08f0;  // (engine*, List*): occlusion queries; empties its command list first
 // Globals
 constexpr uintptr_t kTemporalFrame = 0x39271d4;  // u32, one value for all of a frame
 constexpr uintptr_t kFrameCount = 0x3b6f3c0;     // u64
@@ -60,6 +63,11 @@ constexpr uintptr_t kKeptTextures = 0x3ae3a70;  // {pointer, u32 count, u32 capa
 constexpr uintptr_t kJobSystem = 0x392f370;     // pointer
 constexpr uintptr_t kLodJob = 0x38a6fb8;        // job handle
 constexpr uintptr_t kTexturePool = 0x38a6f90;   // pointer
+constexpr uintptr_t kEffectEngine = 0x3927248;  // rend::GfxGraphEngine*
+constexpr uintptr_t kNameKinds = 0x377f450;     // u32 by shader name: 5 = a texture the shader writes
+// Vtables of the effect engine's commands
+constexpr uintptr_t kCmdDispatch = 0x332d0d8, kCmdDispatches = 0x332d138, kCmdSwapTexture = 0x332ceb8, kCmdSwapDepth = 0x332ccd8,
+                    kCmdClearTexture = 0x332ced8, kCmdClearDepth = 0x332cd88, kCmdDrawToTexture = 0x332cfa0;
 }  // namespace rva
 
 // rend::RendererInterface members
@@ -79,6 +87,21 @@ constexpr size_t kEntrySize = 0x68, kEntryDesc = 8, kDescSize = 0x30, kEntryUsed
 constexpr size_t kTargetsSize = 0x118, kTargetsTextures = 0xc8;
 // The renderer's thread-local block: the exe's TLS slot 0. The device context is inside it.
 constexpr size_t kTlsReady = 0x70, kTlsContext = 0x467f0;
+
+// rend::GfxGraphEngine: lists {pointer, u32 count, u32 capacity} of commands. All of them; those that draw into a
+// render pass; particle draws. The declaration empties the first, the recording the other two.
+constexpr size_t kEffectLists[] = {0x28, 0x38, 0x48};
+constexpr size_t kParticleCount = 0x938;  // u32 of a particle draw: handles so far, the recording adds to it
+// Its table of textures; a handle is {u16 index, u16 generation}, index 0 = none.
+constexpr size_t kGfxEntries = 0x78, kGfxCount = 0x80, kGfxEntrySize = 0x78, kGfxType = 0x68, kGfxGeneration = 0x70;
+constexpr uint8_t kGfxTexture = 1, kGfxDepth = 2;               // 4 and 5 are the engine's own; 3 isn't read
+constexpr size_t kGfxTextureLife = 0x18, kGfxDepthLife = 0x08;  // u32: 1 = kept from frame to frame
+constexpr int32_t kNameLimit = 0x2400;
+
+// A lens flare: ring of brightness samples {u64 index, u64 held}, {int on, float fade}, the frame it was last seen in,
+// and its two occlusion queries.
+constexpr size_t kFlareRing = 0x48, kFlareFade = 0x68, kFlareSeen = 0x8c, kFlareQueries[] = {0x38, 0x40};
+constexpr size_t kQueryPixels = 0x80;  // u32: the last result
 
 // Owners of jobs that the end of the frame joins, and the handle in each
 constexpr struct { size_t owner, handle; } kRiJobs[] = {{0x200, 0x2a8}, {0x1a8, 0x628}, {0x1e8, 0x60}};
