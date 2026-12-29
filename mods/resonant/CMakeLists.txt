@@ -1,0 +1,4 @@
+# Aberrant (CONTROL Resonant): scripts/build resonant
+northlight_mod(aberrant SOURCES ${TH_STEREO_SOURCES}
+  src/mod.cpp
+  src/engine.cpp)

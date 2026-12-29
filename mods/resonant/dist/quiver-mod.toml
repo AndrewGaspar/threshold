@@ -1,0 +1,11 @@
+id = "aberrant"
+name = "Aberrant"
+version = "0.0.1"
+kind = "mod"
+description = "Stereoscopic 3D for CONTROL Resonant (in development)."
+save_compatible = true
+games = ["steam:3669870"]
+
+# The mod is a dxgi.dll proxy in the game folder (it forwards to the system dxgi).
+[launch]
+dll = { dxgi = "n,b" }

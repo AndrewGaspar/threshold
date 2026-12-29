@@ -1,0 +1,84 @@
+format = 1
+surface = "aberrant"
+title = "Aberrant"
+help = "CONTROL Resonant: stereoscopic 3D (in development)."
+
+[match]
+files = ["aberrant.ini"]
+
+[file.ini]
+path = "aberrant.ini"
+format = "ini"
+owner = "quiver"
+reload = "poll"
+
+[[page]]
+id = "stereo"
+title = "Stereoscopic 3D"
+options = ["stereo.mode", "stereo.separation", "stereo.convergence", "stereo.swap_eyes"]
+
+[[page]]
+id = "development"
+title = "Development"
+options = ["trace.enabled", "trace.interval_ms"]
+
+[option."stereo.mode"]
+type = "enum"
+label = "3D mode"
+help = "Only the one-eye test modes exist so far: every frame is drawn from the left or right eye's position, in 2D."
+values = [
+  { value = "off", label = "Off" },
+  { value = "left", label = "Left eye only", level = "debug" },
+  { value = "right", label = "Right eye only", level = "debug" },
+]
+default = "off"
+apply = "live"
+
+[option."stereo.separation"]
+type = "float"
+label = "Eye separation"
+help = "Offset of each eye from the game camera, in millimetres (32.5 = a 65 mm interocular distance at the game's scale). Larger is deeper."
+min = 0
+max = 100
+step = 0.5
+unit = "mm"
+default = 32.5
+apply = "live"
+
+[option."stereo.convergence"]
+type = "float"
+label = "Screen distance"
+help = "Distance of the screen plane in metres: nearer things come out of the screen, farther ones sit behind it."
+min = 0
+max = 50
+step = 0.5
+unit = "m"
+special = [{ value = 0, label = "Parallel" }]
+default = 4.0
+apply = "live"
+
+[option."stereo.swap_eyes"]
+type = "bool"
+label = "Swap eyes"
+help = "Cross-eyed viewing, or a display that expects the right eye on the left."
+default = false
+apply = "live"
+
+[option."trace.enabled"]
+type = "bool"
+label = "Log the engine's frame"
+help = "Writes the order and threads of the engine's render calls, and the camera, to aberrant.log."
+default = false
+level = "debug"
+apply = "live"
+
+[option."trace.interval_ms"]
+type = "int"
+label = "Summary interval"
+min = 1000
+max = 60000
+step = 1000
+unit = "ms"
+default = 5000
+level = "debug"
+apply = "live"
