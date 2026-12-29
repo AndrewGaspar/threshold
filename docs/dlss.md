@@ -34,7 +34,8 @@ dlssd driver fallback snippet"), RR is created, and the first in-world evaluatio
 The user's real install has `m_eDLSSQuality: 2` (the menu's DLSS on with RT effects on), so a real
 session would hit this too. **Threshold refuses RR feature creation** (`src/features/dlss.cpp`, a hook
 on the game's exported `NVSDK_NGX_D3D12_CreateFeature`, feature 13) unless `[dlss]
-ray_reconstruction = 1`, which puts the game on its own Windows fallback path.
+ray_reconstruction = 1`. This keeps the game alive, but it isn't quite the Windows fallback: DLSS then runs after
+post-processing ("Known bug" below).
 
 **Without the mod:** the Wine DLL override `nvngx_dlssd=d` also stops it. The disabled load order
 covers NGX's full-path load of `/usr/lib/nvidia/wine/nvngx_dlssd.dll`, and NGX then reports
@@ -134,15 +135,32 @@ one only for options a mod declares with `quiver_handle_option`; Threshold decla
 Quiver's Options page reaches the running game as an edit of threshold.ini, the path of r25-r36 (read in
 Quiver's source, `deliver_live`).
 
-**Open: supersampling looks broken with `m_eDLSSQuality` 2.** In r37 the world at 2400x1350 had a black
-round vignette and heavy grain; it was normal at quality, and broken again back on `game` (twice). Not known:
-whether a fresh start shows it, or the game without the mod. The main menu looks normal at that size with the
-mod at `m_eDLSSQuality` 2 and 1 and without the mod at 1 (r38-r40), so only the world tells. Untested idea: with 2
-and Ray Reconstruction refused, the game runs DLSS after post-processing instead of before.
+**Known bug: supersampling goes black when Threshold is what refuses Ray Reconstruction.** Laptop lab,
+2400x1350 at 1920x1080 output, same save, spot and camera, fresh start each time; input format from the NGX overlay:
+
+| run | `m_eDLSSQuality` | mod | RR stopped by | DLSS input | picture |
+|---|---|---|---|---|---|
+| r49 | 2 | yes | Threshold (`CreateFeature`) | LDR (overlay read at 1920x1080 and 1280x720) | **world black**, HUD fine; normal at dlaa and quality; vignette and grain again on `game` |
+| r50 | 1 | yes | not requested | HDR | normal, also after quality and `game` |
+| r51 | 1 | no | not requested | HDR | normal |
+| r52 | 2 | no | nothing | | the game exited |
+| r53 | 2 | no | `nvngx_dlssd=d` | HDR | normal |
+| r54 | 2 | yes | `nvngx_dlssd=d` | HDR | normal |
+
+So the mod's refusal is the cause: it is not the same as the "Windows fallback path" after all. When RR's
+creation fails the game clears its "DLSS before post" flag too (static, renderer+0x802922, re/dlss.md), and DLSS then
+gets the post-processed LDR picture **at every render size**; above the output, vignette and grain
+also seem to pile up from frame to frame. With the DLL disabled NGX reports RR as unavailable and the game never
+asks for it. Installs with Quiver's `control-no-ray-reconstruction` fix are therefore not affected. Likely
+fix, untested: report RR as unavailable in the capability parameters instead of failing its creation.
+
+r55, stereo `hsbs`, in the world, quality 2 with `nvngx_dlssd=d`: `option` to quality, performance and
+back to `game` gave 1280x720, 960x540 and 1920x1080 in both eyes' overlays; `output.resolution` stayed 1920x1080
+(one eye's size).
 
 Not checked: 5120x1440 and 3840x2160 in the world, a monitor mode change while the game runs (only
-its own menu's resolution change), HDR, HypXRland, a change sent through
-Quiver's SDK, and the `option` verb or `output.resolution` in stereo. At a changed display size the first frames after the start render at native size.
+its own menu's resolution change), HDR, HypXRland, and a change sent through
+Quiver's SDK. At a changed display size the first frames after the start render at native size.
 Quiver's `dlss.sr.scale` tweak drives the option through `[provides."dlss.sr.scale"]` in
 `dist/quiver-options.toml` (`app` and `custom` map to `@keep`). The option is
 `apply = "live"`.
