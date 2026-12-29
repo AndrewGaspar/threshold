@@ -3,6 +3,8 @@ northlight_mod(aberrant SOURCES ${TH_STEREO_SOURCES}
   src/mod.cpp
   src/engine.cpp
   src/pair.cpp
+  src/fg.cpp
+  src/record.cpp
   src/flares.cpp
   src/effects.cpp
   src/closeup.cpp

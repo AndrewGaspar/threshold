@@ -21,13 +21,14 @@
 #include "core/log.h"
 #include "core/present.h"
 #include "game.h"
+#include "record.h"
 
 namespace aberrant {
 namespace {
 
 using namespace th;
 
-std::atomic<bool> g_on{false}, g_hooked{false}, g_ask{false};
+std::atomic<bool> g_on{false}, g_watch{false}, g_hooked{false}, g_ask{false};  // g_watch: the pictures only
 std::mutex g_parts_mu;
 Parts g_parts;
 
@@ -329,6 +330,7 @@ void read_pictures() {
             sum[half] += v, most[half] = std::max(most[half], v);
           }
       s.fence = 0;
+      record_picture({s.pair, s.ms, g_width, kRows, texel, g_pitch, uint32_t(g_format), g_map + size_t(g_pitch) * size_t(i * kRows)});
       picture(s, float(sum[0] / n), float(sum[1] / n), most[0], most[1]);
     }
 }
@@ -431,6 +433,7 @@ void probe_register() {
     const bool on = v == "1" || v == "true" || v == "on";
     std::lock_guard lk(g_parts_mu);
     if (k == "probe") g_on = on;
+    else if (k == "pictures") g_watch = on;
     else if (k == "look") g_ask = true;  // any new value: a window now
     else if (k == "ui_paint") g_parts.ui_paint = on;
     else if (k == "world_videos") g_parts.world_videos = on;
@@ -508,9 +511,11 @@ void probe_eye(const void* self, int eye) {
 }
 
 void probe_present(IDXGISwapChain* sc) {
-  if (!g_on) return;
+  if (!g_on && !g_watch) return;
   read_pictures();
-  if (!request(sc) && !g_missed++) TH_LOG("probe: the picture can't be read");
+  if (request(sc)) return;
+  record_missed();
+  if (!g_missed++) TH_LOG("probe: the picture can't be read");
 }
 
 std::string probe_json() {
@@ -523,7 +528,7 @@ std::string probe_json() {
              (unsigned long long)x.from, (unsigned long long)x.to, x.ms, x.pictures, kStates[x.state]);
     s += b;
   }
-  return s + "]}";
+  return s + "],\"record\":" + record_json() + "}";
 }
 
 }  // namespace aberrant
