@@ -193,9 +193,28 @@ geometry is right and there was no Xid.
 
 # Step 4: the ten-minute session
 
-**Status: main session run; `new` failed once (no depth), and its second try with the repaired build has depth but was cut short (results next). Then `full`, `perf` and `hdr`.** Wait for the GO. The rules at the top hold.
+**Status: main session run; `new` failed once (no depth), its second try had depth but was cut short, and the third passed but for the parts named open below. Then `full`, `perf` and `hdr`.** Wait for the GO. The rules at the top hold.
 `lab/session` drives it, on step3's commands; files go to `build/lab/session`. `pictures.py selftest` checks the two
 picture tests on made-up pictures.
+
+## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
+
+A saved game, back to the menu, a new game, and its whole opening scene into play: 37489 pairs, `missed`, `undrawn` and `effects lost` 0.
+No crash, Xid or `NVRM` line. The pictures and the limiter's log (several lines a second) are not in the repository.
+
+| Part | Result | How |
+|---|---|---|
+| depth | **real**, in play and in the scene: 91 % of the tiles shifted in the corridor | measured |
+| limit, the picture | **works.** A face at 0.5 m: 3 % of the width at most with it on, 10 to 13 % with it off. An extreme close-up at 0.3 m: about 4 % and still settling, against more than 17 % (the end of the search range) | measured, 4 pictures each way; 1.2 s apart, so two of the four pairs show different moments |
+| limit over time | of 581 readings in the scene, away from the switching, 18 were above 3.2 %. After a cut to a close-up the peak was 11 %, down to 3.3 % within 0.35 s | log |
+| in play | 32.5 mm throughout. Abilities 1, 2 and 3 fired without a change of depth; Q, 4 and E did nothing visible | log, pictures |
+| the wall | **the view, not a fault:** with the limit on the texture is nearly alike in both halves, with it off the left half is much smoother. `swap_eyes` was not tried | by eye |
+| near depth in metres | **about right.** The character, whole in the picture: 3.5 m from the shift (at 32.5 and at 100), 3.3 to 3.6 m from its height if that is 1.8 m; `near_m` 3.79, for 5 % of the picture | measured, height assumed |
+| the light one eye sees | open: counted 16 times, not in a picture | |
+| aiming | open: no aiming found on the keys tried | |
+| effect speed, conversations, videos | open | |
+
+In the scene the pair count stood still for about 0.75 s at one cut. Whether the game does that in 2D wasn't checked.
 
 ## Results of `new`, second try (2026-12-29, 09:26:55 to 09:30:49, half side-by-side, 1920x1080, build 0fbdd9c)
 
