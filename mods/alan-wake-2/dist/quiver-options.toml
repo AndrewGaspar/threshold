@@ -1,0 +1,68 @@
+format = 1
+surface = "overlap"
+title = "Overlap"
+help = "Alan Wake II: stereoscopic 3D, in development. So far it can only show one eye at a time."
+
+[match]
+files = ["overlap.ini"]
+
+[file.ini]
+path = "overlap.ini"
+format = "ini"
+owner = "quiver"
+reload = "poll"
+
+[[page]]
+id = "stereo"
+title = "Stereoscopic 3D"
+options = ["stereo.mode", "stereo.separation", "stereo.convergence", "stereo.swap_eyes", "trace.enabled"]
+
+[option."stereo.mode"]
+type = "enum"
+label = "3D mode"
+help = "Renders every frame from one eye's position. Both eyes together aren't available yet."
+values = [
+  { value = "off", label = "Off" },
+  { value = "left", label = "Left eye only" },
+  { value = "right", label = "Right eye only" },
+]
+default = "off"
+apply = "live"
+
+[option."stereo.separation"]
+type = "float"
+label = "Eye separation"
+help = "Offset of each eye from the game camera, in millimetres (32.5 = a 65 mm interocular distance at the game's scale)."
+min = 0
+max = 100
+step = 0.5
+unit = "mm"
+default = 32.5
+apply = "live"
+
+[option."stereo.convergence"]
+type = "float"
+label = "Screen distance"
+help = "Distance of the screen plane in metres: nearer things come out of the screen, farther ones sit behind it."
+min = 0
+max = 50
+step = 0.5
+unit = "m"
+special = [{ value = 0, label = "Parallel" }]
+default = 4.0
+apply = "live"
+
+[option."stereo.swap_eyes"]
+type = "bool"
+label = "Swap eyes"
+help = "Exchange left and right."
+default = false
+apply = "live"
+
+[option."trace.enabled"]
+type = "bool"
+label = "Development log"
+help = "Writes the order of the engine's calls, the camera and the renderer's flags to overlap.log."
+default = false
+apply = "live"
+level = "debug"

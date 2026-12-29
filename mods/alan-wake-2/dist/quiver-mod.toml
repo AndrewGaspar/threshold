@@ -1,0 +1,11 @@
+id = "overlap"
+name = "Overlap"
+version = "0.1.0"
+kind = "mod"
+description = "Stereoscopic 3D for Alan Wake II (in development: one eye at a time)."
+save_compatible = true
+games = ["epic:dc9d2e595d0e4650b35d659f90d41059"]
+
+# The mod is a dxgi.dll proxy in the game folder (it forwards to the system dxgi).
+[launch]
+dll = { dxgi = "n,b" }
