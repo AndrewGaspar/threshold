@@ -11,5 +11,8 @@ namespace th {
 //    to Super Resolution exactly as it does on Windows.
 void dlss_register();
 void dlss_start();
+// The render size changed to one a Super Resolution feature may already exist for: the HUD's upscaler and
+// render size are set from that feature (otherwise its CreateFeature sets them).
+void dlss_reused(unsigned w, unsigned h, unsigned out_w, unsigned out_h);
 
 }  // namespace th
