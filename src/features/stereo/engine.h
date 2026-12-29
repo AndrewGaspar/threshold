@@ -211,6 +211,47 @@ constexpr uintptr_t kRvaRtAsyncBuild = 0x90e540;
 // (rayblaster r8: the ray queue's list never completed, with the async build already off).
 constexpr uintptr_t kRvaD3DRtAsyncUpload = 0x136d20;
 
+// Temporal upscaling (DLSS, "early" path: renderer+0x802922 set) and the depth the later passes read
+// (static; docs/stereo.md "Depth of field"). The graph's "TAA and Upscale Depth" pass (captures
+// {RendererX86*, the jittered view, the main view}, pass data) upscales colour and re-renders
+// gbufferdepth / lineardepth at the output size, moved by minus the jitter, which it takes from the
+// jittered view's projection: [2][0] * 0.5, [2][1] * -0.5. renderFrame (0x11dc50) publishes the same
+// two numbers as g_vPostProcessDejitter for the late path's readers right before it builds the graph
+// (0x11ee20: r, main view, jittered view, ...). An off-axis projection (our convergence) sits in
+// the same [2][0] and is not jitter.
+constexpr uintptr_t kRvaUpscaleDepth = 0x12ff20;
+constexpr char kSigUpscaleDepth[] =
+    "48 8b c4 48 89 48 08 55 56 57 41 54 41 55 41 56 41 57 48 81 ec d0 01 00 00 48 c7 80 80 fe ff ff fe ff ff ff 48 89 "
+    "58 10";
+constexpr uintptr_t kRvaEarlyUpscale = 0x802922;  // u8
+constexpr uintptr_t kRvaBuildGraph = 0x11ee20;
+constexpr char kSigBuildGraph[] =
+    "48 8b c4 55 56 57 41 54 41 55 41 56 41 57 48 8d a8 98 f9 ff ff 48 81 ec 30 07 00 00 48 c7 85 e0 02 00 00 fe ff ff "
+    "ff 48";
+constexpr uintptr_t kRvaDejitterId = 0x12944d8;   // int: the provider's id for g_vPostProcessDejitter
+constexpr uintptr_t kRvaDejitterVal = 0x12944e0;  // float[2]: the engine's copy of the value
+constexpr char kExpSetProviderData[] = "?setProviderData@ConstantValueProviderRegistry@d3d@@SAXHPEBXPEBD@Z";
+constexpr size_t kViewClip20 = kViewM + 0xd0 + 8 * 8;  // rend::View: viewToClip[2][0], double
+
+// The engine's own camera-cut flag for the frame being rendered (static: rend::VectorBlur::makeCameraCut
+// writes it, slot 15 drops the previous camera on it, renderFrame publishes it as g_uCameraCut, `end`
+// clears it).
+constexpr uintptr_t kRvaCameraCut = 0x802923;  // u8
+
+// Cinematics and conversations (static; player control live, re/levels.md "Cinematics and player control"):
+// input::InputManager::isPlayerControlEnabled is false in cinematics; isConversationOn is set by the exe's
+// conversation HUD (exe+0x5fb9c2).
+constexpr wchar_t kInput[] = L"input_rmdwin10_f.dll";
+constexpr char kExpInputInstance[] = "?sm_pInstance@InputManager@input@@0PEAV12@EA";
+constexpr char kExpPlayerControl[] = "?isPlayerControlEnabled@InputManager@input@@QEAA_NXZ";
+constexpr char kSigPlayerControl[] = "80 79 7e 00 74 09 80 79 7d 00 74 03 b0 01 c3";
+constexpr char kExpConversation[] = "?isConversationOn@InputManager@input@@QEAA_NXZ";
+constexpr char kSigConversation[] = "0f b6 41 76 c3";
+
+// The render graph's persisted "lineardepthcopy" (R16_FLOAT, metres, render size; read next frame as
+// previouslineardepth): the left eye's after a pair (eyestate swaps the right eye's list back).
+constexpr uint64_t kHashLinearDepthCopy = 0xca970354dafdca24ull;
+
 // High-res screenshot tiles (slots 25-27 write them): the renderer's own "several renders per
 // update" guards compare them. The graph's Cleanup pass refreshes object previous transforms
 // (Object +0xa0 <- +0x70, renderer+0x134040) and the ambient probe updates (renderer+0x211c80) only

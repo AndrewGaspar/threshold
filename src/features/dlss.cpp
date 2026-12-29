@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <set>
@@ -27,6 +28,7 @@ constexpr wchar_t kD3D[] = L"d3d_rmdwin10_f.dll";
 constexpr int kFeatureSuperSampling = 1;
 constexpr int kFeatureRayReconstruction = 13;
 constexpr uint32_t kFailFeatureNotSupported = 0xBAD00001;
+constexpr unsigned kCreateFlagIsHDR = 1;    // NVSDK_NGX_DLSS_Feature_Flags_IsHDR
 
 using CreateFeature_t = uint32_t(__cdecl*)(void* cmdList, int feature, void* params, void** handle);
 CreateFeature_t o_CreateFeature;
@@ -137,18 +139,47 @@ const char* feature_name(int f) {
   }
 }
 
+// RendererX86's "apply settings" (vtable slot 40): copies the settings and derives the renderer's DLSS flags.
+// m_eDLSSQuality 2 (Super Resolution + Ray Reconstruction) sets its RR flag without asking whether RR works:
+// the ray-tracing denoisers go off for RR to do their work, and once RR's creation fails DLSS moves after
+// post-processing. 1 is the same Super Resolution without any of that (re/dlss.md 1.6). Only the renderer
+// sees the 1: the game's own settings, its menu and renderer.ini keep the 2.
+constexpr uintptr_t kApplySettingsRva = 0x1374b0;
+constexpr size_t kSettingsBytes = 0xb0, kSettingsDlssQuality = 0x58;  // rend::UserRendererSettings
+using ApplySettings_t = void*(__fastcall*)(void* renderer, const void* settings);
+ApplySettings_t o_ApplySettings;
+
+void* __fastcall hk_ApplySettings(void* renderer, const void* settings) {
+  int quality = 0;
+  memcpy(&quality, static_cast<const uint8_t*>(settings) + kSettingsDlssQuality, 4);
+  if (quality != 2 || g_rr.load()) return o_ApplySettings(renderer, settings);
+  alignas(16) uint8_t copy[kSettingsBytes];
+  memcpy(copy, settings, sizeof copy);
+  quality = 1;
+  memcpy(copy + kSettingsDlssQuality, &quality, 4);
+  static std::atomic<bool> said{false};
+  if (!said.exchange(true))
+    TH_LOG("dlss: m_eDLSSQuality 2 (Ray Reconstruction) applied as 1 (Super Resolution): the game's RR is unfinished; "
+           "[dlss] ray_reconstruction=1 allows it");
+  return o_ApplySettings(renderer, copy);
+}
+
 uint32_t __cdecl hk_CreateFeature(void* cmdList, int feature, void* params, void** handle) {
   if (feature == kFeatureRayReconstruction && !g_rr.load()) {
     if (g_rr_refused.fetch_add(1) == 0)
       TH_LOG("dlss: refused Ray Reconstruction feature creation (the game's RR inputs are NULL; "
-             "[dlss] ray_reconstruction=1 allows it): the game falls back to Super Resolution");
+             "[dlss] ray_reconstruction=1 allows it): the game falls back to Super Resolution, but runs it after "
+             "post-processing");
     if (handle) *handle = nullptr;
     return kFailFeatureNotSupported;
   }
   std::string hints = preset_hints(params, feature);
+  int flags = 0;
+  const bool have_flags = g_GetI && params && g_GetI(params, "DLSS.Feature.Create.Flags", &flags) == 1;
   uint32_t r = o_CreateFeature(cmdList, feature, params, handle);
-  TH_LOG("dlss: CreateFeature(%s=%d) = 0x%08x handle %p; preset hints (DLAA UQ Q B P UP): %s", feature_name(feature),
-         feature, r, handle ? *handle : nullptr, hints.c_str());
+  TH_LOG("dlss: CreateFeature(%s=%d) = 0x%08x handle %p; input %s; preset hints (DLAA UQ Q B P UP): %s",
+         feature_name(feature), feature, r, handle ? *handle : nullptr,
+         !have_flags ? "?" : flags & kCreateFlagIsHDR ? "HDR" : "LDR", hints.c_str());
   if (feature == kFeatureSuperSampling && r == 1 && handle && *handle) {
     {
       std::lock_guard lk(g_sr_mu);
@@ -220,6 +251,14 @@ void dlss_start() {
   g_GetUI = (GetUI_t)module_export(kD3D, "NVSDK_NGX_Parameter_GetUI", "dlss");
   g_GetI = (GetI_t)module_export(kD3D, "NVSDK_NGX_Parameter_GetI", "dlss");
   hook_fn(p, (void*)hk_CreateFeature, (void**)&o_CreateFeature, "NVSDK_NGX_D3D12_CreateFeature");
+  const Image renderer = module_image(L"renderer_rmdwin10_f.dll");
+  void* apply = renderer.base ? (void*)renderer.at(kApplySettingsRva) : nullptr;
+  if (apply && sig_match(apply, "48 8b c4 57 48 83 ec 60 0f 10 02 48 89 58 08 48 8b f9 48 89 68 10 4c 89 60 20 4c 89 70 f0 "
+                                "4c 89 78 e8 8b 82 ac 00 00 00 39 81 4c 07 00 00 0f 11 81 a0 06 00 00"))
+    hook_fn(apply, (void*)hk_ApplySettings, (void**)&o_ApplySettings, "RendererX86 apply settings");
+  else
+    TH_LOG("dlss: renderer apply-settings missing or signature mismatch at %p: Ray Reconstruction is refused at its "
+           "creation only", apply);
   // The upscaler for Sight's HUD (docs/dlss.md "HUD metrics"), set at feature creation and release.
   g_m_upscaler = metric_declare("upscaler", QUIVER_TEXT,
       "\"label\":\"Upscaler\",\"short\":\"SR\",\"help\":\"The game's DLSS Super Resolution: its quality mode and the "

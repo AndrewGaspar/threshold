@@ -15,6 +15,7 @@
 #include "core/log.h"
 #include "core/module.h"
 #include "features/dlss.h"
+#include "features/render_size.h"
 #include "features/rsettings.h"
 
 namespace th {
@@ -87,16 +88,15 @@ bool record_save(const Record& r) {
   return write_file(record_path(), b);
 }
 
-// The player's own size for `out`: exact for the output it was chosen at, else the same mode or ratio. Never
-// above the output, but for a size the menu's supersampling offers at the same output (docs/dlss.md).
-Size restored(const Record& r, Size out) {
-  Size s = r.user.ren;
-  if (r.user.out == out && !render_oversized(s.w, s.h, out.w, out.h)) return s;
-  if (!(r.user.out == out))
-    for (int m = kGame + 1; m < int(std::size(kModes)); m++)
-      if (target(m, r.user.out) == s) return target(m, out);
-  if (!(r.user.out == out)) s = {scaled(out.w, double(s.w) / r.user.out.w), scaled(out.h, double(s.h) / r.user.out.h)};
-  return {std::min(s.w, out.w), std::min(s.h, out.h)};
+// The player's own size for `out`: exact for the output it was chosen at, else the same mode or ratio, at most
+// the output. A size that was no choice at its own output (render_size.h) becomes the output's.
+Size restored(const Record& r, Size out, int post_quality) {
+  const Size s = r.user.ren, was = r.user.out;
+  if (!render_size_allowed(s.w, s.h, was.w, was.h, post_quality)) return out;
+  if (was == out) return s;
+  for (int m = kGame + 1; m < int(std::size(kModes)); m++)
+    if (target(m, was) == s) return target(m, out);
+  return {std::min(scaled(out.w, double(s.w) / was.w), out.w), std::min(scaled(out.h, double(s.h) / was.h), out.h)};
 }
 
 // ---- the decision, shared by the launch and the live path ----------------------------------------
@@ -110,7 +110,7 @@ struct Decision {
 // `changed`: the option was changed in the running game. The record is updated here; the caller sets the
 // size and stores the record. `before` is the render size the player had: the current one, unless the
 // engine has just changed it along with the output.
-Decision decide(int mode, bool changed, Pair now, Pair before, Record& r) {
+Decision decide(int mode, bool changed, Pair now, Pair before, int post_quality, Record& r) {
   const bool new_out = r.have && !(r.set.out == now.out);
   // The player's own choice stands where Threshold set another size for the same output.
   const bool own = r.have && before.out == r.set.out && !(before.ren == r.set.ren);
@@ -119,7 +119,7 @@ Decision decide(int mode, bool changed, Pair now, Pair before, Record& r) {
     Decision d;
     if (!own || new_out) {
       if (own) r.user = before;
-      d = {Act::restore, restored(r, now.out), "back on game"};
+      d = {Act::restore, restored(r, now.out, post_quality), "back on game"};
     }
     r = Record{};
     return d;
@@ -136,7 +136,7 @@ Decision decide(int mode, bool changed, Pair now, Pair before, Record& r) {
 // ---- live ----------------------------------------------------------------------------------------
 constexpr wchar_t kCoregame[] = L"coregame_rmdwin10_f.dll";
 // rend::UserRendererSettings, 0xb0 bytes (re/dlss.md 5).
-constexpr size_t kSettingsBytes = 0xb0, kDlssQuality = 0x58, kOutput = 0x70, kRender = 0x78;
+constexpr size_t kSettingsBytes = 0xb0, kDlssQuality = 0x58, kPostQuality = 0x68, kOutput = 0x70, kRender = 0x78;
 struct alignas(16) Settings {
   uint8_t b[0x100] = {};  // more than the engine copies
   int i(size_t off) const { int v; memcpy(&v, b + off, 4); return v; }
@@ -243,7 +243,7 @@ void tick(void* win) {
   }
   const Record was = l.rec;
   const Pair before = l.seen.out == now.out ? now : l.seen;
-  const Decision d = decide(mode, l.pending_change && !(was.have && was.mode == mode), now, before, l.rec);
+  const Decision d = decide(mode, l.pending_change && !(was.have && was.mode == mode), now, before, s.i(kPostQuality), l.rec);
   l.pending_change = false;
   l.seen = now;
   if (l.rec.have && !record_save(l.rec))  // before the change, so a crash can't lose the player's size
@@ -353,7 +353,9 @@ void render_scale_early(std::string& json) {
   read_file(record_path(), g_early_was);
   g_early_touched = true;
   const Pair user = r.user;
-  const Decision d = decide(mode, false, now, now, r);
+  int post = -1;
+  json_get_int(json, "m_ePostProcessQuality", post);
+  const Decision d = decide(mode, false, now, now, post, r);
   if (r.have && (d.act != Act::none || !(r.user == user)) && !record_save(r))
     rsettings_note("render_scale: can't write threshold-render-scale.ini: going back to game won't restore the earlier size");
   if (!r.have) DeleteFileW(record_path().c_str());

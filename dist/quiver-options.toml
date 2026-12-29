@@ -20,7 +20,7 @@ options = ["game.skip_intro", "dlss.render_scale", "dlss.legacy_model"]
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.hyprland_tag", "stereo.separation", "stereo.convergence", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.output", "stereo.hyprland_tag", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes"]
 
 [[page.group]]
 title = "HUD in 3D"
@@ -256,6 +256,18 @@ step = 0.5
 unit = "m"
 special = [{ value = 0, label = "Parallel" }]
 default = 4.0
+apply = "live"
+
+[option."stereo.max_crossed"]
+type = "float"
+label = "Close-up limit"
+help = "How far close-ups may come out of the screen, as a percentage of its width. When a cutscene or conversation goes nearer, the whole picture gets less depth until it fits."
+min = 0
+max = 10
+step = 0.5
+unit = "%"
+special = [{ value = 0, label = "Off" }]
+default = 3.0
 apply = "live"
 
 [option."stereo.swap_eyes"]

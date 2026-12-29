@@ -715,6 +715,102 @@ off, 2x, 4x, off, 2x, 4x; spin ~3.5 px/ms):
   ~130 rendered fps shows ~250 / ~490 presents/s.
 - Absolute fps are this RTX 5090 at 1280x720 render per eye with RT off; not a laptop figure.
 
+## Cutscenes: depth-of-field edges and close-ups (2026-12-29)
+
+### The blur's cutout, shifted the other way in each eye (fixed, `depth_dejitter`)
+
+Reported on the Odyssey 3D: in conversations the sharp area around a character is off to one side, the
+other way in each eye.
+
+- **Cause** (static, then live). With frame generation, convergence is an off-axis term in each eye's
+  projection, `viewToClip[2][0]`. The engine reads its *jitter* back out of that same element when it
+  re-renders depth at the output size ("TAA and Upscale Depth", renderer+0x12ff20) and for
+  `g_vPostProcessDejitter` (renderer+0x11dc50). So depth lands beside the colour by the convergence
+  shift, `separation * m00 / convergence / 2` of the width per eye. It grows with zoom, not nearness.
+- **Measured on the user's shots** (one eye each, 3840 wide, by hand): sharp strips of about 48 to 51 px,
+  in live and paused frames alike; the formula gives 49.
+- **Measured in the lab** (laptop, Photo Mode, DLSS SR 1280x720 to 1920x1080, hsbs, m00 2.82, focus on Jesse).
+  The strip where fault and fix differ beside the head was 49 px at convergence 1 (predicted 44 plus the blur's
+  edge) and 17 px at 4 (predicted 11), in 960-wide eye pixels. Mean |diff| around the head to the same eye
+  rendered with no convergence, moved into place (repeat captures: 0.85):
+
+  | | left, conv 1 | right, conv 1 | left, conv 4 | right, conv 4 |
+  |---|---|---|---|---|
+  | before | 1.234 | 1.214 | 0.986 | 1.020 |
+  | after | 0.914 | 0.888 | 0.896 | 0.858 |
+
+- **Fix**: both readers get the element without the eye's convergence term. `stereo status` has
+  `dejitter` (`passes`: depth upscales corrected; `odd`: not the expected view, left alone).
+- **Only the early DLSS path shows it** (renderer+0x802922 set, `dejitter.early` 1). With
+  `m_eDLSSQuality` 2 at start-up the refused Ray Reconstruction feature clears that flag, DLSS runs after post
+  processing, and the same captures showed no fault, with or without the fix.
+- Frame generation itself is not involved: rendered frames had the same fault with `fg.active` 0.
+  Generated frames can't be captured and were not looked at.
+- Vector blur reads the same depth (static), so the same fix applies; not measured. Bloom reads colour only.
+- Without DLSS, convergence is now the image shift even with `[fg]` on (nothing to generate from there); the
+  game's TAA takes its jitter from the projection too (static). Live: shift [-12, 12], image looks right.
+
+### The close-up limit (`max_crossed`, `comfort.h`)
+
+A surface at depth z has a disparity between the eyes of `separation * m00 * (1/z - 1/convergence)` of the image
+width. Cutscene cameras are telephoto (m00 3.1 in the Ahti conversation, 5.9 in the close-up of Jesse's eyes,
+against 1.57 in play; session log), so at 32.5 mm the close-up is about 36 % (computed, with a depth of
+0.47 m estimated from the picture) and a face at 1 m in the conversation 7.7 % (computed).
+
+- **What it does**: when the nearest 5 % of the image would exceed the limit, the separation of the whole
+  image is lowered until it fits. The screen plane stays where it is.
+- **Near depth**: 18 rows x 60 samples of the left eye's linear depth, read back without waiting (2 frames
+  old in the lab). Read every 100 ms (dev: `near_poll_ms`), and every frame while a cinematic's new shot has no reading.
+- **Cinematics and conversations: quick.** Known by `input::InputManager`: no player control (live: off through the
+  opening cinematic, on in play, re/levels.md) or `isConversationOn` (static: set by the exe's conversation HUD,
+  exe+0x5fb9c2; live: in a hub conversation control is off from the start and it is on once the choices show).
+  Control stayed on through the pause menu, the map, aiming, shooting, throwing, dashing and jumping (live, no enemies). On a cut (the engine's flag renderer+0x802923, or a jump of the camera or
+  zoom beyond what a slow frame explains) the separation starts from the depth last measured for a similar shot
+  (camera within 0.5 m, 15 degrees and 10 % of zoom; the last 8 shots), else from what a surface at 0.8 m allows,
+  and eases (0.12 s) to the first measurement. Only a cut the engine did not report raises its flag; the
+  measurement never does, so history is reset once per cut. No measurement in 6 frames: back to the user's
+  separation. Later changes ease: down 0.1 s, up 0.5 s after 0.4 s with room for it.
+- **Play: slow, only for what stays, and 2.5 times the limit** (7.5 %). At 3 % every aim counted: her back is at 0.86 to
+  0.92 m with m00 1.86, 5.4 % (live, r42 and r45), and the depth of the picture went to 18 mm and back with each one.
+  The limit must be exceeded without a break for 0.5 s; then the
+  separation eases down (0.5 s) to what that whole half second allows. It comes back (1.5 s) after 5 s with 15 % of
+  room. No guess, no step and no reset; an engine cut starts again from the user's separation. So a near thing
+  can exceed the limit for a moment.
+- **Offline simulation** (`tools/stereo-comfort-sim.cpp`; not the game): objects at 0.5 m for 0.1-0.3 s leave 32.5 mm
+  untouched; a 0.8-1.2 m sway settles at one value.
+- **Everything follows it in the same frame**: both eyes, convergence, markers, crosshair, outline, and
+  frame generation through the cameras. While it eases, motion vectors hold the real change.
+- **Default 3 %.** Shibata, Kim, Hoffman and Banks, "The zone of comfort" (Journal of Vision 11(8):11, 2011)
+  put the comfortable limit at 2-3 % of the screen width in front of the screen and 1-2 % behind, and
+  Mendiburu gives a 3 % rule; both as cited in Terzic and Hansard's review (arXiv 1703.04574, section 4.3). The papers
+  themselves were not read. Walking around the lobby and brushing past things reached 2.45 % (live, 60 polls), so 3 %
+  leaves that alone and 2 % would not.
+
+Measured before the split into play and cinematics (45ec36c):
+
+| lab, laptop | without | limit 3 | limit 2 |
+|---|---|---|---|
+| Photo Mode close-up of Jesse's head (0.83 m, m00 4.0): status | 12.4 % | 2.99 % (7.8 mm) | 1.99 % (5.2 mm) |
+| the same, matched between the captured eyes | 9.9 to 11.6 % | 2.4 to 2.8 % | 1.6 to 1.9 % |
+| opening cinematic, one sample (0.58 m, m00 2.2): status | 10.5 % | 2.94 % (9.1 mm) | |
+
+After the split (live, laptop, hsbs with 2x frame generation):
+
+- Conversation with a hub employee, 12 cuts (r42, play limit still 3 %): separation 4.6 to 32.5 mm, at most 3.4 % where the
+  unlimited value reached 20.9 %, no extra history reset; a shot that came back started at its remembered value.
+- Play with 5 teleports, 199 s (r48, final code): 30.5 to 32.5 mm, no extra reset, no failed depth reading, no stall
+  once in the world.
+- Aiming and throwing for 45 s (r46): 32.5 mm throughout. A cluttered room for 90 s: 22.8 to 32.5 mm.
+- Frame time under the GPU lock (r44, DLAA, about 40 fps): 24.73 ms without the limit, 24.72 with it, 24.76 reading every
+  frame. No measurable cost.
+- `dlss.render_scale` changed live between performance and quality (r42): both eyes' DLSS and frame generation
+  features were made again without failures and the limit went on.
+
+Not checked: the Ahti scene itself, the Odyssey 3D, a fight with enemies, and how the first two frames after a cut look
+in 3D. Run r44 ended by itself with exit code 1, 1 to 2 s after a live change of `max_crossed` and `near_poll_ms`;
+cause unknown, not seen again in 444 such changes (r45). The limit does not cover things *behind* the
+screen: at m00 5.9 the far background is 4.8 % behind at full separation (computed).
+
 ## Options (`[stereo]`, Quiver page "Stereoscopic 3D")
 
 | key | default | |
@@ -723,7 +819,10 @@ off, 2x, 4x, off, 2x, 4x; spin ~3.5 px/ms):
 | `output` | auto | full, sbs, hsbs, none, auto. Start-up (sizes the swapchain) |
 | `separation` | 32.5 | mm per eye. Live |
 | `convergence` | 4 | screen plane in m, 0 = parallel. Live |
+| `max_crossed` | 3 | the close-up limit: most crossed disparity, % of the image width; 0 = off. Live |
 | `swap_eyes` | 0 | live |
+| dev: `near_poll_ms` | 100 | time between depth readings, 0 = every frame. Live |
+| dev: `depth_dejitter` | 1 | output-size depth without the convergence term (0 = the shifted depth-of-field edges). Live |
 | `hyprland_tag` | 1 | tag the window `stereo-sbs` / `stereo-hsbs` over Hyprland's IPC |
 | `per_eye` | 1 | per-eye temporal state (0 = shared, for comparison) |
 | `dlss_per_eye` | 1 | a DLSS feature per eye |
@@ -740,7 +839,7 @@ off, 2x, 4x, off, 2x, 4x; spin ~3.5 px/ms):
 | `ui_reticle` | 1 | the crosshair at the depth the aim ray (the screen centre) first meets; 0 = screen plane. Live |
 | `ui_pause` | 1 | the pause menu's background per eye. Live (from the next pause) |
 | `hdr_hud_wide` (dev) | 1 | start-up: HDR UI target allocated 2W so the HUD reaches both eyes (r3, r15, r18) |
-| dev: `rand_replay`, `convergence_shift`, `test_pan` | 1, 1, 0 | rand replay; image-shift convergence in sbs (0 = projection; with frame generation always the projection); synthetic yaw °/update |
+| dev: `rand_replay`, `convergence_shift`, `test_pan` | 1, 1, 0 | rand replay; image-shift convergence in sbs (0 = projection; with frame generation and DLSS always the projection); synthetic yaw °/update |
 
 `output = auto` (start-up): on a HypXRland stereo display `sbs` if the larger-swapchain Proton is in
 use (`PROTON_ENABLE_WAYLAND=1` and `WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN=1`), else `hsbs`; elsewhere
