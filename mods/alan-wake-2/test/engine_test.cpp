@@ -7,6 +7,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "MinHook.h"
@@ -30,8 +31,10 @@ static std::vector<uint8_t> block(0xa9498), pool_mem(0x40), entries(kEntrySize *
 static uint8_t* pool_ptr = pool_mem.data();
 static Pooled tex[4];
 static void* bound;
+static D3d depth_tex;
+static int depth_bound;
 static Box view, clip;
-static int wrong_context, ui_on[4], released;
+static int wrong_context, released;
 static void check_context(void* c) { wrong_context += c != block.data() + kTlsContext; }
 
 // Code of our own behind the first bytes of the game's functions, so that the real MinHook decides:
@@ -58,6 +61,7 @@ static void make_code() {
 static void f_bind(void* t, int) {
   CHECK(field<int>(t, 0) == 1);
   bound = field<void*>(t, kTargetsTextures);
+  depth_bound += field<void*>(t, kTargetsDepth) == &depth_tex;
   auto* d = static_cast<D3d*>(bound);
   view = clip = {0, 0, d->w, d->h};
 }
@@ -80,9 +84,22 @@ static void f_release(void*, void* t) {
   CHECK(entry(i)[kEntryUsed]);
   entry(i)[kEntryUsed] = 0, released++;
 }
-static void f_ui(void*, void* colour, void*, char) { for (int i = 0; i < 4; i++) ui_on[i] += colour == &tex[i].own; }
+// What was drawn on which picture: '1' and '2' shapes under and over the UI, 'u' the UI.
+static std::string on[4];
+static uint8_t no_text;
+static int text_added;
+static void* const shape_engine = &no_text;
+static void note_on(void* t, char c) { for (int i = 0; i < 4; i++) if (t == &tex[i].own) on[i] += c; }
+static void f_shapes(void* e, int when) {
+  CHECK(e == shape_engine);
+  note_on(bound, char('0' + when));
+  if (when == 1) CHECK((view == Box{0, 0, 1920, 1080}));
+  if (when == 2 && !no_text) text_added++;
+}
+static void f_ui(void*, void* colour, void*, char) { note_on(colour, 'u'); bound = nullptr, view = {}; }
 
 static void (*ui_detour)(void*, void*, void*, char);
+static void (*shapes_detour)(void*, int);
 
 namespace overlap {
 const Build& build() { static Build b{0, 0, "", true}; return b; }
@@ -98,10 +115,11 @@ void* function(uintptr_t r) {
   return nullptr;
 }
 bool install(uintptr_t r, void* detour, void** original) {
+  if (r == rva::kDrawShapes) return shapes_detour = (decltype(shapes_detour))detour, *original = (void*)f_shapes, true;
   if (r == rva::kUiCompose) return ui_detour = (decltype(ui_detour))detour, *original = (void*)f_ui, true;
   return r == rva::kSetRect && th::hook_fn(c_rect, detour, original, "set rectangle");
 }
-template <> uint8_t* global_at<uint8_t>(uintptr_t r) { return r == rva::kEndViewportReturn ? c_end + 16 : nullptr; }
+template <> uint8_t* global_at<uint8_t>(uintptr_t r) { return r == rva::kEndViewportReturn ? c_end + 16 : r == rva::kNoShapeText ? &no_text : nullptr; }
 template <> uint8_t** global_at<uint8_t*>(uintptr_t) { return &pool_ptr; }
 }  // namespace overlap
 namespace th {
@@ -136,10 +154,35 @@ int main() {
   Picture p;
   const PictureEngine e = picture_engine(ri.data(), Output::hsbs);
   for (int eye : {-1, 1}) *e.picture = &tex[eye > 0], p.keep(e, eye);
+  // The HUD call as the game makes it: shapes under the UI, the UI (which leaves other targets), shapes over it.
+  auto bind_shown = [] {
+    alignas(16) uint8_t t[kTargetsSize] = {};
+    *reinterpret_cast<int*>(t) = 1, *reinterpret_cast<void**>(t + kTargetsTextures) = &tex[1].own;
+    f_bind(t, 0);
+  };
+  auto hud = [&](bool with_ui) {
+    for (auto& s : on) s.clear();
+    text_added = depth_bound = 0;
+    const float r[6] = {0, 0, 1920, 1080, 0, 1};
+    memcpy(block.data() + kTlsContext + kContextRect, r, sizeof r);
+    as_game([&] {
+      bind_shown(), shapes_detour(shape_engine, 1);
+      if (with_ui) ui_detour(nullptr, &tex[1].own, &depth_tex, 0), bind_shown();
+      shapes_detour(shape_engine, 2);
+      return 0;
+    });
+  };
   picture_ui_also(p.other(e));
-  ui_detour(nullptr, &tex[1].own, nullptr, 0);
+  hud(true);
+  CHECK(on[1] == "1u2" && on[0] == "1u2" && on[2].empty() && text_added == 1 && !no_text && depth_bound == 2);
+  picture_ui_also(p.other(e));
+  hud(false);
+  CHECK(on[1] == "12" && on[0] == "12");
+  as_game([] { return shapes_detour(shape_engine, 0), 0; });  // the world's: each render draws its own
+  CHECK(on[0].size() + on[1].size() == 5);
   picture_ui_also(nullptr);
-  CHECK(ui_on[0] == 1 && ui_on[1] == 1 && ui_on[2] == 0);
+  hud(true);  // one render: nothing twice
+  CHECK(on[1] == "1u2" && on[0].empty() && text_added == 1);
   CHECK(as_game([&] { return p.compose(e, Output::hsbs); }));
   CHECK(*e.picture == &tex[2] && drawn.size() == 2 && !wrong_context);
   for (int half = 0; half < 2 && half < int(drawn.size()); half++) {

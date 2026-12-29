@@ -519,14 +519,18 @@ With launch D that makes two clean runs of this Proton build on **ntsync** (`/de
 - Not seen: a conversation with the game's own close-up cameras; whether effects play too fast.
 - The laptop's connection held. Fetching a picture through Quiver took up to 30 s at times (0.7 s on rayblaster itself), so only 2 pictures of pass 3.
 
-## Can one half be black at a cut? 2026-12-29 [saved pictures, static; not decided]
+## One black half at a fade: Overlap has the fault too, 2026-12-29 [static; not seen in the game]
 
-CONTROL Resonant showed it: at the cut from its opening scene to play the left half is black for up to a second while the right one shows the room (`mods/resonant/LAB.md` on `wip/aberrant`).
+CONTROL Resonant showed it: at the cut from its opening scene to play one half is black for up to a second while the other shows the room. Its cause (found in the game by the Aberrant work): fades are shapes queued once per update, and only one eye's render draws them.
 
-- **Pictures**: of 553 saved ones, 290 with two halves or dark, none has one black half; the largest difference in brightness is about 15 %. Eight were taken within about 0.6 s after a cut from a video to the scene: right in both. But pictures are at least 0.5 s apart, and no cut from the scene to play was caught in the act. The logs can't show it.
-- **Code**: an update with one render (menu, video, loading) goes into both halves, so its black is in both. The interface is painted once and laid over both pictures by a call that uses nothing up, and the only full-screen fade the exe names is the interface's (`nl_hud_fade`). A black drawn that way is in both halves.
-- **What is left**: a black that comes from the effect engine's command lists. At f they are repeated for the second render; **at e they are in the right half only**, so there the right half would be black and the left not. And anything else a render uses up that the reading missed.
-- So: not seen, unlikely at the shipped stage f, not excluded. To decide it, `slot strips NAME SECONDS` records 8 lines of every presented frame for up to 30 s and `lab/halves` names each frame with one black half [offline tests only]. Launch G.
+**Here the outcome is the same, by another way.** Each update the game works out its fade colour (0x1f0a3b0) and, unless it is fully clear, queues a rectangle over the whole picture with "over the UI" as its time (0x1f0ab90). The HUD call (0x223aa00) draws the queue (0x2208f70) under and over the UI. The queue isn't used up: the end of the frame empties it, once, after both eyes.
+But the HUD call runs once and draws on the shown eye's picture; up to 0.1.6 we repeated only the UI on the other one. So **in 0.1.6 every fade to or from black, and every other shape under or over the UI, is in the left half only**; the right shows the room. The black half is the correct one. Updates with one render (menus, videos, loading) are right.
+
+- An earlier version of this section called it unlikely, because the UI's own fade reaches both halves. That missed this second fade.
+- None of the 290 saved pictures with two halves shows it. They are at least 0.5 s apart, and no cut from the scene to play was caught.
+- **Fix in 0.1.7**: the shapes are drawn on the other eye's picture as well, in the same order (under, UI, over). `test/engine_test.cpp` fails without it. Not run in the game; launch G checks it.
+- `slot strips NAME SECONDS` records 8 lines of every presented frame for up to 30 s and `lab/halves` names each frame with one black half [offline tests only].
+- Not covered: the HUD call also runs a list of registered drawers once (0x21c1b90, `RI+0x1c0`), which look like the video pictures [inference].
 
 ## The next launches, planned 2026-12-29 [not run]
 
@@ -608,7 +612,7 @@ HDR pictures through our composition haven't been looked at in an HDR display.
 
 ### G. A black half at cuts, a fight, a close-up conversation
 
-One launch, 1080p60, instance `overlap-long`'s settings, the build with the strip recorder (LAB only; its picture code is that of 3812be8). 30 to 40 minutes. The order puts the surest first.
+One launch, 1080p60, instance `overlap-long`'s settings, the build with the fade's fix (0.1.7) and the strip recorder. If time allows, the first row once with 3812be8 before it: it should show the fault, or the row proves nothing. 30 to 40 minutes. The order puts the surest first.
 
 | Part | Do | Pass |
 |---|---|---|

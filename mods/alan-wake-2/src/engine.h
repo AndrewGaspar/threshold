@@ -31,8 +31,9 @@ constexpr uintptr_t kPresent = 0x204b4e0;  // (d3d swapchain object*)
 constexpr uintptr_t kStorePrevious = 0x222a9d0;  // (render objects*): end of the graph, current transforms -> previous
 constexpr uintptr_t kJoinJob = 0x2454100;        // (job system*, job handle*): called, not hooked
 constexpr uintptr_t kRollCamera = 0x21befc0;     // (rend::View*): previous camera = current; called, not hooked
-// For both eyes in one picture (STEP3.md, "Both eyes in one picture"). The first two are hooked.
+// For both eyes in one picture (STEP3.md, "Both eyes in one picture"). The UI's and the rectangle's are hooked.
 constexpr uintptr_t kUiCompose = 0x24be580;    // ui::UIRenderer slot 3 (self, d3d texture*, unused, hdr): UI over the picture
+constexpr uintptr_t kDrawShapes = 0x2208f70;   // (shape engine*, int when): draws the update's queued shapes of 0 the world, 1 under, 2 over the UI. Hooked
 constexpr uintptr_t kViewport = 0x20404b0;     // (context*, x, y, w, h, near, far)
 constexpr uintptr_t kSetRect = 0x2040900;      // (context*, D3D12 viewport*): where every viewport ends up, kViewport by a jump
 constexpr uintptr_t kEndViewportReturn = 0x2239c0e;  // after the end's call of kViewport (code, in kEnd)
@@ -65,6 +66,7 @@ constexpr uintptr_t kOutputW = 0x3ae46b8, kOutputH = 0x3ae46bc;  // i32
 // Globals the two-eye render uses (STEP3.md)
 constexpr uintptr_t kHistoryReset = 0x3b6f3cb;  // u8: this render resets DLSS and its like, then clears it
 constexpr uintptr_t kModeChanged = 0x3b6f7e7;   // u8: anti-aliasing mode or size changed; the render uses it up
+constexpr uintptr_t kNoShapeText = 0x38a4932;   // u8: 1 = kDrawShapes adds no debug text of its own
 constexpr uintptr_t kKeptTextures = 0x3ae3a70;  // {pointer, u32 count, u32 capacity}
 constexpr uintptr_t kJobSystem = 0x392f370;     // pointer
 constexpr uintptr_t kLodJob = 0x38a6fb8;        // job handle
@@ -103,10 +105,11 @@ constexpr size_t kTimelineCameras = 0x10, kTimelineIndex = 0x20;
 // The texture pool: an SRW lock with owner thread and depth, then the list.
 constexpr size_t kPoolLock = 8, kPoolOwner = 0x10, kPoolDepth = 0x14, kPoolList = 0x18, kPoolCount = 0x20;
 constexpr size_t kEntrySize = 0x68, kEntryDesc = 8, kDescSize = 0x30, kEntryUsed = 0x38;
-// What kBindTargets takes: a count, then the d3d textures.
-constexpr size_t kTargetsSize = 0x118, kTargetsTextures = 0xc8;
+// What kBindTargets takes: a count, then the d3d textures, and the depth.
+constexpr size_t kTargetsSize = 0x118, kTargetsTextures = 0xc8, kTargetsDepth = 0x108;
 // The renderer's thread-local block: the exe's TLS slot 0. The device context is inside it.
 constexpr size_t kTlsReady = 0x70, kTlsContext = 0x467f0;
+constexpr size_t kContextRect = 0xa84;  // float x, y, w, h, near, far: the viewport
 
 // rend::GfxGraphEngine: lists {pointer, u32 count, u32 capacity} of commands. All of them; those that draw into a
 // render pass; particle draws. The declaration empties the first, the recording the other two.

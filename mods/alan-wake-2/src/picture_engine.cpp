@@ -16,6 +16,7 @@ namespace {
 using namespace th::stereo_common;
 
 void (*o_ui)(void* self, void* colour, void* depth, char hdr);
+void (*o_shapes)(void* engine, int when);
 void (*g_viewport)(void* ctx, int x, int y, int w, int h, float zn, float zf);
 void (*o_rect)(void* ctx, const float* rect);  // x, y, w, h, near, far
 void (*g_scissor)(void* ctx, int left, int top, int right, int bottom);
@@ -27,6 +28,9 @@ bool g_ready = false;
 
 // The renderer's thread only.
 Texture* g_also = nullptr;
+void* g_under = nullptr;  // the shape engine, while its shapes under the UI are missing on the other picture
+void* g_depth = nullptr;  // what the HUD call binds with the picture
+float g_under_rect[6];
 DWORD g_wide_end = 0;
 
 void* d3d_of(Texture* t) { return *static_cast<void**>(t); }
@@ -81,10 +85,50 @@ void draw_half(void* copy_program, Output layout, Texture* into, int half, Textu
   g_copy(copy_program, source, nullptr, nullptr, field<int>(source, 0), field<int>(source, 4));
 }
 
+void bind_also() {
+  alignas(16) uint8_t targets[kTargetsSize] = {};
+  *reinterpret_cast<int*>(targets) = 1;
+  *reinterpret_cast<void**>(targets + kTargetsTextures) = d3d_of(g_also);
+  *reinterpret_cast<void**>(targets + kTargetsDepth) = g_depth;
+  g_bind(targets, 0);  // and the whole picture as viewport
+}
+
+void shapes_under() {
+  if (!g_under) return;
+  bind_also();
+  const float* r = g_under_rect;
+  g_viewport(context(), int(r[0]), int(r[1]), int(r[2]), int(r[3]), r[4], r[5]);
+  o_shapes(g_under, 1);
+  g_under = nullptr;
+}
+
+// The HUD call draws the shapes the update queued, once under and once over the UI, on the shown eye's picture only.
+// The game's fade to and from black is one over the UI (0x1f0ab90). The queues are emptied by the end of the frame, so
+// a second draw finds the same shapes.
+void shapes_hook(void* engine, int when) {
+  void* ctx = when == 1 && g_also ? context() : nullptr;
+  if (ctx) memcpy(g_under_rect, static_cast<uint8_t*>(ctx) + kContextRect, sizeof g_under_rect);
+  o_shapes(engine, when);
+  if (!g_also) return;
+  if (ctx) g_under = engine;  // its turn on the other picture comes just before the UI's
+  if (when != 2) return;
+  shapes_under();  // no UI was there
+  bind_also();
+  uint8_t* no_text = global_at<uint8_t>(rva::kNoShapeText);
+  const uint8_t was = *no_text;
+  *no_text = 1;  // the first draw has queued it
+  o_shapes(engine, 2);
+  *no_text = was;
+  // Nothing more is drawn before the end of the frame, which binds its own targets.
+}
+
 void ui_hook(void* self, void* colour, void* depth, char hdr) {
   o_ui(self, colour, depth, hdr);
+  if (!g_also) return;
+  g_depth = depth;
+  shapes_under();
   // It only composites: the views were painted before, once (slot 2).
-  if (g_also) o_ui(self, d3d_of(g_also), depth, hdr);
+  o_ui(self, d3d_of(g_also), depth, hdr);
 }
 
 // Every viewport passes here. "Set viewport" gets here by a jump, so the return address is its caller's: the end of
@@ -116,6 +160,7 @@ bool picture_prepare() {
   std::call_once(once, [] {
     g_ready = find(rva::kScissor, g_scissor) && find(rva::kBindTargets, g_bind) && find(rva::kCopy, g_copy) &&
               find(rva::kPoolGet, g_get) && find(rva::kPoolRelease, g_release) && find(rva::kViewport, g_viewport) &&
+              install(rva::kDrawShapes, reinterpret_cast<void*>(shapes_hook), reinterpret_cast<void**>(&o_shapes)) &&
               install(rva::kUiCompose, reinterpret_cast<void*>(ui_hook), reinterpret_cast<void**>(&o_ui));
     TH_LOG("overlap: both eyes in one picture: %s", g_ready ? "ready" : "not possible with this game");
   });
@@ -172,7 +217,7 @@ PictureEngine picture_engine(void* ri, Output layout) {
   return e;
 }
 
-void picture_ui_also(Texture* t) { g_also = t; }
+void picture_ui_also(Texture* t) { g_also = t, g_under = nullptr, g_depth = nullptr; }
 void picture_wide_end(bool on) { g_wide_end = on ? GetCurrentThreadId() : 0; }
 
 }  // namespace overlap

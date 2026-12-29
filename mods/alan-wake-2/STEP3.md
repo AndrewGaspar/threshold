@@ -153,8 +153,8 @@ Works in the game with hsbs (r17, [LAB.md](LAB.md)); sbs hasn't run. `src/pictur
 
 - Each world render leaves its finished picture at `RI+0x448` (0x223bf80), a texture of the pool at 0x38a6f90, and gives it back at once. The next render would get the same one. So the pool's in-use byte is set after each render, under
   the pool's lock, and cleared by its own release (0x22271d0) after the end of the frame.
-- **HUD in both eyes.** The HUD call paints the UI's views once (`ui::UIRenderer` slot 2, 0x24bee40, which empties a queue) and then lays them over the picture (slot 3, 0x24be580, "composeSceneAndUI", which uses nothing up). Only slot 3
-  runs a second time, on the other eye's picture. The UI has no depth of its own: it sits at the plane of the screen.
+- **HUD in both eyes.** The HUD call paints the UI's views once (`ui::UIRenderer` slot 2, 0x24bee40, which empties a queue) and then lays them over the picture (slot 3, 0x24be580, "composeSceneAndUI", which uses nothing up). Slot 3
+  runs a second time, on the other eye's picture. So do, since 0.1.7, the update's queued shapes under and over the UI (0x2208f70), among them the game's fade to black (LAB.md, "One black half at a fade"). The UI has no depth of its own: it sits at the plane of the screen.
 - Before the end call (0x2239730) both pictures are drawn into the halves of a third pool texture with the engine's own copy (0x2367e50, copy.rfx). That one becomes `RI+0x448`, and the engine's end treats it as usual, HDR and gamma included.
 - **hsbs**: the third texture has the normal width. **sbs**: twice that; the back buffer is made twice as wide at the start, and the end's one viewport is widened with it. The game keeps seeing its own width.
 - An update with one render, a menu or a video goes into both halves. With sbs that holds for the whole run, also with 3D off.

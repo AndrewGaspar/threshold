@@ -48,6 +48,9 @@ constexpr Sig kSigs[] = {
      "40 53 48 83 ec 20 48 8b d9 e8 ?? ?? ?? ?? c5 f8 10 43 10 c5 f8 11 83 40 04 00 00"},
     {rva::kUiCompose, "UI over the picture",
      "48 8b c4 48 89 58 08 44 88 48 20 48 89 50 10 55 56 57 41 54 41 55 41 56"},
+    {rva::kDrawShapes, "draw queued shapes",
+     "48 8b c4 89 50 10 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 b8 fc ff ff 48 81 ec 08 04 00 00 "
+     "c5 f8 29 70 a8 c5 f8 29 78 98 44 8b ea 48 8b f1"},
     {rva::kViewport, "set viewport",
      "c5 f8 57 c0 c5 fa 2a c2 c5 f0 57 c9 c4 c1 72 2a c8 c5 fa 11 81 84 0a 00 00"},
     {rva::kSetRect, "set viewport rectangle",

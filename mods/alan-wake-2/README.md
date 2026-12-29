@@ -1,6 +1,6 @@
 # Overlap: stereoscopic 3D for Alan Wake II
 
-First test version (0.1.6), for the Epic version of the game (build 1.2.11; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
+First test version (0.1.7), for the Epic version of the game (build 1.2.11; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
 
 ## Before the first start
 
