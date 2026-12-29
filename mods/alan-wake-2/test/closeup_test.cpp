@@ -118,6 +118,15 @@ int main() {
   CHECK(steps == 1 && s < 32.5);
   s = run(80, o);
   CHECK(steps == 1 && std::fabs(percent(s, 0.5) - 3) < 0.1);
+  // The engine's cut flag up on every other update while the shot comes nearer: no more than the first is a step.
+  near_z = 1.5f, run(120, o), steps = 0;
+  for (int i = 0; i < 40; i++) near_z *= 0.97f, s = run(2, o, true);
+  CHECK(steps <= 1);
+  s = run(60, o);
+  CHECK(std::fabs(percent(s, near_z) - 3) < 0.1);
+  run(40, o), near_z = 0.5f;
+  s = run(120, o);
+  CHECK(std::fabs(percent(s, 0.5) - 3) < 0.1);
   // Off: untouched, and nothing is read back.
   Options none = o;
   none.max_crossed = 0;

@@ -43,6 +43,18 @@ std::atomic<uint32_t> g_read{0}, g_missed{0}, g_limited{0}, g_steps{0}, g_cuts{0
 std::atomic<double> g_near{0}, g_mm{0}, g_asked{0};
 std::atomic<const char*> g_miss_why{""};
 
+// In some cutscenes the engine's cut flag is up on every other update for seconds, with 3D off too [live, overlap-sync r1].
+// Each would throw the shot's depth reading away and restart our history. Only the first of such a series is a
+// cut; a camera that jumps meanwhile is one by the limiter's own test.
+constexpr double kCutGap = 0.25;  // s without the flag before it counts again
+bool new_cut(bool flag, double dt) {
+  static double since = 1e9;
+  since += dt;
+  const bool cut = flag && since >= kCutGap;
+  if (flag) since = 0;
+  return cut;
+}
+
 double seconds() {
   static LARGE_INTEGER freq{}, last{};
   LARGE_INTEGER now;
@@ -86,7 +98,7 @@ double closeup_separation(const Options& o, const void* view, bool cut, bool* st
   f.screen = o.convergence_m;
   f.m00 = m00 > 0.05 && m00 < 50 ? m00 : 0;
   for (int k = 0; k < 3; k++) f.pos[k] = m[9 + k], f.fwd[k] = m[6 + k];
-  f.cut = cut;
+  f.cut = new_cut(cut, f.dt);
   f.cinematic = on && recent(g_held_at);
   g_limit.s.max_crossed = o.max_crossed / 100;
   if (on) {

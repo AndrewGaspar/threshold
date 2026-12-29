@@ -484,6 +484,27 @@ So Aberrant's fault (the same view twice with effects_once) isn't here.
 - In hsbs the mouse pointer in the game's menus belongs to the full-width picture: an entry shown at 0.04 of the display's width takes a click at 0.085.
 - Not reached: the close-up limit in a cutscene, depth of field, moving fog, a conversation.
 
+## Results: launch D, `overlap-sync` r1, 2026-12-29 10:07-10:46 [live]
+
+Build 303678b (0.1.4), the person's Proton build GE-Proton11-12-hypxr-aw2, **ntsync** (read from the game's open files at the start, middle and end), hsbs, 39 minutes, no freeze, no crash, no Xid. The same Proton build with fsync froze 4 of 4 runs.
+One run. Not checked: which wait method a normal Quiver session on rayblaster uses. The host has `/dev/ntsync`, open to all.
+
+- 3D off 10:10-10:21, in the opening and then walking and turning. Then stage e, about 24,500 pairs (7 minutes), and stage f, about 36,000 pairs (10 minutes), failed 0, 60 updates/s.
+- **The crash of r21 didn't come back**: at f the first checkpoint's opening video gave way to the scene in the engine three times, and play went on.
+- **Close-up limit in a cutscene** (that scene, f, 32.5 mm, `lab/depth`, nearest 5 % in pixels of a 960 px half; the two replays are up to 0.4 s apart):
+
+  | scene time | 64 s | 65 s | 66 s | 67 s | 68 s | 69 s | 70 s, play |
+  |---|---|---|---|---|---|---|---|
+  | `max_crossed=0` | -36 | -48 | -47 | -95 | -66 | -41 | -16 |
+  | `max_crossed=3` | -28 | -31 | -33 | -28 | -29 | -28 | -17 |
+
+  3 % is 29 px.
+- The game's cut flag (0x38a4962) is up on 30 of 60 updates a second for the 8 seconds of that scene, with 3D off too. The limiter took each for a new shot: the limit held, but the separation moved in 46 steps, each a restart of the picture's history. *Fix in 0.1.5, stand-in test only:* the flag counts only when it was down for 0.25 s before.
+- Fog in the forest at f, camera still: change from frame to frame 0.133 in both halves, undone the frame after 0.023 in both (one eye alone: 0.155 and 0.153, 0.025 and 0.024). Camera moving: 2.76 and 2.75, 0.92 and 0.92. No flicker in one half only.
+- `slot depths` can't tell at 100 mm in the forest: under a third of the tiles are found in the other half.
+- The log says "no 3D: a function it needs wasn't recognised" once when 3D is first turned on in a running game, 16 ms before "3D is possible now". Harmless.
+- Not reached: a conversation, depth of field looked at up close, whether effects play too fast at effects_once 0.
+
 ## The next launches, planned 2026-12-29 [not run]
 
 **First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.
@@ -536,7 +557,7 @@ Under `quiver --machine rayblaster lab gpu -- ...`, which slows other instances:
 Lake House, camera still, trace on, 30 s each and the order twice: `mode=off`, `left`, `sbs` at e, `sbs` at f, `off`. Note updates per second (`presents=` line), GPU load and clocks. Report medians and the two `off` values; if those differ by more than 3 %, the run doesn't count.
 Expected [inference]: under half the speed is a fault, about 55 to 65 % is normal, since shadows and simulation run partly once.
 
-### D. ntsync
+### D. ntsync (done, results above)
 
 Question: does the person's own Proton build, whose fsync froze 4 of 4 runs with our mod, run clean when Wine uses ntsync? Quiver r2774 on rayblaster may give the container `/dev/ntsync`; the old instance and Quiver had none.
 
