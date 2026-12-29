@@ -160,7 +160,7 @@ struct Now {
   Options o;
   char stage = '0';
   bool pair = false;    // both eyes are wanted
-  bool packed = false;  // so (or because the swapchain was made for it) every picture goes into halves
+  bool packed = false;  // the picture may go into halves; settle_packing decides
 };
 Now now_from_config() {
   Now n{options(), g_stage, false, false};
@@ -185,21 +185,40 @@ void announce(bool packed) {
   if (!packed) TH_LOG("stereo: one picture again: the window's 3D tag is taken off");
 }
 Now g_now;  // the renderer's thread only
+std::atomic<bool> g_packed{false};  // what the last update did, for the log and the lab
 
-// Why this update can't be a pair; empty if it can. "-" = nothing worth a log line.
-std::string refusal(const Frame& f) {
+// Halves from the first pair on, and none as soon as 3D is off or refused: the display and Quiver are told the same
+// in the same update. Between two pairs a loading screen or a menu without the world keeps them (one picture, twice),
+// and so does a hiccup of a few updates. A swapchain made twice as wide is always in halves.
+constexpr int kHiccup = 10;
+void settle_packing(const std::string& why, bool refused) {
+  static int without = 0;
+  if (g_layout != Output::sbs && !why.empty()) {
+    without = why == "-" ? 0 : without + 1;
+    if (!g_packed || refused || without > kHiccup) g_now.packed = false;
+  } else {
+    without = 0;
+  }
+  g_packed = g_now.packed;
+  announce(g_now.packed);
+}
+
+// Why this update can't be a pair; empty if it can. "-" = nothing worth a log line. `refused`: it stays that way
+// until somebody changes a setting.
+std::string refusal(const Frame& f, bool* refused) {
+  *refused = true;
   {
     std::lock_guard lk(g_why_mu);
     if (!g_trip.empty()) return g_trip;
   }
-  if (!f.options[kOptWorld] || g_now.stage == '0') return "-";
   if (global<uint8_t>(kPathTracing)) return "path tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (global<uint8_t>(kRayTracing)) return "ray tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (global<uint8_t>(kSlFlags + 7)) return "Ray Reconstruction is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (g_frame_gen)
     return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings" +
            (g_fg_reason.empty() ? "" : " (" + g_fg_reason + ")");
-  if (!g_world_seen) return "-";
+  *refused = false;
+  if (!f.options[kOptWorld] || g_now.stage == '0' || !g_world_seen) return "-";
   if (!global<void*>(kFrameBuffer)) return "this update has no per-frame constants";
   if (!eye_ready(f.options)) return "the camera isn't one we know";
   return {};
@@ -511,15 +530,16 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
 
 int pair_eye() { return g_eye; }
 Output pair_output() { return g_layout; }
-bool pair_packed() { return g_now.packed; }
+bool pair_packed() { return g_packed; }
 
 bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
   const bool fg = frame_gen_on(f.self) && g_layout != Output::sbs;
   g_frame_gen = !fg_takes(f.self, fg, g_stage >= 'd' && probe_parts().own_viewport, g_layout == Output::hsbs, &g_fg_reason) && fg;
   g_now = now_from_config();
-  announce(g_now.packed);
+  bool refused = false;
+  std::string why = g_now.pair ? refusal(f, &refused) : "";
+  settle_packing(why, refused);
   if (g_now.pair) {
-    std::string why = refusal(f);
     say_why(why);
     if (why.empty()) {
       *result = render_pair(f, render);
@@ -639,7 +659,7 @@ void pair_trace(std::vector<std::string>& kv) {
   char b[400];
   snprintf(b, sizeof b,
            "pair=stage %c, output %s%s, pairs %llu, single %llu, longest %u + %u ms, restarts %u, viewport now %u", g_stage.load(),
-           output_name(g_layout), now_from_config().packed ? "" : " (not used)", (unsigned long long)g_pairs.load(),
+           output_name(g_layout), g_packed ? "" : " (not used)", (unsigned long long)g_pairs.load(),
            (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(), g_restarts.load(),
            global<uint32_t>(kSlViewport));
   kv.push_back(b);
@@ -674,7 +694,7 @@ std::string pair_json() {
            "\"longest_ms\":[%u,%u],\"restarts\":%u,\"drawn\":{\"gamma\":%u,\"colour\":%u,\"hdr\":%u},\"clears_skipped\":%u,"
            "\"stores_skipped\":%u,\"ui_painted\":%u,\"ui_skipped\":%u,\"fences_held\":%u,\"resets_repeated\":%u,"
            "\"videos_skipped\":%u,\"shapes_again\":%u,\"undrawn\":%u,\"frame_generation\":%s,\"fg_kept_off\":%u,\"stopped\":%s,\"why\":",
-           g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), now_from_config().packed ? "true" : "false",
+           g_ready ? "true" : "false", g_stage.load(), output_name(g_layout), g_packed ? "true" : "false",
            (unsigned long long)g_pairs.load(), (unsigned long long)g_mono.load(), g_first_ms.load(), g_second_ms.load(),
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),

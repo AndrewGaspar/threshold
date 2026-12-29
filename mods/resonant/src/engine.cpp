@@ -296,6 +296,7 @@ void engine_register() {
 }
 
 void engine_start() {
+  quiver_stereo_layout("mono");  // before any hook: the pair says when that changes
   {
     std::lock_guard lk(g_install_mu);
     g_started = true;

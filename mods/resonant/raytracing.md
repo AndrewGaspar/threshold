@@ -1,6 +1,6 @@
 # Ray tracing in 3D: what it would need
 
-Now: with ray tracing, path tracing or Ray Reconstruction on, the mod refuses 3D (one picture in both halves, a log line). This note is
+Now: with ray tracing, path tracing or Ray Reconstruction on, the mod refuses 3D (the game's own picture, unpacked, and a log line). This note is
 the plan for lifting that. **Nothing here has run**; tags as in [feasibility.md](feasibility.md): [S] read from the exe, [G]
 judgement, [C] measured in Control by Threshold (`docs/stereo.md`), an older version of this engine.
 

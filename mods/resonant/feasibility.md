@@ -286,9 +286,13 @@ again. With an upscaler other than DLSS or TAA the histories are reset every fra
 switched off, the left eye's kept textures stay allocated until it is on again. Streamline's second viewport is never freed.
 Histories that both eyes still share: section 14.
 
-**Telling the display.** While the picture is packed, the game's window carries the Hyprland tag `stereo-hsbs` or `stereo-sbs`
-and Quiver's overlay is told the same (`src/core/hyprland`, `src/core/quiver`, unchanged from Control). Checked against the
-stand-in only. The tag needs a Hyprland session: none was there in the lab runs.
+**Telling the display.** The mod says `mono` to Quiver at launch, `hsbs` in the update of the first pair, and `mono` again in the update
+in which 3D goes off or is refused (`quiver_set_stereo_layout`, `settle_packing` in `pair.cpp`). The picture changes in the same
+update: a refused one is the game's own, over the whole width. Two exceptions keep the halves, with one picture in both: menus and loading
+screens without a world after a pair, and up to 10 updates in a row in which the camera isn't one we know. With `output = sbs` the
+back buffer is always in halves, so it says `sbs` from the first update on. The window's Hyprland tag follows the same rule, but needs
+the compositor's socket, which Steam's container doesn't share: there Quiver has to set the tag, or the user (README). Checked
+against the stand-in only: what the mod asks of the SDK, not that Quiver receives it.
 
 ## 12. First live run and what it settled
 
@@ -465,21 +469,33 @@ stills taken in motion (`session walk-look`) are still to be compared by eye.
 
 ## 15. Frame generation and HDR
 
-All [S]. Neither has been run with the mod.
+All [S] unless marked. Frame generation has not been run with the mod.
 
 | | in this version | what happens |
 |---|---|---|
-| the game's frame generation: DLSS (any multiplier, dynamic) and FSR | **refused in 3D** | half side-by-side: one call, the game's own full picture, no halves, no window tag, one log line. Full side-by-side: the swapchain is twice as wide from launch, so there is no "own picture": **the mod keeps frame generation off** (below), at launch and when it is switched on later, and 3D goes on. One log line |
-| Ray Reconstruction, ray tracing, path tracing | **refused in 3D** | one call, its picture in both halves |
+| the game's frame generation: DLSS (any multiplier, dynamic) and FSR | **refused in 3D** (but see `stereo.frame_gen` below) | half side-by-side: one call, the game's own full picture, no halves, no window tag, one log line. Full side-by-side: the swapchain is twice as wide from launch, so there is no "own picture": **the mod keeps frame generation off** (below), at launch and when it is switched on later, and 3D goes on. One log line |
+| Ray Reconstruction, ray tracing, path tracing | **refused in 3D** | one call, the game's own full-width picture, "mono" to Quiver |
 | HDR output | **passed through, seen right at 3840x2160 under gamescope** | the pair is drawn into its halves by the game's own HDR drawing (`0x3085040`) |
 | Reflex, DLSS Super Resolution, DLAA | passed through | DLSS with one viewport per eye |
 
-**Why frame generation can't take our picture.** Streamline has one viewport handle for it. The game tags depth, motion vectors,
-the picture without HUD and the UI for that handle with the whole picture as their extent (`0x1d9d240`, `0x1d9cad0`), and sets the options
-at each present (`0x1d9d5f0`). A back buffer with two halves doesn't match them: depth and motion would be the right eye's,
-stretched over both. End also copies the HUD-less picture for it after drawing the back buffer; our hooks leave that copy alone.
-FSR's (`0x2fdcdd0` prepare, `0x2fdcb90` configure) takes one depth, one motion and one HUD-less picture in the same way.
-It would take either tags and options per half, or inserting generated frames ourselves as Threshold does in Control.
+**What frame generation the game's way does with our picture.** The game uses one Streamline viewport. In each render it tags depth, motion
+vectors, the picture without HUD and the distortion for it, each as a whole (`0x1d9d240`, `0x1d9cad0`), and it sets the options once per
+present (`0x1d9d5f0`). A back buffer with two halves doesn't match them, and the second render overwrites the first one's pictures: they are one
+set of copies (`0x5cd4a38/40/48/50/58`). FSR's (`0x2fdcdd0` prepare, `0x2fdcb90` configure) takes one set as well.
+
+**One per eye: `stereo.frame_gen = 1`** (`src/fg.cpp`; off by default; DLSS's only; half side-by-side only; stand-in case `fg`, **not run in the game**).
+Streamline's DLSS-G takes several viewports that write into one back buffer: NVIDIA's guide 2.12.0 section 5.3, and the shipped `sl.dlss_g.dll` 2.12.130
+keeps data per viewport and evaluates all at the present. Its text "supports just one viewport" belongs to creating a second swapchain.
+- The pair already gives each render its own viewport, 1 and 2, for DLSS, so the game's constants and tags go to the eye's own.
+- `render_once` exchanges the five copies around the second render: each eye has a set. When the game lets go of its set, the other is freed too.
+- After the game's tags, the mod tags the eye's half of the back buffer (type 53, no resource, only the rectangle).
+- The game keeps Streamline's functions in two pointers (`0x5ed7938` state, `0x5ed7940` options). The mod puts its own there: viewport 2 gets the same options
+  in the same present. An update without a pair but in halves (a menu) switches both off and keeps their memory. With the game's own picture
+  viewport 1 has the whole back buffer again, and viewport 2 is off and lets its memory go.
+- Streamline does the rest as before: generating, pacing, multi frame, dynamic mode.
+- The picture without HUD is as wide as the output, a half is half as wide: Streamline says it ignores one that doesn't match. So the HUD may smear
+  in generated pictures [G].
+- If Streamline refuses viewport 2, 3D refuses frame generation as before, and says so.
 
 **Where it is switched, and how the mod keeps it off** [S; the mod's part on the stand-in, `test/run` cases `wide` and `wide-fg`]:
 - `0x30174f0` applies the settings: the renderer's `+0x61c` = DLSS frame generation (0 off, 6 dynamic), `+0x620` = FSR's. It zeroes the first

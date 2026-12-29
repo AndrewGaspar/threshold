@@ -47,8 +47,9 @@ if any(g["status"]) or any(g["results"]): bad.append("Streamline reports a fault
 if want == "0":
     if pairs <= 0: bad.append("no pairs")
     if g["mode"] and sent["pair"]: bad.append("frame generation is on")
-elif want == "packed":
-    if sent["pair"] or sent["own"] or not sent["packed"] or g["mode"]: bad.append("the menu isn't shown as one picture without frame generation")
+elif want == "menu":  # the pause menu may keep the world, and so the pairs, for a while
+    if sent["own"] or not sent["packed"] + sent["pair"]: bad.append("the menu isn't in halves")
+    if sent["packed"] and not sent["pair"] and g["mode"]: bad.append("pictures are generated for a menu in halves")
 elif want == "own":
     if sent["pair"] or not sent["own"] or not g["mode"]: bad.append("not the game's own frame generation")
 else:
@@ -127,8 +128,8 @@ dynamic)
   begin dynamic; conf '[debug]renderer=fg6' || bad "the config wasn't read"; sleep 5
   viewports 3 && look dynamic && both_ways dynamic any || bad dynamic; now_ok ;;
 menu)
-  begin menu; conf '[debug]renderer=fg1'; sleep 3; L key $I Escape; sleep 3; look menu
-  viewports packed || bad "in the menu"
+  begin menu; conf '[debug]renderer=fg1'; sleep 3; L key $I Escape; sleep 8; look menu
+  viewports menu || bad "in the menu"
   L key $I Escape; sleep 3; look after-menu; viewports 1 1 && record after-menu still 1 || bad "after the menu"; now_ok ;;
 twod)
   begin "3D off and on"; conf '[debug]renderer=fg1' '[stereo]mode=off'; sleep 4; look twod; viewports own || bad "3D off"

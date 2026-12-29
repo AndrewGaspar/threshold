@@ -651,6 +651,17 @@ static std::string last_tag() {
   return s.substr(a, s.find(' ', a) - a);
 }
 
+// What the mod last told Quiver about the picture, and how often it said anything.
+static std::string last_layout(int* times = nullptr) {
+  static const char say[] = "quiver SDK: stereo layout ";
+  std::string s = read_log();
+  if (times) *times = count_of(s, say);
+  size_t a = s.rfind(say);
+  if (a == std::string::npos) return "never";
+  a += sizeof say - 1;
+  return s.substr(a, s.find_first_of("\r\n", a) - a);
+}
+
 // An unrotated camera at (100, 2, -300) with an infinite reversed-Z projection.
 static Opt make_options(bool world, bool hud, double x = 100) {
   Opt o{};
@@ -941,8 +952,12 @@ static void test_pair(const Opt& world) {
   CHECK(calls.size() == 3 && calls[2].cut && screen.size() == 1 && screen[0].at == kFull);
   sbs('b');
   calls.clear();
-  frame(menu);  // no world: one call, in both halves
-  CHECK(calls.size() == 1 && !calls[0].cut && halves(0, 0) && calls[0].paints == 1);
+  frame(menu);  // no world and no pair yet: the game's picture. After a pair: the one picture in both halves
+  CHECK(calls.size() == 1 && !calls[0].cut && screen.size() == 1 && screen[0].at == kFull && calls[0].paints == 1);
+  CHECK(last_layout() == "mono" && last_tag() == "");
+  frame(world), frame(menu);
+  CHECK(calls.size() == 4 && !calls[3].cut && halves(3, 3) && calls[3].paints == 1);
+  CHECK(last_layout() == "hsbs" && last_tag() == "stereo-hsbs");
   // c: each eye's camera.
   sbs('c');
   calls.clear();
@@ -974,15 +989,36 @@ static void test_pair(const Opt& world) {
   calls.clear();
   frame(menu), frame(world);  // after a menu the pair starts over
   CHECK(calls.size() == 3 && calls[1].cut && calls[2].cut);
-  // Refused settings: one picture in both halves, and a restart of the histories, once.
+  // Refused settings: the game's own picture from that update on, Quiver and the display told, and a restart of the
+  // histories, once.
   for (uintptr_t flag : {0x61190f3, 0x6119109, 0x5cd49f7}) {
     frame(world);
     calls.clear();
     at<uint8_t>(flag) = 1;
     frame(world), frame(world);
     CHECK(calls.size() == 2 && calls[0].x == 100 && calls[0].cut && !calls[1].cut && calls[0].hud);
-    CHECK(halves(1, 1));
+    CHECK(screen.size() == 1 && screen[0].at == kFull && last_layout() == "mono" && last_tag() == "");
+    calls.clear();
+    frame(menu);  // still refused: a menu doesn't bring the halves back
+    CHECK(screen.size() == 1 && screen[0].at == kFull && last_layout() == "mono");
     at<uint8_t>(flag) = 0;
+    calls.clear();
+    frame(world);
+    CHECK(calls.size() == 2 && halves(0, 1) && last_layout() == "hsbs" && last_tag() == "stereo-hsbs");
+  }
+  // A few updates without a camera we know keep the halves; it only takes them away when it lasts.
+  {
+    int before, after;
+    last_layout(&before);
+    Opt odd = world;
+    memset(odd.b + 0x10, 0, 8);
+    calls.clear();
+    for (int i = 0; i < 10; i++) frame(odd);
+    CHECK(calls.size() == 10 && halves(9, 9) && last_layout(&after) == "hsbs" && after == before);
+    frame(odd);
+    CHECK(screen.size() == 1 && screen[0].at == kFull && last_layout() == "mono");
+    frame(world);
+    CHECK(halves(11, 12) && last_layout() == "hsbs");
   }
   // Frame generation, DLSS (fixed, dynamic) or FSR: left on, and the game's own full picture from the first frame.
   for (auto [dlss, fsr] : {std::pair{2u, 0u}, {6u, 0u}, {0u, 1u}}) {
@@ -993,7 +1029,7 @@ static void test_pair(const Opt& world) {
     frame(world);
     CHECK(calls.size() == 1 && calls[0].x == 100 && calls[0].cut && screen.size() == 1 && screen[0].at == kFull);
     frame(world);
-    CHECK(calls.size() == 2 && !calls[1].cut && screen.size() == 1 && screen[0].at == kFull && last_tag() == "");
+    CHECK(calls.size() == 2 && !calls[1].cut && screen.size() == 1 && screen[0].at == kFull && last_tag() == "" && last_layout() == "mono");
     CHECK(fg_frames == 4 && swapchain_kind == (dlss ? 1 : 2) && fg_dlss == dlss && fg_fsr == fsr);
     set_fg(0, 0);
     if (dlss) frame(world);  // Streamline's switch still says on when this one starts
@@ -1036,7 +1072,7 @@ static void test_pair(const Opt& world) {
   slow_ms = 0;
   CHECK(calls.size() == 2);
   frame(world);
-  CHECK(calls.size() == 3 && halves(2, 2));
+  CHECK(calls.size() == 3 && screen.size() == 1 && screen[0].at == kFull && last_layout() == "mono");
   // The game stops drawing its picture: no halves, no pair, and the window tag goes.
   sbs('e', "swap_eyes = 0\n");
   write_ini("[stereo]\nmode = off\n"), Sleep(600), frame(world);
@@ -1165,9 +1201,9 @@ int main(int argc, char** argv) {
     CHECK(halves(calls.size() - 1, calls.size() - 1) && sl[1].mode == 0 && sl[2].mode == 0 && sl[1].flags == 8 && sl[2].flags == 8);
     frame(w);
     CHECK(eyes(1, 2) && textures_made == made);
-    at<uint8_t>(0x6119109) = 1;  // path tracing is refused: the same
+    at<uint8_t>(0x6119109) = 1;  // path tracing is refused: the game's own picture, with the game's own frame generation
     frame(w);
-    CHECK(sl[1].mode == 0 && sl[2].mode == 0 && part(sl[1], 0, 0, 0, 0));
+    CHECK(screen.size() == 1 && sl[1].mode == 1 && sl[2].mode == 0 && part(sl[1], 0, 0, 0, 0));
     at<uint8_t>(0x6119109) = 0;
     set_fg(6, 0);  // dynamic
     frame(w);
@@ -1282,6 +1318,7 @@ int main(int argc, char** argv) {
     return fails != 0;
   }
   CHECK(!patched() && last_tag() == "never" && read_log().find("hyprland") == std::string::npos);  // off: nothing touched
+  CHECK(last_layout() == "mono");
   if (how == "other-bytes") {
     write_ini("[stereo]\nmode = left\n[trace]\nenabled = 1\n");
     Sleep(1200);
