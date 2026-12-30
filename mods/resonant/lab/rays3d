@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Path tracing in both eyes on rayblaster: one launch, everything else changed live. LAB.md has the plan. DRY=1 prints the lab commands.
+# Only after the coordinator's word, each time. The guard runs on rayblaster and ends the game at the first Xid or NVRM line; a card fault leaves
+# CARD-FAULT there, and nothing here launches again until a person or the coordinator has dealt with it.
+#   clear          read-only: nobody plays, no lab instance up, nobody holds the card, no card fault on record, memory free
+#   launch         the game at 3840x2160 HDR with the person's path tracing settings, 3D OFF; then into the world, a look before each key
+#   half           gate: half width per eye, no rays. A failure is noted and the rest runs at full width
+#   refl           gate: reflections only (a minute)             loaded refl   after a level load with it on
+#   all            gate: all ray tracing, with Ray Reconstruction   loaded all
+#   pt [U|P|Q]     path tracing 3 with Ray Reconstruction, DLSS Performance   loaded pt
+#   hold MINUTES   path tracing stays on; every 15 s: pairs, stops, memory, temperature (hold.csv). Keys may be sent meanwhile
+#   look           path tracing on, stand still: does one eye calm down later after a turn, and does the noise stick to the screen?
+#   perf           pairs per second at Ultra Performance, Performance, Quality, under the GPU lock, against the estimate
+#   skip STEP WHY  go on without a gate: only for a fault that path tracing doesn't share, and only with the coordinator's word
+#   flat           3D and rays off, now
+#   shot N, key K, state, down
+# A step refuses to start unless the one before it ran clean in this launch.
+set -uo pipefail
+me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/rays3d}
+. "$me/common.sh"
+ORDER=(launch half refl refl-loaded all all-loaded pt pt-loaded hold)
+NONE=reflections0,transparent0,diffuse0,direct0,direct_denoise0,debris0,pt0,pt_denoise0,rr0
+REFL=${NONE/reflections0/reflections2}
+ALL=reflections2,transparent3,diffuse2,direct2,direct_denoise1,debris1,pt0,pt_denoise0,rr1
+PT=reflections0,transparent3,diffuse0,direct2,direct_denoise1,debris1,pt3,pt_denoise2,rr1  # the person's
+declare -A SIZE=([Q]=2560x1440 [P]=1920x1080 [U]=1280x720)
+MOST=${MOST:-29000}  # MiB of graphics memory, desktop included, at which it stops
+state() { L call $I stereo; }
+now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
+memory() { S nvidia-smi --query-gpu=memory.used,temperature.gpu,power.draw --format=csv,noheader,nounits 2>/dev/null | tr -d ' '; }
+note() { echo "$(date +%T) $*" | tee -a "$OUT/result.txt"; }
+clean() { echo "$1" >>"$OUT/clean"; note "$1: clean"; }
+need() {  # STEP: everything before it ran clean
+  local s; ready; now_ok
+  for s in "${ORDER[@]}"; do [[ $s != "$1" ]] || return 0; grep -qx "$s" "$OUT/clean" 2>/dev/null || { echo "$s hasn't run clean: not started"; exit 1; }; done; }
+width() { cat "$OUT/width" 2>/dev/null || echo 0; }
+# The safe order: 3D off, change the settings, look that the game took them, 3D on.
+set_to() {  # RENDERER RAYS3D MODE
+  conf '[stereo]mode=off' && conf "[debug]renderer=$1,fg0,output3840x2160,render${SIZE[$3]}" && conf "[debug]rays3d=$2" && conf "[stereo]half_width=$(width)" || exit 1
+  [[ -n ${DRY:-} ]] || sleep "${SETTLE:-6}"; now_ok; L call $I renderer >"$OUT/renderer.json"
+  [[ -n ${DRY:-} ]] || python3 -I - "$OUT/renderer.json" "$1" "${SIZE[$3]}" <<'PY' || { note "the game didn't take the settings: 3D stays off"; exit 1; }
+import json, sys
+s = json.load(open(sys.argv[1])); s = s.get("result", s)["state"]; w = sys.argv[2]
+want = [f"ray tracing {int(any(k in w for k in ('reflections2', 'pt3', 'direct2')))}", f"path tracing {int('pt3' in w)}", f"ray reconstruction {int('rr1' in w)}", "frame generation 0", f"render {sys.argv[3]}"]
+odd = [x for x in want if x + "," not in s]; print(s, "NOT AS ASKED: " + "; ".join(odd) if odd else ""); sys.exit(bool(odd))
+PY
+  conf '[stereo]mode=sbs' || exit 1; }
+off() { conf '[stereo]mode=off'; conf '[debug]rays3d='; conf "[debug]renderer=$NONE,fg0,output3840x2160,render1920x1080"; }
+fault() { note "BAD: $*"; log >"$OUT/bad-$(date +%H%M%S).log"; state >"$OUT/bad-state.json"; off; echo "3D and rays are off, the game still runs. Tell the coordinator; then on, or: $0 down"; exit 1; }
+kernel_ok() { local k; [[ -n ${DRY:-} ]] || { k=$(kernel "$(cat "$OUT/t0")"); [[ -z $k ]] || abort "kernel: $k"; }; }
+# SECONDS of both eyes: are the pairs right, the scene built once for both, nothing refused, memory left?
+watch_pairs() {  # NAME SECONDS RAYS(0|1)
+  local n=$1 m
+  [[ -n ${DRY:-} ]] || sleep 4; ready; now_ok; state >"$OUT/$n.before.json"
+  [[ -n ${DRY:-} ]] || for ((t = 0; t < $2; t += 10)); do sleep $(($2 < 10 ? $2 : 10)); ready; now_ok; kernel_ok; done
+  state >"$OUT/$n.after.json"; m=$(memory); L shot $I "$OUT/$n.png" --settle 1; kernel_ok; [[ -z ${DRY:-} ]] || return 0
+  echo "memory MiB, degrees, W: $m"; [[ ${m%%,*} -lt $MOST ]] || fault "$n: too little graphics memory left ($m)"
+  python3 -I - "$OUT/$n.before.json" "$OUT/$n.after.json" "$3" "$(width)" "$2" <<'PY' || fault "$n: see above"
+import json, sys
+b, a = (json.load(open(f)) for f in sys.argv[1:3]); b, a = b.get("result", b)["pair"], a.get("result", a)["pair"]
+n, bad = a["pairs"] - b["pairs"], []
+need = lambda ok, what: ok or bad.append(what)
+need(n > 5 * float(sys.argv[5]), f"only {n} pairs"); need(not a["stopped"] and not a["why"], f"no 3D: {a['why'] or 'stopped'}")
+need(a["single"] - b["single"] <= 2, f"{a['single'] - b['single']} updates without a pair")
+need(a["half"]["on"] == (sys.argv[4] == "1"), f"half width is {a['half']['on']}"); need(a["restarts"] == b["restarts"], "histories restarted")
+r, s = a["rays"], b["rays"]; done, skipped = ([x - y for x, y in zip(r[k], s[k])] for k in ("done", "skipped"))
+if sys.argv[3] == "1":
+    need(r["hooked"], "the scene's hooks aren't there"); need(r["second_alone"] == s["second_alone"], "the right eye built a scene of its own")
+    need(all(abs(x - n) <= 3 for x in done + skipped), f"scene built {done}, left out {skipped} times for {n} pairs")
+    need(r["count"] - s["count"] == done[2], f"{r['count'] - s['count']} counted builds")
+print(f"{n} pairs, {n / float(sys.argv[5]):.0f} per second or less, scene built {done}, left out {skipped}, given back {r['given_back']}:", "; ".join(bad) or "ok"); sys.exit(bool(bad))
+PY
+  run "$me/pictures.py" depth "$OUT/$n.png" | tail -1 || fault "$n: no two views"; }
+
+case ${1:-} in
+clear)
+  [[ -z ${DRY:-} ]] || exit 0
+  f=$(S "cat $G/CARD-FAULT 2>/dev/null; exit 0") || { echo "no answer: not clear"; exit 1; }
+  [[ -z $f ]] || { echo "a card fault is on record, no launch: $f"; exit 1; }
+  p=$(person_plays) && { echo "not clear: ${p:-the person plays}"; exit 1; }
+  up=$(quiver --machine $H lab list </dev/null 2>/dev/null) && grep -q "^$I " <<<"$up" || { echo "no list of instances: not clear"; exit 1; }
+  up=$(awk '$2 ~ /^[a-z]+:/ && !/ down /{print $1}' <<<"$up"); [[ -z $up ]] || { echo "not clear, up: "$up; exit 1; }
+  j=$(L host --json 2>/dev/null) && python3 -I -c 'import json,sys; g=json.load(sys.stdin).get("gpu_lock"); print("the card is locked:", g) if g else 0; sys.exit(bool(g))' <<<"$j" || { echo "not clear"; exit 1; }
+  # The desktop's own programs hold up to about 700 MiB each; anything bigger is somebody's work.
+  S "nvidia-smi --query-compute-apps=pid,used_memory,name --format=csv,noheader,nounits; nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits" >"$OUT/card.txt" || { echo "no answer: not clear"; exit 1; }
+  awk -F', *' 'NF > 2 && $2 > 1500 {print "not clear: " substr($0, 1, 120); bad = 1} NF == 1 {free = $1} END {print free " MiB free"; exit bad || free < 22000}' "$OUT/card.txt" || exit 1
+  k=$(kernel "$(($(date +%s) - 3600))"); [[ -z $k ]] || { echo "not clear, in the last hour: $k"; exit 1; }
+  echo clear ;;
+launch)
+  "$0" clear || exit 1; "$me/session" unwatch 2>/dev/null; mod=$OUT/mod-$(date +%m%d-%H%M%S); mkdir -p "$OUT"
+  "$me/session" settings 3840x2160 hdr rays && L edit $I display=3840x2160@240 display.hdr=on sight=on || exit 1
+  cp -r "$MOD" "$mod" && chmod -R u+w "$mod" && sed -i 's/^mode = .*/mode = off\nhalf_width = 0/' "$mod/aberrant.ini" && printf '\n[debug]\nrenderer = \nrays3d = \n' >>"$mod/aberrant.ini"
+  [[ $(grep -cxE 'mode = off|half_width = 0|renderer = |rays3d = ' "$mod/aberrant.ini") == 4 ]] || { echo "the config isn't as wanted"; exit 1; }
+  : >"$OUT/clean"; echo 0 >"$OUT/width"; date +%s >"$OUT/t0"
+  "$me/session" make && "$me/session" watch "${MINUTES:-55}" || exit 1; ready
+  p=$(person_plays) && { echo "the person started something: ${p}"; "$0" down; exit 1; }
+  launch --mod "$mod" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"; log | grep -aE 'swapchain|game build|engine:'; clean launch
+  echo "into the world, stand still, then: $0 half" ;;
+half)
+  need half; echo 0 >"$OUT/width"; set_to $NONE '' P; watch_pairs full 20 0
+  if "$me/session" half world; then echo 1 >"$OUT/width"; else note "half width FAILED: the rest runs at full width; tell the coordinator"; fi
+  now_ok; kernel_ok; conf "[stereo]half_width=$(width)"; watch_pairs half 20 0; clean half ;;
+refl) need refl; set_to $REFL rt P; watch_pairs refl "${2:-60}" 1; clean refl ;;
+all) need all; set_to $ALL rt,rr P; watch_pairs all "${2:-60}" 1; clean all ;;
+pt)
+  m=${2:-P}; need pt; [[ -n ${SIZE[$m]:-} ]] || exit 2
+  set_to $PT pt,rr "$m"; watch_pairs pt 60 1; clean pt ;;
+loaded)
+  s=${2:?refl, all or pt}; need "$s-loaded"; watch_pairs "$s-loaded" 30 1; clean "$s-loaded" ;;
+hold)
+  need hold; end=$((SECONDS + ${2:-10} * 60)); last=0 still=0; echo "time,pairs,single,stopped,second_alone,late,late_ms,memory,degrees,watts" >"$OUT/hold.csv"
+  [[ -z ${DRY:-} ]] || exit 0
+  while ((SECONDS < end)); do
+    ready; now_ok; kernel_ok; state >"$OUT/hold.json" || continue; m=$(memory)
+    l=$(python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1])); d = d.get("result", d); p = d["pair"]
+print(p["pairs"], p["single"], int(p["stopped"]), p["rays"]["second_alone"], d["late"], d["late_ms"], sep=",")' "$OUT/hold.json") || continue
+    echo "$(date +%T),$l,$m" >>"$OUT/hold.csv"; IFS=, read -r pairs _ stopped _ <<<"$l"
+    [[ $stopped == 0 ]] || fault "hold: 3D stopped"; [[ ${m%%,*} -lt $MOST ]] || fault "hold: graphics memory $m"
+    ((pairs > last)) && still=0 || still=$((still + 1)); last=$pairs
+    ((still < 8)) || fault "hold: no pair for two minutes"  # a load or a menu is shorter
+    sleep 15
+  done
+  watch_pairs hold 20 1; tail -3 "$OUT/hold.csv"; clean hold ;;
+look)
+  need hold; fresh look
+  L mouse $I 900 0 --steps 30; shots settle 12 0; [[ -n ${DRY:-} ]] || sleep 6; shots still 12 0; L mouse $I -900 0 --steps 30; now_ok; kernel_ok
+  [[ -z ${DRY:-} ]] || exit 0
+  "$me/pictures.py" settle "$DIR" | tee -a "$OUT/result.txt"; "$me/pictures.py" noise "$DIR" | tee -a "$OUT/result.txt"; echo "and look at $DIR" ;;
+perf)
+  need hold; a=(); for m in U P Q; do a+=(--variant "$m=install:aberrant.ini:[debug]renderer=$PT,fg0,output3840x2160,render${SIZE[$m]}"); done
+  L bench $I --gpu --frames --power --rounds 3 --settle 8 --window 15 --samples 0 --out "$OUT/perf" "${a[@]}"; rc=$?
+  now_ok; kernel_ok; memory; conf "[debug]renderer=$PT,fg0,output3840x2160,render1920x1080"; [[ -z ${DRY:-} && $rc == 0 ]] || exit $rc
+  python3 -I - "$OUT/perf/bench.json" "$(width)" <<'PY' | tee -a "$OUT/result.txt"
+import json, statistics, sys
+want = {"1": {"U": "81-86", "P": "60-64", "Q": "43-47"}, "0": {"U": "55-59", "P": "38-40", "Q": "26-28"}}[sys.argv[2]]
+for r in json.load(open(sys.argv[1]))["results"]:
+    ms, hi = (statistics.mean(r["samples"][k]) for k in ("frame_ms", "frame_ms.p99")); print(f"{r['label']}: {1000 / ms:.1f} pairs per second, {ms:.2f} ms, p99 {hi:.2f} (estimate {want[r['label']]})")
+PY
+  ;;
+skip) need "${2:?step}"; note "SKIPPED $2: ${3:?why}"; echo "$2" >>"$OUT/clean" ;;
+flat) ready; off ;;
+state) state; memory ;;
+shot | key | down) exec "$me/session" "$@" ;;
+*) sed -n 2,22p "$0"; exit 2 ;;
+esac

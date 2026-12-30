@@ -3,7 +3,9 @@
   guard INSTANCE MINUTES     (session watch starts it; its files are in ~/.cache/aberrant-guard)
 Ends the run at the first: an Xid or NVRM line, a game of the person's, a present that hangs (the mod's stall report),
 the game gone, no answer to whether the person plays (three times running), or MINUTES since the start.
-Writes why into ABORT; every later step of `session` then refuses. For a game of the person's it first writes WHO: what
+Writes why into ABORT; every later step of `session` then refuses. After a line of the kernel's it also leaves CARD-FAULT (nothing here removes
+it: no launch with rays until somebody has read it) and copies of the kernel's lines and the mod's log in fault/. It only ever touches
+processes in its own instance's container, and never the driver, the session or the machine. For a game of the person's it first writes WHO: what
 `quiver playing` and `quiver lab host` said, and every process of that name with its command line, folder, cgroup and
 parents (a test of another agent's looks the same to the GPU). WHO stays on rayblaster; sign-in arguments are masked."""
 import glob, json, os, re, signal, subprocess, sys, threading, time
@@ -60,9 +62,33 @@ def say(s):
     print(time.strftime("%T"), s, flush=True)
 
 
+def evidence():
+    """What is left of a card fault, on disk before anything else can go wrong; quiver isn't needed for it."""
+    d = time.strftime("fault/%F-%H%M%S")
+    os.makedirs(d, exist_ok=True)
+    with open(d + "/kernel.log", "w") as f:
+        f.write(out("journalctl", "-k", "--since", since, "--no-pager", "-o", "short-iso-precise") or "")
+    for name in ("aberrant.log", "game.log"):
+        try:
+            with open(f"{newest()}/{name}", "rb") as a, open(f"{d}/{name}", "wb") as b:
+                b.write(a.read()[-20_000_000:])
+        except OSError as e:
+            say(f"{name}: {e}")
+    os.sync()
+    say("saved " + d)
+
+
 def down(why):
     with open("ABORT", "w") as f:
         f.write(f"{time.strftime('%F %T')}: {why}\n")
+    if why.startswith("kernel:"):
+        with open("CARD-FAULT", "a") as f:
+            f.write(f"{time.strftime('%F %T')} {inst} {why}\n")
+        strike()
+        try:
+            evidence()
+        except Exception as e:  # never in the way of the take-down
+            say(f"evidence: {e!r}")
     say("ABORT: " + why)
     for verb in ("kill", "down"):
         say(f"{verb}: {'done' if out('quiver', 'lab', verb, inst, t=90) is not None else 'FAILED'}")

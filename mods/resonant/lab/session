@@ -33,25 +33,7 @@ export OUT
 . "$(dirname "$(readlink -f "$0")")/common.sh"
 state() { L call $I stereo; }
 now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
-shots() {  # NAME COUNT SETTLE: NAME-00.png … as fast as the lab takes them, with their times, over one connection
-  local n=$1 c=$2 settle=$3 t
-  [[ -z ${DRY:-} ]] || { echo "+ $c shots $n" >&2; return 0; }
-  local try rc
-  for try in 1 2 3; do
-  "${SSH[@]}" "set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT
-    export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER
-    for i in \$(seq -w 0 $((c - 1))); do a=\$(date +%s.%N)
-      quiver lab shot $I \"\$d/$n-\$i.png\" --settle $settle >/dev/null
-      b=\$(date +%s.%N); echo \"$n-\$i.png \$(echo \"\$a \$b\" | awk '{printf \"%.3f\", (\$1+\$2)/2 % 100000}')\" >>\"\$d/$n.times\"; done
-    [ \"${SMALL:-}\" ] && for f in \"\$d\"/*.png; do magick \"\$f\" -quality 95 \"jpg:\$f\"; done  # 5 MB each otherwise
-    tar -C \"\$d\" -c ." </dev/null | tar -x -C "$DIR" 2>/dev/null; rc=("${PIPESTATUS[@]}")
-  ((rc[0] == 255)) || break; reach || return 1  # dropped: the whole series again
-  done
-  ((rc[0] == 0 && rc[1] == 0)) || return 1
-  cat "$DIR/$n.times" >>"$DIR/times.txt"
-}
 defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5' '[stereo]convergence=4' '[stereo]swap_eyes=0' '[stereo]max_crossed=3' '[stereo]effects_once=0' '[trace]enabled=0'; }
-fresh() { DIR=$OUT/$1; rm -rf "${OUT:?}/$1"; mkdir -p "$DIR"; }
 relaunch() {  # instance settings…: down, set, up, launch
   ready; person_plays && exit 1
   "$0" unwatch; L down $I; L edit $I net=quiver-only "$@" && L up $I && "$0" watch || exit 1

@@ -99,3 +99,21 @@ conf() {
       { echo "config $kv not read" >&2; return 1; }
   done
 }
+fresh() { DIR=$OUT/$1; rm -rf "${OUT:?}/$1"; mkdir -p "$DIR"; }
+shots() {  # NAME COUNT SETTLE: NAME-00.png … as fast as the lab takes them, with their times, over one connection
+  local n=$1 c=$2 settle=$3 t
+  [[ -z ${DRY:-} ]] || { echo "+ $c shots $n" >&2; return 0; }
+  local try rc
+  for try in 1 2 3; do
+  "${SSH[@]}" "set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT
+    export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER
+    for i in \$(seq -w 0 $((c - 1))); do a=\$(date +%s.%N)
+      quiver lab shot $I \"\$d/$n-\$i.png\" --settle $settle >/dev/null
+      b=\$(date +%s.%N); echo \"$n-\$i.png \$(echo \"\$a \$b\" | awk '{printf \"%.3f\", (\$1+\$2)/2 % 100000}')\" >>\"\$d/$n.times\"; done
+    [ \"${SMALL:-}\" ] && for f in \"\$d\"/*.png; do magick \"\$f\" -quality 95 \"jpg:\$f\"; done  # 5 MB each otherwise
+    tar -C \"\$d\" -c ." </dev/null | tar -x -C "$DIR" 2>/dev/null; rc=("${PIPESTATUS[@]}")
+  ((rc[0] == 255)) || break; reach || return 1  # dropped: the whole series again
+  done
+  ((rc[0] == 0 && rc[1] == 0)) || return 1
+  cat "$DIR/$n.times" >>"$DIR/times.txt"
+}

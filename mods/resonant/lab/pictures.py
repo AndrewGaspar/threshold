@@ -9,6 +9,9 @@ depth FILE            Do the halves show two views? Shift between them by tile; 
 whole OFF ON          Does each half of ON hold the whole picture of OFF (3D off, same place)?
 same A B              Is B the same full-width picture as A (3D off, or refused), not two halves?
 speeds DIR            Which parts of the picture run faster with effects_once 0 than with 1? DIR holds off-*, once0-*, once1-*
+settle DIR            After a turn, does one eye take longer to calm down (a wrong or shared history)? DIR holds settle-*, the last ones calm
+noise DIR             Camera still: how much each eye flickers, and does the noise stick to the screen (the same in both halves at the same
+                      place) or to the things (the same after the shift between the eyes)? DIR holds still-*
 selftest              all on made-up pictures
 """
 import glob, os, re, sys, tempfile
@@ -227,6 +230,64 @@ def speeds(d):
     return faster if good else None
 
 
+def both(d, name):
+    """The halves of every picture, brought to 960x1080 so that sizes compare."""
+    out = []
+    for p in sorted(glob.glob(os.path.join(d, name + "-*.png"))):
+        im = Image.open(p).convert("L").resize((1920, 1080), Image.BOX)
+        a = np.asarray(im, dtype=float) / 255
+        out.append((a[:, :960], a[:, 960:]))
+    if len(out) < 6:
+        sys.exit(f"needs six or more {name}-*.png")
+    return np.array(out)  # picture, eye, y, x
+
+
+def settle(d):
+    a = both(d, "settle")
+    calm = a[-3:].mean(0)
+    floor = np.abs(a[-3:] - calm).mean((0, 2, 3))
+    off = np.maximum(np.abs(a[:-3] - calm).mean((2, 3)) - floor, 0)
+    for i, (l, r) in enumerate(off):
+        print(f"picture {i}: away from the calm one by {100 * l:.2f} % left, {100 * r:.2f} % right")
+    l, r = (off.sum(0) + .001) / (off[0] + .001)  # against where that eye started
+    ok = max(l, r) / min(l, r) < 1.6
+    print(f"time to calm down: left {l:.2f}, right {r:.2f}: " + ("alike" if ok else "ONE EYE TAKES LONGER"))
+    return bool(ok)
+
+
+def noise(d):
+    a = both(d, "still")
+    rest = a - a.mean(0)
+    sd = rest.std(0)
+    print(f"flicker: left {100 * sd[0].mean():.3f} %, right {100 * sd[1].mean():.3f} % (worst tiles {100 * np.percentile(tiles(sd[0]), 98):.2f}, {100 * np.percentile(tiles(sd[1]), 98):.2f})")
+    ratio = (sd[0].mean() + 2e-4) / (sd[1].mean() + 2e-4)
+    n, reach, screen, things = 60, 24, [], []
+    m = a.mean(0)
+    np.seterr(invalid="ignore", divide="ignore")
+    for y in range(0, 1080, n):
+        for x in range(n, 960 - 2 * n, n):
+            t = m[0, y:y + n, x:x + n]
+            if t.std() < .01 or sd[0, y:y + n, x:x + n].mean() < .002:
+                continue  # nothing to match the eyes by, or no noise
+            like = [np.corrcoef(t.ravel(), m[1, y:y + n, x + s:x + s + n].ravel())[0, 1] for s in range(-reach, reach + 1)]
+            s = int(np.argmax(like)) - reach
+            if not max(like) >= .8 or abs(s) < 4:
+                continue  # at screen depth the two can't be told apart
+            r = rest[:, 0, y:y + n, x:x + n].ravel()
+            with_ = lambda k: np.corrcoef(r, rest[:, 1, y:y + n, x + k:x + k + n].ravel())[0, 1]
+            screen.append(with_(0)), things.append(with_(s))
+    if len(screen) < 5:
+        verdict = "too little noise away from screen depth to tell"
+        print(verdict)
+    else:
+        p, q = float(np.median(screen)), float(np.median(things))
+        verdict = "AT SCREEN DEPTH" if p > .1 and p > 1.5 * q else "on the things" if q > .1 and q > 1.5 * p else "different in the two eyes"
+        print(f"the noise of {len(screen)} tiles away from screen depth: {p:.2f} alike at the same place, {q:.2f} at the same thing: {verdict}")
+    if not .67 < ratio < 1.5:
+        print("ONE EYE FLICKERS MORE")
+    return verdict, bool(.67 < ratio < 1.5)
+
+
 def selftest():
     rng = np.random.default_rng(1)
 
@@ -287,6 +348,24 @@ def selftest():
         f.flush()
         got = speeds(d)
         assert got and len(got) >= 6 and all(y == 1 for x, y in got), got
+    from PIL import ImageFilter
+    grain = lambda *s: np.asarray(Image.fromarray((rng.random(s) * 255).astype("uint8")).filter(ImageFilter.GaussianBlur(2)), dtype=float) / 255
+    room = .2 + .5 * grain(1080, 1000)
+    eyes = lambda n1, n2: np.clip(np.hstack([room[:, 20:980] + n1, room[:, 10:970] + n2]), 0, 1)  # everything 10 px apart
+    raw = lambda p, a: Image.fromarray((np.clip(a, 0, 1) * 255 + .5).astype("uint8")).save(p)
+    for kind, want in (("screen", "AT SCREEN DEPTH"), ("things", "on the things"), ("own", "different in the two eyes"), ("none", "too little noise away from screen depth to tell")):
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(8):
+                n = .03 * rng.standard_normal((1080, 1000)) * (kind != "none")
+                raw(f"{d}/still-{i}.png", eyes(n[:, 20:980], n[:, 20:980] if kind == "screen" else n[:, 10:970] if kind == "things" else .03 * rng.standard_normal((1080, 960)) * (kind == "own")))
+            assert noise(d) == (want, True), kind
+    for slow in (0, 1):
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(10):
+                ghost = np.zeros((1080, 960))
+                ghost[300:700, 200:600] = .3
+                raw(f"{d}/settle-{i}.png", eyes(ghost * .4 ** i, ghost * (.4 + .4 * slow) ** i))
+            assert settle(d) == (not slow)
     print("selftest passed")
 
 
@@ -304,6 +383,10 @@ if __name__ == "__main__":
         sys.exit(not whole(a[1], a[2]))
     elif a[:1] == ["same"] and len(a) == 3:
         sys.exit(not same(a[1], a[2]))
+    elif a[:1] == ["settle"] and len(a) == 2:
+        sys.exit(not settle(a[1]))
+    elif a[:1] == ["noise"] and len(a) == 2:
+        sys.exit(not noise(a[1])[1])
     elif a[:1] == ["depth"] and len(a) == 2:
         sys.exit(not depth(a[1]))
     else:
