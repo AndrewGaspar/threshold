@@ -3,6 +3,7 @@
   longrun.py launch INSTANCE        the game with the folder `run`; its last line says "launched: 0" if it went well
   longrun.py monitor INSTANCE       every 3 s: pairs, stops, memory, temperature, with the part's name (samples.jsonl). At the first
                                     fault it turns 3D and rays off and leaves BAD; without a guard it takes the instance down
+  longrun.py flat INSTANCE          3D and rays off, and look that they are; else the instance goes down
   longrun.py act INSTANCE PART[:SECONDS] ...   one part after the other; it presses nothing that opens a menu
   longrun.py report DIR             the table and what isn't covered (on any machine)
 Parts: first (refused without the option, then a minute of path tracing), stand, walk, open (walk, in an open place), turn, fight (attacks, dodges, abilities), scene
@@ -88,10 +89,31 @@ def fault(why):
     say("BAD: " + why)
     with open("BAD", "a") as f:
         f.write(f"{time.strftime('%F %T')} in {part()}: {why}\n")
-    lab("set", inst, "install:aberrant.ini:[stereo]mode=off", "--wait")
-    lab("set", inst, "install:aberrant.ini:[stereo]ray_tracing=0", "--wait")
     with open("bad-state.json", "w") as f:
         json.dump(state(), f)
+    flat_or_down()
+
+
+def flat_or_down():
+    if flat():
+        return say("3D and rays are off")
+    say("3D doesn't go off: down")
+    for verb in ("kill", "down"):
+        lab(verb, inst, t=90)
+
+
+def flat():
+    """3D and rays off; true only once it is so: in the file, and no more pairs."""
+    for _ in range(3):
+        for k, v in (("mode", "off"), ("ray_tracing", "0")):
+            lab("set", inst, f"install:aberrant.ini:[stereo]{k}={v}", "--wait")
+        nap(2)
+        a = state()
+        nap(1)
+        b = state()
+        if conf("mode") == "off" and conf("ray_tracing") == "0" and a and b and a["pair"]["pairs"] == b["pair"]["pairs"]:
+            return True
+    return False
 
 
 def monitor():
@@ -360,4 +382,4 @@ if __name__ == "__main__":
     os.environ["QUIVER_SOURCE"], os.environ["QUIVER_LAB_OWNER"] = "agent:aberrant", "claude:aberrant"
     os.chdir(HERE)
     os.makedirs("shots", exist_ok=True)
-    {"monitor": monitor, "launch": launch, "act": lambda: act(sys.argv[3:])}[sys.argv[1]]()
+    {"monitor": monitor, "launch": launch, "flat": flat_or_down, "act": lambda: act(sys.argv[3:])}[sys.argv[1]]()

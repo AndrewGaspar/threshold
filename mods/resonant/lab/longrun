@@ -10,7 +10,7 @@
 #   part NAME                   what goes on now, for the table: load, menu, scene
 #   do PART[:SECONDS] ...       parts on rayblaster, one after the other (list in lab/longrun.py); the first one is always `first`, or `stand` after `launch on`
 #   follow                      until those are done; can be cut off and called again
-#   flat                        3D and rays off, now, and no more parts
+#   flat                        3D and rays off, now, and no more parts; if they don't go off, the instance goes down
 #   down                        the end: stop, logs, kernel lines
 #   fetch NAME                  everything there into build/lab/longrun/NAME, pictures as JPEG but for `stills`, and the report
 set -uo pipefail
@@ -67,7 +67,7 @@ follow)
   while S "pgrep -f '[l]ongrun.py act $I' >/dev/null" 2>/dev/null; do sleep 5; done
   S "cd $T; sed -n '/^== /h;//!H;\${x;p}' parts.log; tail -1 samples.jsonl; cat ~/$G/ABORT 2>/dev/null; exit 0"; x=$(bad); [[ -z $x ]] || { echo "BAD: $x"; exit 1; }; ready ;;
 flat)
-  S "touch $T/STOP; $Q set $I 'install:aberrant.ini:[stereo]mode=off' --wait; quiver lab set $I 'install:aberrant.ini:[stereo]ray_tracing=0' --wait" ;;
+  S "cd $T && touch STOP; QUICK=${QUICK:-1} python3 -I longrun.py flat $I" ;;
 down) S "touch $T/STOP; sleep 1; pkill -f '[l]ongrun.py .*$I'; exit 0"; "$me/session" down ;;
 fetch)
   d=$OUT/${2:?name}; [[ ! -e $d ]] || { echo "$d is there already"; exit 1; }; mkdir -p "$d"

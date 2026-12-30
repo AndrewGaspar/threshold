@@ -299,7 +299,7 @@ bench` writes no `bench.json` when it is cut short; the frame counts are in `abe
 ## Twenty minutes of play with path tracing, before 0.3.0 goes to the person: the plan (waits for the coordinator's word)
 
 The exact package, 3840x2160 HDR, path tracing 3 with Ray Reconstruction, DLSS Performance, half width per eye, no frame generation: what the person will play. Two launches, 45 minutes in
-all. `P=mods/resonant/lab/longrun`, `MOD=` the frozen mod folder for every command. `LONG=1 lab/rehearse` runs it against stand-ins, with a fault, a missing guard, the end time and a made-up Xid.
+all. `P=mods/resonant/lab/longrun`, `MOD=` the frozen mod folder for every command. `LONG=1 lab/rehearse` runs it against stand-ins, with a fault, a missing guard, 3D that will not go off, the end time and a made-up Xid.
 
 **What runs on rayblaster by itself:** the guard with its end time (started before the game, after the upload), the launch, a monitor (every 3 s; at a fault it turns 3D and rays off
 and leaves `BAD`; without a guard it takes the instance down), and the parts. A lost connection stops nothing but menus: those need a look at a picture and a key from here.
@@ -336,6 +336,10 @@ saves) counts as **not covered**, whatever the table says.
 | game, display settings | resolution 3840x2160 (theirs is 5120x1440 now, another display), DLSS Performance (theirs is Quality), **frame generation off (theirs is on)** | yes: the profile has its own copy of the game's settings folder, `renderer.ini` there (`m_iOutputResolution*`, `m_iRenderResolution*`, `m_eDLSSFGMode` 0). Untested by the lab in a real profile; the same four values are what the lab writes |
 | the same | path tracing 3, Ray Reconstruction, HDR | already so |
 | Quiver | *Play on*: the 3D display | theirs |
+
+`lab/preset.py` does that on the machine with the profile, once 0.3.0 is in it: `show PROFILE` (writes nothing), `apply PROFILE`, `undo PROFILE`; `--3d-on` sets `stereo.mode` too. It changes only those values,
+in the profile's own `renderer.ini`, keeps a backup, refuses while the game runs or the profile shares the game's settings, and undo leaves alone what the player changed since. Tried by `lab/preset-test` on
+made-up and lab files with a stand-in for `quiver`; **setting the options through the real Quiver hasn't been tried**.
 
 ## Path tracing in both eyes: one launch (waits for a word of its own)
 
