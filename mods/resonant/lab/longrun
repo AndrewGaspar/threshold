@@ -8,6 +8,7 @@
 #   END='12 minutes' launch on   everything on from the first picture (the options and 3D), film grain off
 #                               The mod's limit of 60 pictures a second is added to that file (CAP=0: not; VKCAP=60: vkd3d's instead, for a build
 #                               without it, and then for the whole launch). Only the timing parts lift it. An uncapped menu ran at over 200
+#                               FG=1: the game's own frame generation on (dynamic) from the start, in the lab's copy of its settings
 #   shot N, key K               into the world and through menus: a look before each key; `key` takes the next picture itself (shots `menu-TIME-K.png`)
 #   part NAME                   what goes on now, for the table: load, menu, scene
 #   do PART[:SECONDS] ...       parts on rayblaster, one after the other (list in lab/longrun.py); the first one is always `first`, or `stand` after `launch on`
@@ -37,7 +38,7 @@ launch)
   [[ -n ${DRY:-} ]] || { sums >"$OUT/package.sha256" && S "cd $T/mod && sha256sum -c --quiet -" <"$OUT/package.sha256"; } || { echo "rayblaster hasn't got this package: $0 put"; exit 1; }
   keep_kernel start || exit 1
   "$me/session" unwatch 2>/dev/null; rm -f "$OUT/ABORT" "$OUT/stalls"; date +%s >"$OUT/t0"
-  "$me/session" settings 3840x2160 hdr rays half $([[ $how == off ]] || echo nograin) || exit 1
+  "$me/session" settings 3840x2160 hdr rays half $([[ $how == off ]] || echo nograin) ${FG:+fg} || exit 1
   trap 'wallpaper restore' EXIT; wallpaper pause "$END" || exit 1
   # 3D off is the package's own file. On: the same file with the person's three choices.
   S "cd $T || exit 1; pkill -f '[l]ongrun.py .*$I'; rm -rf STOP BAD PART samples.jsonl bad-state.json shots perf costs monitor.log parts.log launch.log run
@@ -88,5 +89,5 @@ shot) exec "$me/session" "$@" ;;
 key)
   "$me/session" "$@" || exit; f=$OUT/menu-$(date +%H%M%S)-${2//[^A-Za-z0-9]/_}.png
   L shot $I "$f" --settle "${SETTLE:-1}" >/dev/null && echo "$f" || { echo "no picture after the key: look before the next one"; ready; exit 1; } ;;
-*) sed -n 2,19p "$0"; exit 2 ;;
+*) sed -n 2,20p "$0"; exit 2 ;;
 esac
