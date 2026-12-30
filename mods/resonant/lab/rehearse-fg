@@ -42,9 +42,12 @@ if os.path.exists(ini):
         s["pairs"] += k; s["rays"] += k * (2 if fault == "twice" else 1); s["alone"] += k * (fault == "alone"); s["missed"] += k * (fault == "hud")
     if fg: s["sent"]["own" if conf("mode") == "off" else "packed" if s["menu"] else "pair"] += k; s["shown"] += k * (fg + 1) * (not s["menu"])
 s["t"] = now
-if a[0] == "list":
-    if os.environ["NAME"] != "aberrant-fg": print("aberrant  steam:3669870  1920x1080@60  %s  quiver-only" % ("up" if fault == "lab" else "down"))
-    print("%s  steam:3669870  1920x1080@60  %s  quiver-only" % (os.environ["NAME"], "down" if os.path.exists(home + "/down") else "up"))
+if a[0] == "list":  # as quiver r2790 prints it; one with a longer name is there from the start, ours once created
+    line = lambda name, up: print("%s  steam:3669870  1920x1080@60  %s  quiver-only" % (name, "up" if up else "down"))
+    line("aberrant", fault == "lab"); line(os.environ["NAME"] + "-other", False)
+    if os.path.exists(home + "/created"): line(os.environ["NAME"], not os.path.exists(home + "/down"))
+    print("\nlab folders (copies follow the games' disks):\n  /home/x/quiver-lab (home: manifests, runs, fixtures), 9 GiB free on its disk\n    gold copies: 1875, steam-3669870\n    instance parts: aberrant-fg:prefix, aberrant-fg-pt:prefix")
+elif a[0] == "create": open(home + "/created", "w")
 elif a[0] == "down": open(home + "/down", "w")
 elif a[0] == "up": os.path.exists(home + "/down") and os.remove(home + "/down")
 elif a[0] == "status": print('{"state":{"run":{"phase":"frame","id":1}}}')
@@ -107,6 +110,7 @@ if [[ $rays ]]; then
   is "$(sed -n 's/^\(frame_gen\|half_width\|mode\|pictures\|rays3d\) = //p' "$inst/install/aberrant.ini" | tr '\n' ' ')" "off 1 0 pt,rr 1 " "3D is off at launch, the switches for later are there"
   is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 True 3 0" "path tracing and RR on, FG and HDR off at launch"
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
   SHOW=60 want 0 run
   want 0 perf
   grep -q '50.0/s), 1500 presented' "$OUT/result.txt" && echo "ok: perf notes the rates" || { echo "FAIL: no rates"; rc=1; }
@@ -134,6 +138,7 @@ is "$(sed -n 's/^frame_gen = //p;s/^mode = //p;s/^pictures = //p' "$inst/install
 is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 False 0 0" "FG, RR, path tracing and HDR off at launch"
 is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
 is "$(ls "$inst/lab/steam/remote")" save "a copy of the saves"
+[[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
 SHOW=40 want 0 run
 want 0 hold load 2
 FAULT=ignored want 0 only
