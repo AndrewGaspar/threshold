@@ -15,6 +15,7 @@
 #include "core/log.h"
 #include "core/module.h"
 #include "core/quiver.h"
+#include "closeup.h"
 #include "culling.h"
 #include "feedback.h"
 #include "game.h"
@@ -151,6 +152,7 @@ uintptr_t hk_present(void* self) {
   trace_enter('P');
   uintptr_t r = o_present(self);
   trace_leave('P');
+  closeup_presented();
   feedback_presented();
   pair_presented();
   live_presented(self);

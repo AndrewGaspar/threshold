@@ -279,6 +279,9 @@ static UiTexture* hall_take(const uint32_t* desc);  // fake_hall.h
 static bool hall_give(UiTexture* t);
 static void hall_render(const uint8_t* options);
 static bool hall_on;
+static void depth_render();  // fake_depth.h
+static void depth_present();
+static bool depth_on;
 static void t_take(void* pool, const uint32_t* desc, const char* name, UiTexture** out) {
   if (desc[4] == 0x77 || (hall_on && desc[4] == 4)) return void(*out = hall_take(desc));
   ui_faults += pool != ui_inner || *out || !*name || desc[2] != 1 || desc[3] != 1 || desc[5] != 1 || desc[10] != ~0u;
@@ -622,6 +625,7 @@ static void fake_render(void* self, const uint8_t* o) {
   calls.push_back(c);
   static char lists[0x10000];
   at<Kept>(0x6119610) = {lists + renders, 1, 1};
+  if (depth_on) depth_render();
   float j = float(renders);
   memcpy(me + 0x498, &j, 4);
   if (slow_ms && calls.size() % 2 == 0) Sleep(slow_ms);
@@ -653,6 +657,7 @@ static void fake_present(void*) {
   count_fg();
   if (swapchain_kind == 1) game(0x1d9d5f0);
   sl_present();
+  if (depth_on) depth_present();
 }
 
 // "Apply settings" as far as it matters here: the block becomes the renderer's own, and one that doesn't fit is corrected.
@@ -1359,6 +1364,7 @@ static void test_pair(const Opt& world) {
 }
 
 #include "fake_hall.h"
+#include "fake_depth.h"
 
 static void test_culling() {
   const Opt world = make_options(true, true);
@@ -1709,6 +1715,11 @@ int main(int argc, char** argv) {
   }
   if (how == "hallway") {  // a picture that is fed back to itself: each eye its own
     test_hallway();
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "thread") {  // frame generation presents on a thread of its own: the depth is still read by the renderer
+    test_thread();
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }

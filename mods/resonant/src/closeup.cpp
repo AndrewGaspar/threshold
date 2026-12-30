@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "core/log.h"
-#include "core/present.h"
 #include "game.h"
 #include "markers.h"
 #include "stereo_common/comfort.h"
@@ -46,9 +45,9 @@ markers::Grid g_grid;
 constexpr double kNearFraction = 0.05;  // near over 5 % of the picture
 constexpr double kPollMs = 100;         // between readings; every pair while a new shot has none
 
-// The renderer's thread only (it is the one that presents), but for the atomics of the status.
+// The renderer's thread only, but for the atomics of the status.
 stereo_comfort::Limiter g_limit;
-uint64_t g_pair = 0, g_want = 0;  // g_want: the pair whose depth Present reads
+uint64_t g_pair = 0, g_want = 0;  // g_want: the pair whose depth is read after its present
 std::atomic<uint32_t> g_read{0}, g_missed{0}, g_limited{0}, g_steps{0}, g_cuts{0}, g_lag{0};
 std::atomic<double> g_near{0}, g_mm{0}, g_asked{0};
 std::atomic<const char*> g_miss_why{""};
@@ -135,13 +134,15 @@ double closeup_separation(const stereo_common::Options& o, const uint8_t* view, 
 
 const markers::Grid& closeup_grid() { return g_grid; }
 
-void closeup_present(IDXGISwapChain* sc) {
+// Not in the swapchain's Present: with frame generation Streamline calls that on a thread of its own, at any time in the next
+// update, when the engine makes its list anew and the numbers read here may be in use.
+void closeup_presented() {
   const uint64_t want = g_want;
   if (!want) return;
   g_want = 0;
   const void* d = linear_depth();
   if (d && stereo_common::rows_request(kD3dTexture, d, global<uint32_t>(kRenderSize), global<uint32_t>(kRenderSize + 4),
-                        static_cast<ID3D12CommandQueue*>(present_queue(sc)), kRows * kFiner, want))
+                        engine_queue(), kRows * kFiner, want))
     return;
   g_miss_why = d ? stereo_common::rows_why() : "no linear depth";
   if (!g_missed++) TH_LOG("stereo: the close-up limit has no depth reading: %s", g_miss_why.load());

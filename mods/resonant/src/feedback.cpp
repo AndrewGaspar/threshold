@@ -230,7 +230,6 @@ void drop(bool all) {
 }
 
 // --- copies on the engine's queue -----------------------------------------------------------------------
-constexpr uintptr_t kQueue = 0x5ed76a8;  // object with the ID3D12CommandQueue* at +0x10
 struct Slot {
   ID3D12CommandAllocator* alloc = nullptr;
   ID3D12GraphicsCommandList* list = nullptr;
@@ -597,8 +596,7 @@ void feedback_presented() {
   if (g_make.empty() && g_shift.empty() && !g_hiss.resource_seen) return;
   const auto make_these = std::exchange(g_make, {});
   const auto shift_these = std::exchange(g_shift, {});
-  auto* holder = global<uint8_t*>(kQueue);
-  auto* queue = holder ? get<ID3D12CommandQueue*>(holder, 0x10) : nullptr;
+  ID3D12CommandQueue* queue = engine_queue();
   if (!queue || !init(queue)) return;
   Slot& s = g_slots[g_pos];
   if (s.fence > g_fence->GetCompletedValue()) return void(no("the GPU is behind"));
