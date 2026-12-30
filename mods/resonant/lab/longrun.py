@@ -147,7 +147,9 @@ def monitor():
             with open("samples.jsonl", "a") as f:
                 f.write(json.dumps(row) + "\n")
             on = row["mode"] == "sbs" and row["ray_tracing"] == "1"
-            refused = refused + 1 if on and p["why"] not in ("", "-") else 0  # twice: a switch takes a moment
+            # With frame generation on from the start, 3D waits for the world: until then the upscaler isn't chosen.
+            waits = row["part"] in ("menu", "load") and p["why"].startswith("frame generation is on")
+            refused = refused + 1 if on and not waits and p["why"] not in ("", "-") else 0  # twice: a switch takes a moment
             why = ("3D stopped itself: " + p["why"] if p["stopped"] else "the right eye built a scene of its own" if row["alone"] > alone
                    else "no 3D: " + p["why"] if refused > 1 else f"graphics memory {card[0]:.0f} MiB" if card and card[0] >= MOST else "")
             if why and not os.path.exists("BAD"):
