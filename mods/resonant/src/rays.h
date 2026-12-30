@@ -4,7 +4,7 @@
 // Ray tracing with both eyes: the update's one scene build. For development and off: [debug] rays3d in aberrant.ini, which
 // the shipped one doesn't have, lifts the refusals it names ("rt", "pt", "rr", by commas: ray tracing, path tracing, Ray
 // Reconstruction). Then the second eye skips the engine's work on the scene for the rays and traces what the first one
-// built (raytracing.md section 2). NOT RUN IN THE GAME: the same step, done wrong, hung the graphics card in Control.
+// built (raytracing.md section 2). RUN ONCE IN THE GAME (LAB.md, r16): the same step, done wrong, hung the graphics card in Control.
 namespace aberrant {
 
 struct RaysAllowed {

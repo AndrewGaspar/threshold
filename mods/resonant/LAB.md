@@ -300,7 +300,7 @@ bench` writes no `bench.json` when it is cut short; the frame counts are in `abe
 
 The goal: path tracing with Ray Reconstruction in both eyes, half width per eye, DLSS Performance. **Rays in both eyes hung the card in Control**; the person knows
 that a hang can freeze the desktop, need a reboot and cost unsaved work, and has allowed these tests (2026-12-29). Each launch still waits for the coordinator's
-word. Prepared: one scene build per update and histories per eye (`rays.cpp`, raytracing.md sections 2 and 3), half width (`half.cpp`); neither has run in the game.
+word. Prepared: one scene build per update and histories per eye (`rays.cpp`, raytracing.md sections 2 and 3), half width (`half.cpp`). **Run once: next section.**
 
 `P=mods/resonant/lab/rays3d MOD=(a build with src/half.cpp)`; 3840x2160 HDR, no frame generation, everything after the launch changed live (one eye: every such
 change went through in r15). `RAYS3D=1 lab/rehearse` runs all of it against stand-ins.
@@ -333,6 +333,25 @@ change went through in r15). `RAYS3D=1 lab/rehearse` runs all of it against stan
 `MINUTES=$(( ($(date -d 19:53 +%s) - $(date +%s)) / 60 ))`, so that the guard ends it in time by itself.
 
 To end it at once: `$P flat` (3D and rays off), or `$P down`.
+
+## Path tracing in both eyes: the first run (r16, 2026-12-29, 19:12 to 19:51): clean
+
+`mod-df30ae5` (dxgi.dll 5bbc03df5dd5), 3840x2160 HDR, half width per eye, DLSS Performance. **0 Xid or `NVRM` lines, 3D never stopped, no update without a pair, `second_alone` 0.** [M]
+
+| Step | Result |
+|---|---|
+| half width, no rays | 114 pairs a second, 79 at full width; HUD whole in both halves |
+| reflections, 30 s; the same place loaded again; 30 s | 88 pairs a second at most; clean |
+| all ray tracing with Ray Reconstruction, 30 s; **another place loaded**; 30 s | 63, there 50; clean |
+| path tracing with Ray Reconstruction, 60 s; another place loaded; 30 s | 69 and 67; clean |
+| `look` | after a turn both eyes calm down alike (2.19 and 2.20 s); flicker 0.367 % and 0.365 %; no ghost seen in either eye |
+| `perf` | 84.5 / 65.5 / 49.7 pairs a second at Ultra Performance / Performance / Quality (raytracing.md section 6) |
+| `hold 2` with some walking and turning | clean; memory 14.1 to 14.5 GB, 81 degrees |
+
+- Path tracing was on in both eyes for 16 minutes in all, mostly standing still. **Not covered:** ten minutes of play, a fight, a cutscene, an open place, full width with rays, frame generation.
+- **"AT SCREEN DEPTH"** from `noise` isn't path tracing: three pictures of the same place without rays have the same kind of noise fixed to the screen, and more of it (0.59 % against 0.23 % of fine
+  change, a part of it alike in both eyes). Film grain is on in these settings and would do that; not tried with it off.
+- The connection was lost for minutes at a time; the guard on rayblaster didn't need it. The upload of the build alone took three minutes: arm the guard's end after it (`session watch`).
 
 ## What rays cost one eye: the plan (one launch, about 25 minutes, waits for the GO)
 
