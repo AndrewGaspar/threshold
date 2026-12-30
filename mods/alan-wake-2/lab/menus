@@ -9,6 +9,7 @@ OUT = os.environ.get("OUT", ROOT + "/build/slot"); LAB = ["quiver", "--machine",
 I = os.environ.get("INSTANCE", "overlap")
 S = [("s1", "1900x740+10+170", ["key", I, "Return"]),
      ("s4", "620x60+5+5", ["click", I, "0.905", "0.91", "--window"]),
+     ("s4b", "1900x250+10+170", ["click", I, "0.905", "0.91", "--window"]),   # the same box as Quiver r2828 shows it, on the whole display
      ("s5", "660x130+630+415", ["key", I, "Return"]),
      ("s6", "940x230+490+425", ["key", I, "Return"]),
      ("s7", "350x50+785+798", ["key", I, "Return"]),

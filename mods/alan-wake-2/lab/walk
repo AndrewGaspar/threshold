@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# walk INSTANCE [TURN MS]...: turn, walk, picture; all on rayblaster; a montage of the left halves
+I=$1; shift; Q=~/.local/bin/quiver; export QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap; cd ~/.cache/threshold/g1; rm -f r-*.jpg; n=10
+while (($#)); do [[ $1 == 0 ]] || $Q lab mouse $I --steps 25 $1 0 >/dev/null
+ [[ $2 == 0 ]] || $Q lab key --hold $2 $I ${K:-w} >/dev/null; shift 2; sleep .3
+ $Q lab shot $I $PWD/r.png --settle 0 >/dev/null; magick r.png -crop 960x1080+0+0 +repage -resize 480x270\! -gamma 1.3 r-$n.jpg; n=$((n+1)); done
+magick montage r-*.jpg -tile 3x -geometry +2+2 m.jpg

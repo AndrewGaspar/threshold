@@ -61,6 +61,9 @@ ok "a crash in the log stops it, and the log is kept" 'grep -q 0xc0000005 "$G/AB
 reset; echo "now the process is gone" >"$G/freeze.log"; guard 6; ok "a game that is gone is a warning" '[[ ! -e $G/ABORT ]] && grep -q "is gone" "$G/WARN"'
 reset; echo "HANG now nothing presented" >"$G/freeze.log"; guard 40
 ok "a hang: evidence, then down" 'grep -q "nothing presented" "$G/ABORT" && ls "$G"/hang-*/hang.png >/dev/null && grep -q "lab down" "$T/calls"'
+mkdir -p "$HOME/.cache/threshold/box"; magick -size 1920x1080 xc: -seed 1 +noise Random "$T/box.png"; cp "$T/box.png" "$HOME/.cache/threshold/box/disk.png"
+reset; echo "STILL now" >"$G/freeze.log"; cp "$T/box.png" "$T/screen.png"; guard 8; ok "a known box that waits is a warning" '[[ ! -e $G/ABORT ]] && grep -q "box (disk)" "$G/WARN"'
+reset; echo "STILL now" >"$G/freeze.log"; magick -size 1920x1080 xc: -seed 2 +noise Random "$T/screen.png"; guard 40; ok "no picture for 30 s without a known box is a hang" 'grep -q "no known box" "$G/ABORT" && grep -q "lab down" "$T/calls"'
 reset; cp "$T/dark.png" "$T/screen.png"; guard 25; ok "a black screen is only a warning" '[[ ! -e $G/ABORT ]] && grep -q "black screen" "$G/WARN"'
 reset; LIFE=4 guard 20; ok "its time is limited" 'grep -q "4 s are over" "$G/ABORT" && grep -q "lab down" "$T/calls"'
 echo x >"$G/ABORT"; ok "a step after that refuses" '! "$L/slot" live >"$T/l.log" && grep -q "ABORTED: x" "$T/l.log"'

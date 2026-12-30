@@ -563,6 +563,27 @@ Not reached: fight, conversation.
 
 Launch G, r3, 18:24:26-18:24:49: closed on request after 25 s, 3D never on. 47cd913 starts, says "mono", no fault. The fade, the fight and the conversation are still open.
 
+## Results: launch G, `overlap-long` r4 and r5, 2026-12-30 10:26-11:12 [live]
+
+47cd913 (0.1.8) as shipped, GE-Proton11-12-hypxr-aw2 on ntsync, 1080p60, DLSS from 720p, RT, PT, RR and FG off. No Xid or NVRM line (kernel lines from 08:17 to 11:12), no fault, no stall with 3D on.
+
+r4: stopped by our own guard at the game's "no connection" box, which draws nothing until it is answered. Since Quiver r2828 [by the dates; the box itself is still 640x250] its picture is 1920x1080, so `menus` didn't know it. Both forms are known now, and before 3D the guard looks at the screen before it calls a stop a hang.
+
+r5, 36 minutes, 88,196 pairs (25 minutes with 3D), failed 0. Ended when the person wanted the machine.
+
+| | Result |
+|---|---|
+| **Fade from black after a load** (earliest save; the third chapter) | two views, both halves equally bright all the way up, about 1 s: 6.28/6.29, 10.54/10.51, 15.54/15.45, 25.10/24.98; 8.20/8.36, 20.05/20.32, 33.23/33.53. Not known: whether this fade is one 0.1.6 gets wrong. A run without the fix at the same place would say (7a98827: 0.1.6 with the recorder) |
+| Recordings, 14 of 20 to 30 s: cuts, loads, exit to the menu, chapter starts, a scene | no half black or much darker while the other shows a picture. In the first one the uneven frames are the full-width video before the first pair |
+| **Layout** | "mono" and full-width menus and video with 3D on, "hsbs" with the first pair; stays through pause menu, load lists, five loads, exit to the main menu; `mode=off` there: "mono", full width at once; on again: still "mono" until the next pair. No change in between |
+| **A scene with its own cameras**, close-ups and blur (Night Springs, episode 1) | "cutscene yes"; near -13 to -22 px; separation glides from 32.5 to 2.45 mm at the closest; the person's edge sharp and the background blurred right up to it, the same in both halves |
+| Conversation in the play camera, prompts, goals, menus | in both halves, prompt at the same height |
+| Prerendered videos | the same picture in both halves |
+| **Update rate** | median 60. **About 42 a second for two and a half minutes** at the start of chapter "Return 7" (10:56:47-10:59:20) and for some 20 s of the load before it. Not explained: it stayed at 37 for a moment without a world too, other work ran on the machine that morning, and 2D wasn't measured there |
+
+Not reached: a fight, being hit, dying, a video on a screen in the world.
+For the next time: the pause menu's Load list has Chapter Select (hold space; only in our copy). Drive with one script on rayblaster (`lab/walk`): calls through the laptop hung for up to 100 s, `slot stop` among them, which now takes the instance down first and over there.
+
 ## The next launches, planned 2026-12-29 [not run]
 
 **First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.

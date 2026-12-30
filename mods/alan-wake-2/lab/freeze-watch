@@ -7,6 +7,7 @@
 # EVENTS:LINES instead of a pid: wait for the next "process up" in that file, after its first LINES lines.
 # A line starting with HANG is a verdict, and `slot guard` ends the run on it: THREAD isn't there START s
 # after the game's start (it isn't there before the first screen has got its key: r19), or it slept for STALL s (7 s was the longest good one).
+# LIMIT: a file with another STALL, read each second. The start boxes (disk, no connection) draw nothing until they are answered (launch G, r4).
 # ptrace_scope=1 on rayblaster: syscall numbers and native backtraces aren't readable from here.
 pid=$1 name=${2:-vkd3d-swapchain} START=${START:-600} STALL=${STALL:-30}
 now() { date '+%F %T.%3N'; }
@@ -47,8 +48,9 @@ while [[ -d /proc/$pid ]]; do
   c=$(sw "$tid"); n=$(ls /proc/$pid/task | wc -l)
   (( n == n0 )) || { echo "$(now) threads: $n0 -> $n"; n0=$n; }   # threads starting or ending, to set against the stall
   if [[ $c == "$last" ]]; then
-    quiet=$((quiet + 1)); case $quiet in 4|15|40) capture $quiet;; esac
-    ((quiet != STALL)) || echo "HANG $(now) nothing presented for about $STALL s"
+    quiet=$((quiet + 1)); [[ -z ${LIMIT:-} || ! -e $LIMIT ]] || ((quiet != STALL)) || echo "STILL $(now) nothing presented for about $quiet s, before 3D"
+    case $quiet in 4|15|40) capture $quiet;; esac
+    lim=$(cat "${LIMIT:-/dev/null}" 2>/dev/null); ((quiet != ${lim:-$STALL})) || echo "HANG $(now) nothing presented for about $quiet s"
   else
     (( quiet < 4 )) || echo "$(now) running again after $quiet s"
     quiet=0; last=$c

@@ -189,12 +189,25 @@ guard)
     cp "$OUT"/{freeze,kernel}.log "$(log)/overlap.log" "$d/" 2>/dev/null || true
     say "evidence: $d"; down "$1"
   }
-  n=0 dark= blind=0
+  n=0 dark= blind=0 still=0
+  known_box() {   # by its text, compared with a picture of each
+    local r d
+    for r in "$HOME/${GD%/*}"/box/*.png; do
+      d=$(magick compare -metric NCC \( "$1" -crop 1900x740+10+170 +repage -colorspace gray \) \( "$r" -crop 1900x740+10+170 +repage -colorspace gray \) null: 2>&1 | sed 's/.*(\(.*\)).*/\1/')
+      [[ $d =~ ^[0-9.e-]+$ ]] && awk "BEGIN{exit !($d <= .08)}" && { basename "$r" .png; return; }
+    done; return 1
+  }
   while sleep 1; do
     (( SECONDS < LIFE )) || down "$LIFE s are over"
     fault
     kill -0 $j 2>/dev/null || warn "lost the kernel journal: a GPU fault would go unseen"
     ! grep -q 'the process is gone' "$OUT/freeze.log" 2>/dev/null || warn "the game's process is gone"
+    # Before 3D is on, a stop is first looked at: one of the game's boxes (disk, no connection) waits for an answer, anything else is a hang.
+    s=$(grep -c '^STILL' "$OUT/freeze.log" 2>/dev/null) || s=0
+    if (( s > still )); then still=$s
+      if timeout 30 quiver "${M[@]}" lab shot $I "$OUT/still.png" --settle 0 >/dev/null 2>&1 && box=$(known_box "$OUT/still.png"); then warn "the game waits in a box ($box): answer it"
+      else hang "nothing presented for 30 s, and no known box on the screen"; fi
+    fi
     if x=$(grep -m1 '^HANG' "$OUT/freeze.log" 2>/dev/null); then hang "$x"; fi
     if (( ++n % 4 == 0 )); then p=$(playing) || true
       # One missing answer is no reason to stop, three in a row are.
@@ -216,7 +229,8 @@ run0)
   # The watch starts first, so it also sees a start that never gets to a picture.
   e=Games/quiver-lab/instances/$I/events.jsonl; k=$(R <<<"wc -l <~/$e")
   R "$GD" "$e:$k" "${START:-600}" "${STALL:-30}" <<'S'
-START=$3 STALL=$4 setsid bash "$1/mods/alan-wake-2/lab/freeze-watch" "$2" >"$1/out/freeze.log" 2>&1 </dev/null &
+echo 120 >"$1/out/limit"   # until 3D goes on (`slot on3d`)
+START=$3 STALL=$4 LIMIT=$1/out/limit setsid bash "$1/mods/alan-wake-2/lab/freeze-watch" "$2" >"$1/out/freeze.log" 2>&1 </dev/null &
 echo $! >"$1/out/freeze.pid"; touch "$1/out/looking"
 S
   say "launch: $pr, ${MOD##*/}"; Q launch $I "${m[@]}" --wait frame --timeout 120 | tail -3; say "frame"
@@ -269,7 +283,7 @@ opt)
   setw "${a[@]}"; live ;;
 on3d)
   # Only in a drawn world. Says what it finds and leaves the game up: look at the picture and the log, then decide.
-  live; st=(${2:+"install:overlap.ini:[stereo]stage=$2"}); J=mods/alan-wake-2/lab
+  live; R "$GD" <<<'rm -f "$1/out/limit"'; st=(${2:+"install:overlap.ini:[stereo]stage=$2"}); J=mods/alan-wake-2/lab
   setw 'install:overlap.ini:[trace]enabled=1' 'install:overlap.ini:[trace]interval_ms=2000' 'install:overlap.ini:[stereo]mode=sbs' "${st[@]}" || true
   for ((i = 0; i < 20; i++)); do
     sleep 3; r=0; m=$($J/judge "$(log)/overlap.log") || r=$?
@@ -329,15 +343,19 @@ tape|strips)
   live; say "tape $n: $a"
   [[ $1 == tape ]] || mods/alan-wake-2/lab/halves "$OUT/$n.raw" ;;
 stop)
-  # What the guard has comes here first; its evidence stays there until the next `up`.
+  # Down first, by a command over there: Quiver's own calls from here hung for minutes in launch G (r5) while somebody waited for the machine.
+  R "$I" <<'S' || say "NOT TAKEN DOWN: no answer"
+export PATH=$PATH:$HOME/.local/bin QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
+quiver lab kill "$1" | tail -1; quiver lab down "$1" | tail -1; true
+S
+  wallpaper restore || say "LOOK: the wallpaper wasn't given back; its keeper there tries again at its end time"
+  # What the guard has comes here; its evidence stays there until the next `up`.
   rm -rf "$OUT/guard"; X tar -C "$GD/out" -c . 2>/dev/null | { mkdir -p "$OUT/guard"; tar -C "$OUT/guard" -x 2>/dev/null; } || true
   R "$GD" <<'S' || say "THE GUARD WASN'T STOPPED: no answer"
 for p in guard freeze; do [[ ! -e $1/out/$p.pid ]] || { kill -- -"$(cat "$1/out/$p.pid")" 2>/dev/null; rm "$1/out/$p.pid"; }; done
 rm -f "$1/out/looking"
 S
   cp "$(log)/overlap.log" "$OUT/" 2>/dev/null || true
-  Q kill $I | tail -1 || true; Q down $I | tail -1 || true
-  wallpaper restore || say "LOOK: the wallpaper wasn't given back; its keeper there tries again at its end time"
   keep_kernel end || true
   # Asked again from the journal itself: the guard's copy ends with the guard.
   if [[ -s $OUT/up-since ]]; then
