@@ -610,7 +610,8 @@ Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G
 
 ## The Hiss' flames, and a fight: the plan (one launch, about 15 minutes, waits for a go)
 
-What for: feasibility.md, section 20. The build is `mod-57051d2` (0.4.1 with `debug.hiss_mask`), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the slot: `lab/night put hiss`.
+What for: feasibility.md, section 20. The build is `mod-57051d2` (0.4.1 with `debug.hiss_mask`), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the slot: `lab/night put hiss`, and `NIGHT=1 lab/rehearse` (6 minutes on the laptop):
+it passed at 10:35 on 30 December, and after the order of the last two settings was changed it failed at 10:40 in a check of the rehearsal's own, which read the settings before the switch was made; corrected, **not run since**.
 
 | | | min |
 |---|---|---|
@@ -626,7 +627,7 @@ What for: feasibility.md, section 20. The build is `mod-57051d2` (0.4.1 with `de
 | Outcome | Means |
 |---|---|
 | `no-sep` alike over 0.9 | nothing advances once per view; all of the difference comes from the two eyes' places |
-| `no-sep` clearly lower | something does, or ray noise is enough to part them. `no-sep-shared` tells the two apart: near 1 there means that the input is the same and two fluids part by themselves |
+| `no-sep` clearly lower | something does, or ray noise is enough to part them. `no-sep-shared`, just before it, tells the two apart: near 1 there means that the input is the same and the two fluids, which start `no-sep` as copies of one, part by themselves |
 | `moved` and `moved2` above `game` and `game2` | the pattern is it: on by default at a distance worth choosing, after a look by the user |
 | no gain, `no-sep` over 0.9 | the fluids part by the parallax alone: only one fluid for both eyes helps |
 | right half stronger in `game`, left in `swapped` | it goes with the eye's place; still the right: with the second render, so it is ours, and `no-sep` shows it too |

@@ -755,7 +755,7 @@ over the picture by that depth. Sizes at 4K with DLSS Performance: colour 1280x7
 
 **The pattern.** The step that lets the flames fade (`hiss_simulation`) reads `g_tHissMask` at the pixel's place on the screen plus time, and lets them fade up to
 0.3 a unit of time where the pattern is bright, not at all where it is dark; the same number also sets how much they spread and take the scene's colour. The texture is
-`hiss_pattern_01` (512x512; of 38,725 textures the only one whose id is in the graph), stretched once over the screen: hard stripes, about 1 % of the width each. Both eyes read
+`hiss_pattern_01` (512x512; of 38,725 textures the only one whose id is in the graph), stretched once over the screen: hard stripes, about 2 % of the width each. Both eyes read
 it at the same place, so it lies at the depth of the screen while the box is behind it. How much of it still agrees [computed from the texture]:
 
 | offset, of 3840 | -8 | -16 | -26 (the box) | -40 (far away) | -80 |

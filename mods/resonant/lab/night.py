@@ -199,8 +199,9 @@ def gap():
 def flames():
     """args: METRES, how far the Hiss flames are. A still camera on them, nobody touches anything. What each outcome means: LAB.md, "The Hiss' flames"."""
     m = {"hiss_mask": args[0]}
-    for name, kv in (("game", {}), ("moved", m), ("no-sep", {"separation": 0}), ("game2", {}), ("moved2", m), ("shared", {"feedback": 0}), ("swapped", {"swap_eyes": 1}),
-                     ("no-sep-shared", {"separation": 0, "feedback": 0})):
+    for name, kv in (("game", {}), ("moved", m), ("game2", {}), ("moved2", m), ("shared", {"feedback": 0}), ("swapped", {"swap_eyes": 1}),
+                     # In this order: the second one's two fluids start as copies of the first one's only one.
+                     ("no-sep-shared", {"separation": 0, "feedback": 0}), ("no-sep", {"separation": 0})):
         arm(name, kv, settle=5, pictures=15)
 
 
