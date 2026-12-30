@@ -15,7 +15,7 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.ray_tracing", "stereo.half_width", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.ui_markers", "stereo.ui_reticle", "stereo.ui_hidden", "stereo.ui_fade", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.ray_tracing", "stereo.half_width", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.ui_markers", "stereo.ui_reticle", "stereo.ui_hidden", "stereo.ui_fade", "stereo.feedback", "stereo.swap_eyes"]
 
 [[page]]
 id = "development"
@@ -147,6 +147,18 @@ max = 100
 step = 5
 unit = "%"
 default = 60.0
+apply = "live"
+
+[option."stereo.feedback"]
+type = "enum"
+label = "Pictures within pictures"
+help = "For effects that draw their own last picture into the next one: the endless hallway (checked in the game), and travel doors, trails and the Hiss (not checked yet). As in the game, each eye finds the other eye's picture there; the last choice also lets the hallway run on into the distance."
+values = [
+  { value = "0", label = "As in the game: one for both eyes" },
+  { value = "1", label = "One for each eye" },
+  { value = "2", label = "One for each eye, and an endless hallway" },
+]
+default = "2"
 apply = "live"
 
 [option."stereo.effects_once"]

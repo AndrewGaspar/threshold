@@ -1,6 +1,6 @@
 id = "aberrant"
 name = "Aberrant"
-version = "0.3.1"
+version = "0.3.2"
 kind = "mod"
 description = "Stereoscopic 3D for CONTROL Resonant (test version). Needs frame generation off in the game. For ray tracing or path tracing in 3D, turn on the option \"Ray tracing in both eyes\"."
 save_compatible = true

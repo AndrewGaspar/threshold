@@ -339,7 +339,7 @@ void engine_start() {
   if (known_build())
     quiver_live({"stereo.mode", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes",
                  "stereo.ray_tracing", "stereo.half_width", "stereo.ui_markers", "stereo.ui_reticle",
-                 "stereo.ui_hidden", "stereo.ui_fade", "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
+                 "stereo.ui_hidden", "stereo.ui_fade", "stereo.feedback", "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
   if (g_state == State::idle) TH_LOG("engine: nothing is on: no hooks installed");
 }
 

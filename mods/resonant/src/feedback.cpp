@@ -25,7 +25,7 @@ namespace {
 
 using namespace th;
 
-std::atomic<int> g_mode{0};
+std::atomic<int> g_mode{2};
 bool g_ok = false;
 std::atomic<uint32_t> g_own{0}, g_own_mb{0}, g_marked{0}, g_halls{0}, g_shifted{0}, g_failed{0}, g_over{0};
 std::atomic<const char*> g_why{""};
@@ -351,7 +351,7 @@ bool make(ID3D12GraphicsCommandList* list, uint32_t handle) {
 
 void feedback_register() {
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
-    if (id == "stereo.feedback") g_mode = v == "2" ? 2 : v == "1" ? 1 : 0;
+    if (id == "stereo.feedback") g_mode = v == "0" ? 0 : v == "1" ? 1 : 2;
   });
 }
 

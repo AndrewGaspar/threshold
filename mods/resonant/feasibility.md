@@ -587,8 +587,11 @@ The scene's depth is the close-up limit's (72 rows, every fourth texel), copied 
 
 ## 18. The infinite hallway: pictures an effect graph feeds back to itself
 
-The user's report: a room that repeats without end "doesn't read as infinite" in 3D. The fix has run on the stand-in
-only, never in the game.
+The user's report: a room that repeats without end "doesn't read as infinite" in 3D. The fix is on by default since 0.3.2 (`stereo.feedback` = 2), and on the options page.
+
+**In the game** [M, 2026-12-30, that hallway, 3840 wide]: a lamp's copies 1, 2, 3 at -37, -37, -39 with 2, where 0 gave +19.5, -9.6, +4.2 and 1 gave -18, -8.5, -4.2. 0.25 ms of 25 ms; 18 textures, 197 MB, 102 at half width.
+The Gap looks right with it. Looked at standing, turning by steps and walking up, in stills; not in motion. **Not tested in the game: everything else that 1 and 2 touch**, which is the travel doors, the trails
+of a dodge and of double exposure, and the Hiss (below). If one of those looks wrong in 3D, `feedback` 0 tells whether it is this.
 
 **How the game draws it** [S: `boss_gate_generic.gfxgraph` and `boss_gate.binshader`, technique `recursion_pattern_feedback`]. No mirror, portal, second
 camera or ray: a surface in the opening shows a picture that the graph copied from the engine's colour at an earlier render (`copySampling` into the
@@ -637,7 +640,7 @@ update shows the old state in one eye. That the game's graph has these commands 
 have no parallax of their own beyond the offset (things don't uncover anything); whole texels only, so up to half a pixel off per eye; a strip as
 wide as A/2 at one edge of the kept picture is unmoved.
 
-**The mod** (`src/feedback.cpp`, `stereo.feedback`, live, 0 by default and not in the package):
+**The mod** (`src/feedback.cpp`, `stereo.feedback`, live, 2 by default):
 - 1: before a pair it follows the update's commands. A lasting texture (type 3, life 1) counts as the eye's when a dispatch writes it that reads an
   engine texture (type 6, 7) or another such texture, or when something is drawn into it with the picture's view (`+0x38` of the draw against the two handles
   above); exchanges of textures carry it on. It gets a second texture from the engine's pool (`0x2ff9af0`, description by `0x31b57a0`), filled with the first
@@ -655,13 +658,9 @@ exposure (`PlayerBlurredPrevRT`, `ObjectBlurredPrevRT`), and the Hiss (`rmd_hiss
 gives no motion, so if it is drawn before DLSS, DLSS follows whatever has motion there, as in 2D, with each eye's own history. Before or after: the
 kept texture's size in the log tells.
 
-**Cost** [G]: per texture its size again (4K, 4 bytes a texel, without levels: 32 MB; 8 bytes: 63 MB); mode 2 four full copies per update while the
+**Cost** [G; measured above]: per texture its size again (4K, 4 bytes a texel, without levels: 32 MB; 8 bytes: 63 MB); mode 2 four full copies per update while the
 hallway is on, some tenths of a millisecond at 4K on the user's card. Nothing on the CPU but following a few dozen commands.
 
-## Not established
-
-Whether 3D holds in cutscenes, combat, other levels and long play; any cost figure; the complete per-eye state; the camera-relative
-question; packet ids for begin and present (inferred from order); NoMoreFlat's method.
 ## 19. Black specks: the test for what is hidden forgets the projection's shift
 
 The user's report: black specks on the back of the jacket, in the left eye only, gone after a turn of 30 degrees. In the lab [M, LAB.md]: only in the render that comes first; only with the sideways shift of the projection
@@ -694,3 +693,7 @@ If 1 and 3 both clear the specks, this was the cause; 3 alone: the test has anot
 
 **Open:** the terrain has the same fault, but its shader takes a matrix the processor makes (`0x31914e0`), so it isn't corrected. Pieces of ground missing beside a near object, in the first eye, would be this.
 
+## Not established
+
+Whether 3D holds in cutscenes, combat, other levels and long play; any cost figure; the complete per-eye state; the camera-relative
+question; packet ids for begin and present (inferred from order); NoMoreFlat's method.

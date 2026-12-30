@@ -8,7 +8,8 @@
 //   stereo.feedback = 0  as the game has it: one for both eyes
 //                     1  one per eye
 //                     2  and the hallway's copies recede to infinity (their picture is moved by the eye's offset there)
-// NOT RUN IN THE GAME: off by default and not in the options page.
+// 2 is the default, looked at in the game's hallway and in the Gap. The travel doors, trails and the Hiss (1 and 2 treat them
+// alike) weren't.
 namespace aberrant {
 
 void feedback_register();  // config
