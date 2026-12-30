@@ -25,7 +25,8 @@ cat >"$t/.local/bin/quiver" <<'Q'
 import json, os, re, subprocess, sys, time
 sys.path.insert(0, os.environ["LAB"])
 import numpy as np, pictures_fg as p
-home, fault = os.environ["FAKE"], os.environ.get("FAULT", "")
+home = os.environ["FAKE"]
+fault = open(home + "/fault").read().strip()  # from a file: the guard, started without it, asks for the state as well
 I = home + "/Games/quiver-lab/instances/" + os.environ["NAME"]; ini, run = I + "/install/aberrant.ini", I + "/lab/runs/r1/"
 a = sys.argv[1:]
 if a[0] == "--machine": a = a[2:]
@@ -35,12 +36,20 @@ f = home + "/state"; s = json.load(open(f)) if os.path.exists(f) else {"t": time
 conf = lambda k: re.search(rf"^{k} = ?(.*)", open(ini).read(), re.M)[1]
 now = time.time()
 if os.path.exists(ini):
-    s.setdefault("rays", 0); s.setdefault("missed", 0); s.setdefault("alone", 0)
+    s.setdefault("factors", [0] * 6); s.setdefault("changes", 0); s.setdefault("rays", 0); s.setdefault("missed", 0); s.setdefault("alone", 0)
     k = int((now - s["t"]) * 60); fg = (re.findall(r"\d+", conf("renderer")) or ["0"])[0]; fg = int(fg)
     two = conf("mode") == "sbs" and not s["menu"]
     if two:
         s["pairs"] += k; s["rays"] += k * (2 if fault == "twice" else 1); s["alone"] += k * (fault == "alone"); s["missed"] += k * (fault == "hud")
     if fg: s["sent"]["own" if conf("mode") == "off" else "packed" if s["menu"] else "pair"] += k; s["shown"] += k * (fg + 1) * (not s["menu"])
+    if fg and two:  # 60 pairs a second on a 240 Hz display
+        aims = [float(x) or 240 for x in conf("fg_target").split("/")] if fg == 6 else []
+        by = [max(1, min(6, round(x / 60))) for x in aims] or [fg + (conf("only_generated") != "1")]
+        if fault == "stuck" and fg == 6: by = [1]
+        if fault == "steady" and len(by) == 2: by = by[:1] * 2
+        if fault == "fewer": by = [2]
+        for i, x in enumerate(by): s["factors"][x - 1] += k // len(by) + (i < k % len(by))
+        if len(set(by)) > 1: s["changes"] += k // 30
 s["t"] = now
 if a[0] == "list":  # as quiver r2790 prints it; one with a longer name is there from the start, ours once created
     line = lambda name, up: print("%s  steam:3669870  1920x1080@60  %s  quiver-only" % (name, "up" if up else "down"))
@@ -88,14 +97,15 @@ elif a[0] == "call":
     st = [0, 2 if fault == "status" else 0]; two = conf("mode") == "sbs"
     print(json.dumps({"pair": {**extra, "pairs": s["pairs"], "stopped": False, "why": "", "probe": {"record": {"left": 0, "done": s["done"]}}, "fg": {
         "wanted": True, "hooked": True, "running": bool(fg) and two, "refused": fault == "refused", "mode": 0 if not fg or s["menu"] and fault != "menu" else 3 if fg == 6 else 1, "frames": min(max(fg, 1), 5), "most": 5,
-        "viewports": 4, "status": st, "results": [0, 0], "presented": [s["shown"], 0 if fault == "one" else s["shown"]], "sent": s["sent"], "tag_errors": 0, "released": 0}}}))
+        "viewports": 4, "status": st, "results": [0, 0], "presented": [s["shown"], 0 if fault == "one" else s["shown"]], "sent": s["sent"], "tag_errors": 0, "released": 0,
+        "now": 1, "factors": s["factors"], "changes": s["changes"], "target": 0, "dynamic": fault != "no-dynamic"}}}))
 elif a[0] == "shot": open(a[2], "w").write("x")
 json.dump(s, open(f + str(os.getpid()), "w")); os.replace(f + str(os.getpid()), f)  # the guard asks at the same time
 Q
-chmod +x "$t"/.local/bin/*; export PATH=$t/.local/bin:$PATH
+: >"$t/fault"; chmod +x "$t"/.local/bin/*; export PATH=$t/.local/bin:$PATH
 P=$here/$([[ $rays ]] && echo fg-pt || echo fg); rc=0; export INSTANCE=
 unset INSTANCE
-want() { local w=$1; shift; echo "== ${FAULT:-as it should} ${XID:+Xid }${FREE:+$FREE MiB }: $*"; "$P" "$@" >"$t/said" 2>&1 </dev/null; local got=$?; grep -vE '^\+|^config' "$t/said" | tail -"${SHOW:-3}"
+want() { local w=$1; shift; echo "== ${FAULT:-as it should} ${XID:+Xid }${FREE:+$FREE MiB }: $*"; echo "${FAULT:-}" >"$t/fault"; "$P" "$@" >"$t/said" 2>&1 </dev/null; local got=$?; : >"$t/fault"; grep -vE '^\+|^config' "$t/said" | tail -"${SHOW:-3}"
   [[ $got == "$w" ]] || { echo "FAIL: exit code $got, expected $w"; tail -20 "$t/said"; rc=1; }; }
 is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
 if [[ $rays ]]; then
@@ -112,7 +122,7 @@ if [[ $rays ]]; then
   is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 True 3 0" "path tracing and RR on, FG and HDR off at launch"
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
   [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
-  SHOW=60 want 0 run
+  SHOW=200 want 0 run
   want 0 perf
   grep -q '50.0/s), 1500 presented' "$OUT/result.txt" && echo "ok: perf notes the rates" || { echo "FAIL: no rates"; rc=1; }
   want 0 hold load 2
@@ -126,6 +136,12 @@ if [[ $rays ]]; then
     [one]="presented nothing" [swap]="own eye" [copy]="stands still\|is a copy" [black]="own eye")
   for f in "${!says[@]}"; do FAULT=$f want 1 on 1; why "${says[$f]}"; is "$(sed -n 's/^mode = //p' "$inst/install/aberrant.ini")" off "3D is off"; again; done
   want 0 on 1
+  # The factor: too low for 4x; dynamic mode that isn't there, generates nothing, keeps its factor, or has one eye follow another.
+  says=([fewer]="not 4 pictures for each"); FAULT=fewer want 1 on 3; why "${says[fewer]}"; again
+  says=([no-dynamic]="has no dynamic mode" [stuck]="next to nothing" [copy]="stands still\|is a copy" [swap]="own eye")
+  for f in "${!says[@]}"; do FAULT=$f want 1 dynamic; why "${says[$f]}"; again; done
+  FAULT=steady want 1 factors; why "didn't change"; again
+  FAULT=stuck want 1 factors; why "aimed at 2 times"; again
   echo stopped >"$t/.cache/$name-guard/ABORT"; want 1 on 1; want 1 full
   rm "$t/.cache/$name-guard/ABORT"; again
   FAULT=deaf USED=30000 want 1 on 1; [[ -f $t/down ]] && echo "ok: 3D can't be switched off: taken down" || { echo "FAIL: still up"; rc=1; }
@@ -142,10 +158,11 @@ is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_e
 is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
 is "$(ls "$inst/lab/steam/remote")" save "a copy of the saves"
 [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
-SHOW=40 want 0 run
+SHOW=150 want 0 run
 want 0 hold load 2
 FAULT=ignored want 0 only
 for f in refused status one swap copy black; do FAULT=$f want 1 on 1; done
+FAULT=fewer want 1 on 2; FAULT=stuck want 1 dynamic; FAULT=no-dynamic want 1 dynamic; FAULT=copy want 1 dynamic; FAULT=steady want 1 factors
 FAULT=all-swapped want 1 only; FAULT=all-swapped want 1 on 3; FAULT=menu want 1 menu
 "$t/.local/bin/quiver" lab key $name Escape  # that one left the menu open
 echo '[1.0 1] picture: pair 9: LEFT BLACK after 3 pictures' >"$t/line"; (sleep 1.5; cat "$t/line" >>"$inst/lab/runs/r1/aberrant.log") & want 1 hold load 3

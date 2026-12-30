@@ -6,11 +6,14 @@
 #   shot NAME      a screenshot        key K    one key, after looking at a screenshot
 #   run            in the world, standing still, nothing moving near: all of the steps below in order; stops at the first bad one
 #     control      3D without frame generation: what the checks say when nothing is generated
-#     on N         N generated pictures per rendered one (1, 3): both viewports' state, every presented picture still and turning
+#     on N         N generated pictures per rendered one (1 first; 2 and 3 after everything else): both viewports' state, the
+#                  factor Streamline used, every presented picture still and turning
 #     only         generated pictures alone on the screen, if Streamline lets us
-#     dynamic      the game's dynamic mode
+#     dynamic      the game's dynamic mode, aimed at the display's refresh rate (HZ)
+#     factors      the same, aimed at 2, 3 and 4 times the rate measured here, then in turns, so that the factor changes while running
 #     menu         pause and back: nothing generated for the menu, both eyes after it
 #     twod         3D off and on: the game's own frame generation in between
+#   FG=6           before menu, twod or hold: with dynamic mode instead of 2x (`run` does both)
 #   hold NAME SEC  while something else happens (a load, a cutscene, walking): no half black in any picture, no refusal
 #   down           stop, fetch the log, down
 # Files: build/lab/fg (never into the repo). PAN: mouse pixels of a turn, PAN_STEP of them at a time.
@@ -19,31 +22,39 @@ set -uo pipefail
 me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 export INSTANCE=${INSTANCE:-aberrant-fg} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/fg} GUARD_DIR=${GUARD_DIR:-.cache/aberrant-fg-guard}
 . "$me/common.sh"
-PAN=${PAN:-2400} PAN_STEP=${PAN_STEP:-4} PT=${PT:-} COUNT=${COUNT:-240} NEED=${NEED:-12000}
+PAN=${PAN:-2400} PAN_STEP=${PAN_STEP:-4} PT=${PT:-} COUNT=${COUNT:-240} NEED=${NEED:-12000} HZ=${HZ:-240} FG=${FG:-1}
 state() { L call $I stereo 2>/dev/null; }
 now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
 bad() { echo "BAD: $*" | tee -a "$OUT/result.txt"; log >"$OUT/bad.log"
   if [[ -n $PT ]]; then  # rays in both eyes don't go on after a fault: off for certain, or the instance goes down
-    conf '[stereo]mode=off' "[debug]renderer=fg0$PT" || { sleep 1; conf '[stereo]mode=off' "[debug]renderer=fg0$PT"; } || abort "3D didn't go off after a fault"
-  else conf '[debug]renderer=fg0' '[debug]only_generated=0'; fi
+    conf '[stereo]mode=off' "[debug]renderer=fg0$PT" '[debug]fg_target=0' || { sleep 1; conf '[stereo]mode=off' "[debug]renderer=fg0$PT"; } || abort "3D didn't go off after a fault"
+  else conf '[debug]renderer=fg0' '[debug]only_generated=0' '[debug]fg_target=0'; fi
   echo "${PT:+3D and }frame generation is off again, the game still runs. Look at $OUT, then: ${SELF:-$0} down"; exit 1; }
 say() { echo "$*" | tee -a "$OUT/result.txt"; }
 memory() { S nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null; }
 look() { L shot $I "$OUT/$1.png" --settle 0 >/dev/null || echo "no screenshot $1"; }
 
-# What Streamline says over two seconds. MODE: the DLSS-G mode wanted for a pair (0 off, 1 on, 3 dynamic), or -: the game's own picture.
+# What Streamline says over two seconds. MODE: the DLSS-G mode wanted for a pair (0 off, 1 on, 3 dynamic), menu, or own: the game's own picture.
+# N, with 1: generated per picture. With 3: the factor wanted, or `mix` for at least two of them. The factor is Streamline's own count for the
+# last present, one for the whole back buffer. ONLY=1: generated pictures alone, so one less. The rate goes to $OUT/rate.
 viewports() {
   [[ -z ${DRY:-} ]] || return 0
   room; state >"$OUT/a.json"; sleep 2; state >"$OUT/b.json"
-  python3 -I - "$OUT/a.json" "$OUT/b.json" "$1" "${2:-}" "$PT" <<'PY' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
-import json, sys
+  python3 -I - "$OUT/a.json" "$OUT/b.json" "$1" "${2:-}" "$PT" "${ONLY:-}" "$HZ" "$OUT/rate" <<'PY' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
+import json, os, sys
 a, b = (json.load(open(f))["pair"] for f in sys.argv[1:3])
 f, g, want, n, bad = a["fg"], b["fg"], sys.argv[3], sys.argv[4], []
 sent = {k: g["sent"][k] - f["sent"][k] for k in g["sent"]}
 shown = [(y - x) % 2**32 for x, y in zip(f["presented"], g["presented"])]
 pairs = b["pairs"] - a["pairs"]
+rate = pairs / max(os.path.getmtime(sys.argv[2]) - os.path.getmtime(sys.argv[1]), .1)
+open(sys.argv[8], "w").write(f"{rate:.1f}")
+factors = {i + 1: y - x for i, (x, y) in enumerate(zip(f["factors"], g["factors"])) if y - x}
+counted = sum(factors.values()); mean = sum(k * v for k, v in factors.items()) / counted if counted else 1
 print(f"  {pairs} pairs; options sent {sent}; mode {g['mode']}, {g['frames']} per picture (most {g['most']}); status {g['status']}, results {g['results']}; "
       f"Streamline counts {shown} pictures; it takes {g['viewports']} viewports")
+print(f"  {rate:.0f} pairs per second, {rate * mean:.0f} pictures; pairs by factor {factors}, {g['changes'] - f['changes']} changes" +
+      (f"; aim {g['target'] or 'the display'}, dynamic mode {'supported' if g['dynamic'] else 'NOT supported'}" if g["mode"] == 3 else ""))
 if b["stopped"]: bad.append("3D stopped itself")
 if g["refused"]: bad.append("Streamline refused it for two eyes")
 if g["tag_errors"]: bad.append(f"{g['tag_errors']} tags refused")
@@ -60,7 +71,17 @@ else:
     if pairs <= 0 or not g["running"]: bad.append("no pairs with frame generation" + (": " + b["why"] if b["why"] else ""))
     if sent["pair"] < .9 * pairs: bad.append("not every pair reached both viewports")
     if g["mode"] != int(want): bad.append(f"mode {g['mode']}, not {want}")
-    if n and g["frames"] != int(n): bad.append(f"{g['frames']} per picture, not {n}")
+    if counted < .8 * pairs: bad.append(f"the factor is known for {counted} pairs only")
+    if want == "1" and n:
+        if g["frames"] != int(n): bad.append(f"{g['frames']} per picture, not {n}")
+        factor = int(n) + (not sys.argv[6])
+        if factors.get(factor, 0) < .95 * counted: bad.append(f"not {factor} pictures for each pair")
+    elif want == "3":
+        if not g["dynamic"]: bad.append("Streamline has no dynamic mode here")
+        if n == "mix":
+            if sum(v > .1 * counted for v in factors.values()) < 2 or g["changes"] == f["changes"]: bad.append("the factor didn't change")
+        elif n and factors.get(int(n), 0) < .7 * counted: bad.append(f"not mostly {n} pictures for a pair")
+        elif not n and factors.get(1, 0) > .5 * counted and rate < .6 * float(sys.argv[7]): bad.append("it generates next to nothing below the display's rate: does Streamline know that rate, and the frame times?")
     if not all(shown): bad.append("a viewport presented nothing")
 if sys.argv[5]:  # path tracing: one scene build per pair, traced by both eyes, each at the width asked for
     r, h = b["rays"], b["half"]
@@ -101,6 +122,9 @@ room() {  # with path tracing: stop before the card is full
   local m; m=$(S nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null)
   ((${m:-99999} < MOST)) || bad "graphics memory: ${m:-unknown} MiB in use, the limit is $MOST"
 }
+# What FG asks for, for viewports and for the picture checks.
+asked() { [[ $FG == 6 ]] && echo 3 || echo "1 $FG"; }
+each() { [[ $FG == 6 ]] && echo any || echo "$FG"; }
 begin() { ready; now_ok; room; say "== $*, $(date +%T), graphics memory $(memory)"; }
 
 [[ ${1:-} != functions ]] || return 0  # lab/fg-pt
@@ -115,7 +139,7 @@ launch)
   [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
   rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
   sed -i 's/^mode = .*/mode = sbs\nframe_gen = 1/' "$OUT/mod/aberrant.ini"
-  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\n' >>"$OUT/mod/aberrant.ini"
+  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\nfg_target = 0\n' >>"$OUT/mod/aberrant.ini"
   [[ $(grep -cxE 'mode = sbs|frame_gen = 1|pictures = 1' "$OUT/mod/aberrant.ini") == 3 ]] || { echo "the config isn't as wanted"; exit 1; }
   "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null
   "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
@@ -138,32 +162,43 @@ on)
   viewports 1 "$n" && look "on$n" && both_ways "on$n" "$n" || bad "$n generated"; now_ok ;;
 only)
   begin "generated alone"; conf "[debug]renderer=fg1$PT" '[debug]only_generated=1' || bad "the config wasn't read"; sleep 3
-  viewports 1 1 || bad "generated alone"; look only
+  ONLY=1 viewports 1 1 || bad "generated alone"; look only
   # One picture per pair: the flag works, and all of them are generated. Two: this Streamline ignores it.
   if record only-still still 0; then record only-pan pan 0 || bad "generated pictures alone, turning"; L mouse $I -"$PAN" 0 --steps $((PAN / PAN_STEP)) >/dev/null
   elif [[ -z ${DRY:-} ]] && python3 -I "$me/pictures_fg.py" still "$OUT/rows-only-still.bin" 1 "$OUT/rows-control-still.bin" >/dev/null; then say "  this Streamline shows the rendered pictures all the same: nothing learned, nothing wrong"
   else bad "generated pictures alone, still"; fi
   conf '[debug]only_generated=0'; now_ok ;;
 dynamic)
-  begin dynamic; conf "[debug]renderer=fg6$PT" || bad "the config wasn't read"; sleep 5
+  begin dynamic; conf '[debug]fg_target=0' "[debug]renderer=fg6$PT" '[debug]only_generated=0' || bad "the config wasn't read"; sleep 5
   viewports 3 && look dynamic && both_ways dynamic any || bad dynamic; now_ok ;;
+factors)
+  begin "dynamic, the factor changing"; aim=()
+  for n in 2 3 4; do
+    conf '[debug]fg_target=0' "[debug]renderer=fg$((n - 1))$PT" || bad "the config wasn't read"; sleep 3; viewports 1 $((n - 1)) || bad "$n pictures per pair"
+    aim[n]=$(awk -v n=$n '{printf "%.0f", $1 * n}' "$OUT/rate" 2>/dev/null || echo 100)
+    conf "[debug]fg_target=${aim[n]}" "[debug]renderer=fg6$PT" || bad "the config wasn't read"; sleep 4; viewports 3 $n || bad "dynamic, aimed at $n times the rate"; now_ok
+  done
+  conf "[debug]fg_target=${aim[2]}/${aim[4]}" || bad "the config wasn't read"; sleep 2; viewports 3 mix && both_ways factors any && viewports 3 mix || bad "the factor changing"
+  say "  graphics memory $(memory)"; conf '[debug]fg_target=0'; now_ok ;;
 menu)
-  begin menu; conf "[debug]renderer=fg1$PT"; sleep 3; L key $I Escape; sleep 8; look menu
+  begin "menu, FG=$FG"; conf "[debug]renderer=fg$FG$PT"; sleep 3; L key $I Escape; sleep 8; look menu
   viewports menu || bad "in the menu"
-  L key $I Escape; sleep 3; look after-menu; viewports 1 1 && record after-menu still 1 || bad "after the menu"; now_ok ;;
+  L key $I Escape; sleep 3; look after-menu; viewports $(asked) && record after-menu still "$(each)" || bad "after the menu"; now_ok ;;
 twod)
-  begin "3D off and on"; conf "[debug]renderer=fg1$PT" '[stereo]mode=off'; sleep 4; look twod; viewports own || bad "3D off"
+  begin "3D off and on, FG=$FG"; conf "[debug]renderer=fg$FG$PT" '[stereo]mode=off'; sleep 4; look twod; viewports own || bad "3D off"
   for i in 1 2 3; do conf '[stereo]mode=off'; sleep 2; conf '[stereo]mode=sbs'; sleep 3; now_ok; done
-  viewports 1 1 && record after-2d still 1 || bad "3D on again"; now_ok ;;
+  viewports $(asked) && record after-2d still "$(each)" || bad "3D on again"; now_ok ;;
 run)
-  for s in control "on 1" only "on 3" dynamic menu twod; do "$0" $s || exit 1; done
+  # 2x and all that goes with it first, then 3x and 4x, then dynamic.
+  for s in control "on 1" only menu twod "on 2" "on 3" dynamic factors; do "$0" $s || exit 1; done
+  for s in menu twod; do FG=6 "$0" $s || exit 1; done
   conf '[debug]renderer=fg0'; say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png" ;;
 hold)
-  n=${2:?name} s=${3:?seconds}; begin "$n for $s s"; conf "[debug]renderer=fg1$PT"; [[ -n ${DRY:-} ]] || from=$(log | wc -l)
+  n=${2:?name} s=${3:?seconds}; begin "$n for $s s, FG=$FG"; conf "[debug]renderer=fg$FG$PT"; [[ -n ${DRY:-} ]] || from=$(log | wc -l)
   [[ -n ${DRY:-} ]] || sleep "$s"; now_ok; look "$n"; [[ -z ${DRY:-} ]] || exit 0
   log | tail -n +$((from + 1)) >"$OUT/hold-$n.log"; grep -aE 'frame generation:|stereo:|picture: .*BLACK' "$OUT/hold-$n.log" | tail -20
   ! grep -qaE 'refused it|(LEFT|RIGHT) BLACK after' "$OUT/hold-$n.log" || bad "$n: see above"; say "  $n ok" ;;
 down)
   "$me/step3" down ;;
-*) sed -n 2,21p "$0"; exit 2 ;;
+*) sed -n 2,24p "$0"; exit 2 ;;
 esac

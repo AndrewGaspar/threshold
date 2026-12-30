@@ -15,8 +15,9 @@
 #     on 1         2x: both viewports, every presented picture, still and turning
 #     switch       half width off and on three times while pictures are generated
 #     menu, twod   as in lab/fg
+#     on 2, on 3, dynamic, factors   as in lab/fg: 3x, 4x, then dynamic mode; then switch, menu and twod again with FG=6 (dynamic)
 #   hold NAME SEC  while something else happens (stand, walk, load, cutscene)
-#   perf           camera still, under the GPU lock: pairs and pictures per second without and with 2x
+#   perf           camera still, under the GPU lock: pairs and pictures per second without, with 2x, 3x, 4x and dynamic
 #   down           stop, fetch the log, down
 # Files: build/lab/fg-pt (never into the repo). PAN, PAN_STEP: as in lab/fg.
 set -uo pipefail
@@ -30,7 +31,7 @@ export MOST=${MOST:-29000}  # MiB in use on the card, desktop included, at which
 export NEED=${NEED:-$((W1 > 2560 ? 20000 : 14000))}  # MiB; one eye at 3840x2160 with 2x took 14.0 GB of the card's 32
 
 case ${1:-} in
-pre | shot | key | control | on | menu | twod | hold | down) exec "$me/fg" "$@" ;;
+pre | shot | key | control | on | menu | twod | dynamic | factors | hold | down) exec "$me/fg" "$@" ;;
 esac
 . "$me/fg" functions
 case ${1:-} in
@@ -46,7 +47,7 @@ launch)
   [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
   rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
   sed -i 's/^mode = .*/mode = off\nframe_gen = 1/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 0/' "$OUT/mod/aberrant.ini"
-  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\n' >>"$OUT/mod/aberrant.ini"
+  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\nfg_target = 0\n' >>"$OUT/mod/aberrant.ini"
   [[ $(grep -cxE 'mode = off|frame_gen = 1|half_width = 0|ray_tracing = 1|pictures = 1' "$OUT/mod/aberrant.ini") == 5 ]] || { echo "the config isn't as wanted"; exit 1; }
   "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null
   "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
@@ -71,24 +72,30 @@ half)
   begin "half width"; conf '[stereo]half_width=1' || bad "the config wasn't read"; sleep 4; ready; now_ok
   [[ -n ${DRY:-} ]] || log | grep 'half width per eye available' >/dev/null || bad "half width: its hooks aren't in" ;;
 switch)
-  begin "half width off and on, with 2x"; conf "[debug]renderer=fg1$PT"; sleep 3
+  begin "half width off and on, FG=$FG"; conf "[debug]renderer=fg$FG$PT"; sleep 3
   for i in 1 2 3; do
-    for w in 0 1; do conf "[stereo]half_width=$w"; sleep 4; ready; now_ok; viewports 1 1 || bad "half width $w, round $i"; done
+    for w in 0 1; do conf "[stereo]half_width=$w"; sleep 4; ready; now_ok; viewports $(asked) || bad "half width $w, round $i"; done
     say "  round $i: graphics memory $(memory)"
   done
-  record after-switch still 1 || bad "after switching half width" ;;
+  record after-switch still "$(each)" || bad "after switching half width" ;;
 run)
+  # 2x and all that goes with it first, then 3x and 4x, then dynamic. UPTO=2x: only the first.
   for s in flat full half control "on 1" switch menu twod; do "$0" $s || exit 1; done
   "$0" hold stand 60 || exit 1; viewports 1 1 || bad "after standing a minute"
-  say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png. 2x is still on" ;;
+  if [[ ${UPTO:-} != 2x ]]; then
+    for s in "on 2" "on 3" dynamic factors; do "$0" $s || exit 1; done
+    for s in switch menu twod "hold stand-dynamic 60"; do FG=6 "$0" $s || exit 1; done; viewports 3 || bad "after standing a minute"
+  fi
+  say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png. Frame generation is still on" ;;
 perf)
-  begin perf; conf '[stereo]mode=sbs' '[stereo]half_width=1' "[debug]renderer=fg1$PT"; sleep 3; viewports 1 1 || bad perf
+  begin perf; conf '[debug]fg_target=0' '[stereo]mode=sbs' '[stereo]half_width=1' "[debug]renderer=fg1$PT"; sleep 3; viewports 1 1 || bad perf
   v="install:aberrant.ini:[debug]pictures=0;install:aberrant.ini:[debug]renderer"  # reading every picture back costs time
   [[ -n ${DRY:-} ]] || from=$(log | wc -l)
   L bench $I --gpu --frames --power --rounds "${ROUNDS:-3}" --settle 5 --window 10 --samples 0 --out "$OUT/perf" \
-    --variant "pt=$v=fg0$PT" --variant "pt-2x=$v=fg1$PT"; rc=$?
+    --variant "pt=$v=fg0$PT" --variant "pt-2x=$v=fg1$PT" \
+    --variant "pt-3x=$v=fg2$PT" --variant "pt-4x=$v=fg3$PT" --variant "pt-dynamic=$v=fg6$PT"; rc=$?
   conf '[debug]pictures=1' "[debug]renderer=fg0$PT"; sleep 2; now_ok; [[ -z ${DRY:-} ]] || exit $rc
   say "  $SIZE${HDR:+ HDR}, DLSS Performance, half width per eye, under the GPU lock, 5 s of settling included:"
   log | tail -n +$((from + 1)) | grep -aoE 'renderer: "fg[0-9].* for .*' | sed -E 's/"(fg[0-9])[^"]*"/\1/; s/^/  /' | tee -a "$OUT/result.txt"; exit $rc ;;
-*) sed -n 2,21p "$0"; exit 2 ;;
+*) sed -n 2,22p "$0"; exit 2 ;;
 esac

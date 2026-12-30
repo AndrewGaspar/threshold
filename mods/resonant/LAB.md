@@ -776,17 +776,17 @@ What comes next is step 4, above.
 
 ## Path tracing in 3D with half width and 2x: the plan (waits for a word of its own)
 
-**Not run.** Three things together: rays for both eyes, half width, frame generation per eye. Only after each has passed on its own: the first two have (r16,
+**Not run.** (0.3.0 as it was released, `step3-fgpt-8dc7e0a`, goes with the scripts of 996d575.) Three things together: rays for both eyes, half width, frame generation per eye. Only after each has passed on its own: the first two have (r16,
 above), `lab/fg run` (next section) is still to do. Before 0.3.0: build `step3-fgpt-23e324c` with the scripts of c39b4c6 (its switch was `rays3d`). Nobody plays, no other lab instance is up, no other session uses the card: `launch` asks `rays3d clear` and refuses otherwise.
 It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`aberrant-fg-pt`) with the same guard (`lab/guard`): the first `Xid` or
 `NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
 
 ```sh
-PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED, 7 minutes
-export MOD=~/.cache/threshold/step3-fgpt-8dc7e0a   # Aberrant 0.3.0 itself, the same file (dxgi.dll 8519b2b82efd), read-only
+PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED, 15 minutes
+export MOD=~/.cache/threshold/step3-fgpt-3d05648   # 0.3.0 with this branch's frame generation (dxgi.dll b664fa8d1604), read-only
 mods/resonant/lab/fg-pt pre                # reads only; `launch` wants 22 GB of graphics memory free
 mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world, a look before each key
-mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 5 minutes
+mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 15 minutes; UPTO=2x: only the first part
 mods/resonant/lab/fg-pt hold walk 120      # then hold load 60, hold cutscene 60
 mods/resonant/lab/fg-pt perf               # camera still; takes the GPU lock
 mods/resonant/lab/fg-pt down
@@ -800,10 +800,14 @@ mods/resonant/lab/fg-pt down
 | on 1 | 2x | both viewports, two pictures per pair, every one ok |
 | switch | the size changes while pictures are generated | six times without a fault; memory doesn't grow from round to round |
 | menu, twod, stand | menus, 3D off and on, a minute | as for `lab/fg`, with the rays' counts still right |
+| on 2, on 3 | 3x and 4x | only after all of 2x: 3 and 4 pictures for each pair, every one ok |
+| dynamic, factors | dynamic mode, and the factor changing while running | as for `lab/fg` |
+| switch, menu, twod, stand with `FG=6` | the same as with 2x, in dynamic mode | the same |
 
 1920x1080 SDR first; if all of it is fine, `SIZE=3840x2160 HDR=1` as the person plays. Without generated pictures that gave 65.5 pairs a second (r16,
 measured); with 2x about 55 pairs, 110 pictures (an estimate: one eye's 2.8 ms for 2x at full output, for two halves). By eye: is the HUD clean in generated pictures (it should be now, as wide as its half), noise, ghosts in one eye.
-If turning is "too fast to follow", `PAN_STEP=2`.
+If turning is "too fast to follow", `PAN_STEP=2`. In dynamic mode, aimed at 240: about 5x, 47 pairs, 235 pictures (an estimate from the same costs); `perf` measures
+each factor. Fewer pairs means more delay between hand and picture: worth the person's own comparison with 2x.
 
 ## Frame generation in 3D: plan of the first run
 
@@ -812,7 +816,7 @@ once as it should go and once with each fault. Ray tracing, path tracing and Ray
 
 ```sh
 mods/resonant/lab/rehearse-fg          # PASSED
-export MOD=~/.cache/threshold/step2-fg-bfc2632   # the build tested here (dxgi.dll 0f572a0e038f), read-only
+export MOD=~/.cache/threshold/step3-fgpt-3d05648   # dxgi.dll b664fa8d1604, read-only. step2-fg-bfc2632 goes with the scripts of 76cf3c4 only
 mods/resonant/lab/fg pre               # nobody plays, 12 GB of graphics memory free
 mods/resonant/lab/fg launch            # then into the world, a look before each key
 mods/resonant/lab/fg run               # stand still where nothing moves near
@@ -823,10 +827,13 @@ mods/resonant/lab/fg down
 | Step | Question | Done when |
 |---|---|---|
 | control | what do the checks say without generated pictures? | every picture ok |
-| on 1, on 3 | does Streamline take both viewports? | status 0 for both, both present; every picture ok |
+| on 1 | 2x: does Streamline take both viewports? | status 0 for both, both present, 2 pictures for each pair; every picture ok |
 | only | generated pictures alone | the same, one picture per pair |
-| dynamic | the game's dynamic mode | the same |
 | menu, twod | menus, 3D off and on | nothing generated in halves for a menu; both eyes afterwards |
+| on 2, on 3 | 3x and 4x | as for 2x, with 3 and 4 pictures for each pair |
+| dynamic | the game's dynamic mode, aimed at the display | supported; it generates; every picture ok. Read the pictures per second: near 240? |
+| factors | aimed at 2, 3 and 4 times the rate measured there; then at 2 and 4 in turns | the factor asked for each time; then both, changing, with every picture ok, still and turning |
+| menu, twod with `FG=6` | the same in dynamic mode | the same |
 
 **How every picture is checked.** With `[debug] pictures = 1` the mod reads nine rows of each picture right before it goes to the real swapchain, which is
 where Streamline presents its generated ones too [G: seen for rendered ones only]. Each is checked for a black or darker half. `record = 240:NAME` keeps
