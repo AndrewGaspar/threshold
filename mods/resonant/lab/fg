@@ -23,7 +23,9 @@ PAN=${PAN:-2400} PAN_STEP=${PAN_STEP:-4} PT=${PT:-} COUNT=${COUNT:-240} NEED=${N
 state() { L call $I stereo 2>/dev/null; }
 now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
 bad() { echo "BAD: $*" | tee -a "$OUT/result.txt"; log >"$OUT/bad.log"
-  if [[ -n $PT ]]; then conf '[stereo]mode=off' "[debug]renderer=fg0$PT"; else conf '[debug]renderer=fg0' '[debug]only_generated=0'; fi
+  if [[ -n $PT ]]; then  # rays in both eyes don't go on after a fault: off for certain, or the instance goes down
+    conf '[stereo]mode=off' "[debug]renderer=fg0$PT" || { sleep 1; conf '[stereo]mode=off' "[debug]renderer=fg0$PT"; } || abort "3D didn't go off after a fault"
+  else conf '[debug]renderer=fg0' '[debug]only_generated=0'; fi
   echo "${PT:+3D and }frame generation is off again, the game still runs. Look at $OUT, then: ${SELF:-$0} down"; exit 1; }
 say() { echo "$*" | tee -a "$OUT/result.txt"; }
 memory() { S nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null; }

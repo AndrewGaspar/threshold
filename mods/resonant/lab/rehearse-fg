@@ -60,6 +60,7 @@ elif a[0] == "launch":
     d = open("/dev/ntsync"); g = subprocess.Popen(["CONTROLResonant.exe", "300"], executable="/usr/bin/sleep", pass_fds=[d.fileno()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     open(home + "/game", "w").write(str(g.pid))
 elif a[0] == "set":
+    if fault == "deaf" and any("mode=off" in x for x in a): sys.exit(1)
     text = open(ini).read()
     for kv in a[2:]:
         if not kv.startswith("install:"): continue
@@ -89,7 +90,7 @@ elif a[0] == "call":
         "wanted": True, "hooked": True, "running": bool(fg) and two, "refused": fault == "refused", "mode": 0 if not fg or s["menu"] and fault != "menu" else 3 if fg == 6 else 1, "frames": min(max(fg, 1), 5), "most": 5,
         "viewports": 4, "status": st, "results": [0, 0], "presented": [s["shown"], 0 if fault == "one" else s["shown"]], "sent": s["sent"], "tag_errors": 0, "released": 0}}}))
 elif a[0] == "shot": open(a[2], "w").write("x")
-json.dump(s, open(f, "w"))
+json.dump(s, open(f + str(os.getpid()), "w")); os.replace(f + str(os.getpid()), f)  # the guard asks at the same time
 Q
 chmod +x "$t"/.local/bin/*; export PATH=$t/.local/bin:$PATH
 P=$here/$([[ $rays ]] && echo fg-pt || echo fg); rc=0; export INSTANCE=
@@ -126,6 +127,8 @@ if [[ $rays ]]; then
   for f in "${!says[@]}"; do FAULT=$f want 1 on 1; why "${says[$f]}"; is "$(sed -n 's/^mode = //p' "$inst/install/aberrant.ini")" off "3D is off"; again; done
   want 0 on 1
   echo stopped >"$t/.cache/$name-guard/ABORT"; want 1 on 1; want 1 full
+  rm "$t/.cache/$name-guard/ABORT"; again
+  FAULT=deaf USED=30000 want 1 on 1; [[ -f $t/down ]] && echo "ok: 3D can't be switched off: taken down" || { echo "FAIL: still up"; rc=1; }
   want 0 down
   [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
 fi
