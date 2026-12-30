@@ -488,6 +488,8 @@ set of copies (`0x5cd4a38/40/48/50/58`). FSR's (`0x2fdcdd0` prepare, `0x2fdcb90`
 **One per eye: `stereo.frame_gen = 1`** (`src/fg.cpp`; since 0.4.0 on in the shipped `aberrant.ini` and on the options page, since 0.4.1 live; off when the file doesn't name it; DLSS's only; half side-by-side only; stand-in case `fg`; **run in the game on 2026-12-30 without rays: both eyes at 2x to 6x and in dynamic mode**, LAB.md).
 Streamline's DLSS-G takes several viewports that write into one back buffer: NVIDIA's guide 2.12.0 section 5.3, and the shipped `sl.dlss_g.dll` 2.12.130
 keeps data per viewport and evaluates all at the present. Its text "supports just one viewport" belongs to creating a second swapchain.
+- On from the launch: during the logos the game has no upscaler yet (`0x6117cd4` = 0), so an update is the game's own picture; 3D follows by itself, after about 16 s [L: r25, 2026-12-30, build 9d8393b,
+  dynamic; then two eyes at mode 3 in the world for 3 minutes, one half width switch]. Since 0.4.1 the log calls that waiting [stand-in case `fg`]. 3D isn't started earlier: a pair without DLSS has no viewport per eye.
 - The pair already gives each render its own viewport, 1 and 2, for DLSS, so the game's constants and tags go to the eye's own.
 - `render_once` exchanges the five copies around the second render: each eye has a set. When the game lets go of its set, the other is freed too.
   At another size nothing needs freeing: the game's own copying (`0x1d9e340`, `0x1d9e580`) compares the size with the copy that is there and makes it anew [S].
