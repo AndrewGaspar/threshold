@@ -4,11 +4,23 @@
 # rows_test.exe reads a depth texture back on a real Direct3D 12 device: a Proton's vkd3d-proton on the integrated
 # (AMD or Intel) GPU, so that nothing runs on the one the lab uses. Skipped without either.
 set -euo pipefail
+# The whole test in a sandbox whose /dev has only the integrated GPU (or none): Wine and vkd3d can't open the NVIDIA card, whatever they pick.
+if [[ -z ${NO_NVIDIA:-} ]]; then
+  command -v bwrap >/dev/null || { echo "no bwrap: the tests could reach the NVIDIA card, not run" >&2; exit 2; }
+  dev=(--dev /dev); [[ ! -e /dev/ntsync ]] || dev+=(--dev-bind /dev/ntsync /dev/ntsync)
+  for d in /sys/class/drm/renderD*; do
+    case $(basename "$(readlink -f "$d/device/driver")") in amdgpu | i915 | xe) dev+=(--dev-bind "/dev/dri/${d##*/}" "/dev/dri/${d##*/}") ;; esac
+  done
+  exec env NO_NVIDIA=1 bwrap --bind / / "${dev[@]}" --die-with-parent -- "$(readlink -f "$0")" "$@"
+fi
+if ls /dev/nvidia* >/dev/null 2>&1; then echo "the NVIDIA card can be reached: not run" >&2; exit 2; fi
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../.." && pwd)
 dll=${DLL:-$root/build/resonant/mod/dxgi.dll}
 [[ -f $dll ]] || { echo "build first: scripts/build resonant" >&2; exit 2; }
 scratch=~/.cache/threshold/scratch; mkdir -p "$scratch"; t=$(mktemp -d -p "$scratch")  # not /tmp: that is memory
 export WINEPREFIX=$t/pfx WINEDEBUG=-all WINEDLLOVERRIDES="dxgi=n,b;mscoree,mshtml=" DISPLAY= WAYLAND_DISPLAY=
+icd=$(ls /usr/share/vulkan/icd.d/{radeon,intel}_*.json 2>/dev/null | grep -v i686 | head -1 || true)
+export VK_DRIVER_FILES=${icd:-/dev/null} VK_LOADER_LAYERS_DISABLE='~implicit~' __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 unset HYPRLAND_INSTANCE_SIGNATURE  # no window tag on the desktop this runs on
 trap 'wineserver -k 2>/dev/null || true; rm -rf "$t"' EXIT
 x86_64-w64-mingw32-g++ -std=c++20 -O1 -Wall -static -DUNICODE -D_UNICODE -DNOMINMAX -D__USE_MINGW_ANSI_STDIO=1 \
@@ -32,7 +44,6 @@ echo "== markers"
 g++ -std=c++20 -O1 -Wall -I"$here/../src" "$here/markers_test.cpp" -o "$t/markers_test" && "$t/markers_test" || rc=1
 echo "== depth reading"
 proton=$(ls -d ~/.local/share/Steam/compatibilitytools.d/GE-Proton*/files/lib/wine 2>/dev/null | sort -V | tail -1 || true)
-icd=$(ls /usr/share/vulkan/icd.d/{radeon,intel}_*.json 2>/dev/null | grep -v i686 | head -1 || true)
 if [[ -n $proton && -n $icd ]]; then
   mkdir "$t/rows"
   x86_64-w64-mingw32-g++ -std=c++20 -O1 -Wall -static -DUNICODE -D_UNICODE -DNOMINMAX -D__USE_MINGW_ANSI_STDIO=1 -I"$root/src" \

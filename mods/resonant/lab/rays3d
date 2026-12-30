@@ -97,17 +97,22 @@ clear)
     ((n)) || echo "waiting until nothing has run for ${GAP:-120} s: $x"; sleep 5
   done
   echo clear ;;
+fault-seen)  # WHY: only when the person has decided that it goes on. The notes stay, under another name; the next fault locks again
+  S "cd ~ && for f in .cache/aberrant*guard/CARD-FAULT; do [ -s \"\$f\" ] || continue; n=\${f%CARD-FAULT}seen-\$(date +%F-%H%M%S).txt; [ ! -e \"\$n\" ] &&
+     mv \"\$f\" \"\$n\" && echo \"\$(date '+%F %T') moved aside: ${2:?why, and who decided}\" >>\"\$n\" && echo \"\$n\" && cat \"\$n\" || exit 1; done
+     ! cat .cache/aberrant*guard/CARD-FAULT 2>/dev/null | grep -q ." ;;
 launch)
   "$0" clear || exit 1; "$me/session" unwatch 2>/dev/null; mod=$OUT/mod-$(date +%m%d-%H%M%S); mkdir -p "$OUT"
   "$me/session" settings 3840x2160 hdr rays && L edit $I display=3840x2160@240 display.hdr=on sight=on || exit 1
   cp -r "$MOD" "$mod" && chmod -R u+w "$mod" && sed -i 's/^mode = .*/mode = off/; s/^ray_tracing = .*/ray_tracing = 0/; s/^half_width = .*/half_width = 0/' "$mod/aberrant.ini" && printf '\n[debug]\nrenderer = \n' >>"$mod/aberrant.ini"
   [[ $(grep -cxE 'mode = off|half_width = 0|ray_tracing = 0|renderer = ' "$mod/aberrant.ini") == 4 ]] || { echo "the config isn't as wanted"; exit 1; }
   : >"$OUT/clean"; echo 0 >"$OUT/width"; date +%s >"$OUT/t0"
+  trap 'wallpaper restore' EXIT; wallpaper pause "${MINUTES:-55} minutes" || exit 1
   "$me/session" make && "$me/session" watch "${MINUTES:-55}" || exit 1; ready
   p=$(person_plays) && { echo "the person started something: ${p}"; "$0" down; exit 1; }
   launch --mod "$mod" --wait frame --timeout 180 || { log | tail -30; exit 1; }
   sync_ok || abort "not on ntsync"; log | grep -aE 'swapchain|game build|engine:'; clean launch
-  echo "into the world, stand still, then: $0 half" ;;
+  trap - EXIT; echo "into the world, stand still, then: $0 half" ;;
 half)
   need half; echo 0 >"$OUT/width"; set_to $NONE 0 P; watch_pairs full 20 0
   if "$me/session" half world; then echo 1 >"$OUT/width"; else note "half width FAILED: the rest runs at full width; tell the coordinator"; fi
