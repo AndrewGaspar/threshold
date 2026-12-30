@@ -16,6 +16,7 @@ constexpr size_t kD3dFormat = 0x14;  // in the d3d one, which starts with its u3
 
 bool textures_ok();  // the functions are where they should be
 Texture* take(uint32_t w, uint32_t h, uint8_t format, const char* name);  // null: none
+Texture* take_like(const void* desc, const char* name);  // the engine's own description of one, 0x2c bytes
 void give(Texture* t);  // back; null is fine
 // All of `from` (a d3d texture) over all of `to`: binds, samples between texels.
 void stretch(void* from, Texture* to);

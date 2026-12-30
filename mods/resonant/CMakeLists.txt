@@ -10,6 +10,8 @@ northlight_mod(aberrant SOURCES ${TH_STEREO_SOURCES}
   src/record.cpp
   src/flares.cpp
   src/effects.cpp
+  src/feedback.cpp
+  src/culling.cpp
   src/closeup.cpp
   src/probe.cpp
   src/live.cpp

@@ -494,7 +494,7 @@ What always differs is taken from a pair in 64 before, and listed once. It has s
 4. `perf-launch`, into the world, still, `perf`: 2D against 3D, 3840x2160 with HDR, the person's settings but for RT, PT, RR and frame
    generation; rayblaster's load before, during and after is kept beside it. Then `restore`.
 
-## The evening's parts (wait for a go)
+## The evening's parts (a and b run, results below; `hall` has been 0.3.2 with that save since)
 
 `P=mods/resonant/lab/night`: one command a part, for the three tables below, the hallway's (branch `wip/aberrant-hallway`) and the person's other reports. Each part is a list of settings with
 pictures of the same place and the mod's counters for each; it runs on rayblaster, comes back to `build/lab/night/PART-TIME`, and says what is wrong by the numbers. The pictures decide the rest;
@@ -542,6 +542,25 @@ About 25, 45, 35, 35 and 11 minutes with the `down` of each, and 8 between them:
 saves back and removes ours from rayblaster.
 Not known: whether these saves come near the Gap, the curtain, an enemy or a jump point; a part without its content is left out and said so. Not in it: "Forms" without the mod, which is only needed if the number is sliced
 with `forms off` too.
+
+## 0.3.2: one short launch (waits for the coordinator's word)
+
+`$P start hall` (`P=mods/resonant/lab/night`): 0.3.2 with the save in the hallway, 3840x2160 HDR, path tracing, DLSS Performance, full width, 60 pictures a second at most, the package's own `aberrant.ini`. The other room, with the prompt, comes in the launch
+after it: `$P save new`, then `EXTRA='debug.culling=1 debug.renderer= debug.ui_dump=0' lab/longrun launch`, rows 3, 5 and 6 there once
+3D is on. `MOD=` takes a build by its name: the combined one with frame generation if that has passed, else 0.3.2 alone. Those three lines, in the lab's copy only, are all that file has beside the package's own and the limit. A look before each key.
+
+| | What | Right | Wrong means |
+|---|---|---|---|
+| 1 | log: no line `culling: not on this build`; in `stereo`: `culling.hooked` 1, 1, 1 and `meshes` rising by two a pair, `strange` 0 | so | the fix isn't on: the rest of 2 says nothing |
+| 2 | `$P specks Y H` at an angle that specks with `debug.culling` 0 (find that first; no specks there, no test): 30 pictures each at 0, 1, 3, 2, and 10 more at 0 and 1. `lab/culling.py specks DIR X0 Y0 X1 Y1`, and by eye | `game` specks in the left half, both times; `corrected` and `none` clean in both | only `none` clean: the test has a second fault, 3 is a way out that costs time; none clean: the cause is another |
+| 3 | the same in the other room, `as-game` and `corrected` only | as 2 | |
+| 4 | `$P gaps` where much stands behind much: whole pictures at 3 (nothing is taken away), 1, 2, 0, 3 again, still and turning. `lab/culling.py DIR`, then its `MARKED-*.png` and the turning ones by eye: things, shadows, smoke, ground beside near objects | `corrected` and `particles` no more than `none-again`, in both eyes; no flicker | whole things gone or flickering: a value that does that doesn't go to anybody |
+| 5 | `$P look` at a prompt with an icon; `offsets.py` on words and icon | the same offset, whole in both halves; in the dump five draws of kind 18, `looked at`, `1 instances of 4` | `NOT looked at`, or other instances: our reading of the second vertex buffer is wrong; then the icon is where it was, on the screen |
+| 6 | the gauge at the top right and the sign at the lower right | on the screen, as in 0.3.1 | outlines are taken for a marker's |
+| 7 | `$P hallway-motion`: turning and walking with pictures all the time, `feedback` 2, then 0 | copies at one depth in every picture, no strip at the side, no doubled edge | |
+| 8 | `$P look`: a marker behind a wall or an enemy, if one is near | in front of what hides it | |
+
+Not in it: travel doors, trails and the Hiss with `feedback` 1 and 2, unless one is at hand; the price of `culling` 1 (nothing measurable expected) and 3.
 
 ## Half width: the effect graphs (waits for a go)
 
@@ -592,6 +611,36 @@ Then, for the person's other reports:
   | sbs, `stage` d, f; then Ray Reconstruction off; path tracing off (`debug.renderer`) | gone with one of them | which pass |
 - **Light on the curtain**: 2D and 3D, path tracing on and off. Ours only if 2D with path tracing doesn't have it.
 
+## The infinite hallway: the plan (run in launch b), results below)
+
+`stereo.feedback`, feasibility.md section 18: branch `wip/aberrant-hallway`, right on the stand-in (case `hallway`), never run in the game.
+In a lab instance only, with a copy of the private save `user-1229-hallway`; no pictures into the repo.
+
+One launch, 3840x2160 with HDR, half width off, path tracing as the person has it, stage e. Stand still, looking along the hallway; `quiver lab shot <instance> --hdr`
+for the raw halves. In each picture take the offset (left eye's x less the right eye's, in pixels of the whole width) of the same thing in the room and in copies 1, 2 and 3: the lamp, the
+opening's frame, the dark thing on the left. Also which side that dark thing is on: always the left, or the copies are flipped after all.
+
+| | expected: room, copy 1, 2, 3 | found |
+|---|---|---|
+| 3D off | one picture; note the copies' sizes (0.5 each) | |
+| `feedback` 0 | -41, +20, -10, +5 | |
+| 1 | -41, -20, -10, -5 | |
+| 2 | -41, -40, -40, -40; nothing nearer than the opening | |
+| 2, `swap_eyes` 1 | the same with the other sign | |
+| 2, separation 0 | 0 everywhere; the halves are equal but for noise | |
+| 2, path tracing off, then ray tracing off | as with it | |
+| 2, half width on | the same share of the width | |
+| 2, turning slowly, then walking up to the opening | no jumping between the eyes, no doubled edges, no strip at the side; ripple and trailing as in 3D off | |
+| 0, 1, 2 one after the other | changes at once, nothing left over; textures 0 again at 0 (`stereo`: `feedback`) | |
+
+- Log: `feedback: texture N (W x H ..) is one per eye now`. W tells whether the game keeps the picture before or after DLSS. In `stereo`: `hallway` 1, `failed` 0, `shifts` rising by two per update.
+- `hallway` 0 with `textures` above 0: another shader draws this room, and mode 1 may still be right. Both 0: the commands aren't what the notes say; back to 0 and keep the log.
+- Every texture it lists is one to look at: something that belongs to the world and not to the eye only costs memory, but its look in both eyes must agree.
+- Cost: frame time at 0, 1 and 2 on the same spot, under the GPU lock; memory from the log's MB.
+- Then the same switch at a travel door, at a dodge's trail and on the Hiss' red glow (0 against 1).
+
+What only the person can say: whether 2 reads as a hallway without end, and whether 1 or 2 is nicer. For that the switch goes into the options page once 2 has passed here.
+
 ## Results: markers and half width (2026-12-30, 00:39:34 to 00:59:04, one launch, build 547ba17047eb = 0.3.1 of cf1a6d4)
 
 3840x2160 with HDR, path tracing and Ray Reconstruction, DLSS Performance, stage e. No limit on the frame rate. No crash or `NVRM` line. The next launch (0.3.0) ended with a hung card in the menu: raytracing.md, section 10.
@@ -607,7 +656,49 @@ Then, for the person's other reports:
 | cost, GPU lock, 3 rounds of 12 s | stage e 19.60 ms (51.0 pairs a second), with the HUD flat 19.19: **0.4 ms**. Stage f 50.97 a second: no difference | measured |
 | not covered | health bars, jump points, a marker behind a wall, dialog panel, the Gap, the curtain, "Forms", specks on the jacket, the hallway | |
 
-The three faults have fixes with stand-in cases (feasibility.md, section 17, "new"); they haven't run in the game. In the next launch: the same prompt with words, still and turning; the ring; `$P look` for its dump.
+The three faults had fixes with stand-in cases (feasibility.md, section 17); in the next launch two of them held and the icon's didn't, below.
+
+## Results: launches a) and b) (2026-12-30, 02:10:20 to 02:32:14 and 02:34 to 03:01:42)
+
+a) is 0.3.1 (e735509), b) the hallway build (b61d925). 3840x2160 with HDR, path tracing and Ray Reconstruction, DLSS Performance, stage e, full width, limited to 60 pictures a second except where a cost is given. No new `Xid` or `NVRM`
+line, no stop, no hang. Pictures looked at one by one; numbers from `offsets.py`.
+
+| Part | Result | How |
+|---|---|---|
+| the ring of a prompt | whole in both eyes, at the object's depth | by eye, measured |
+| the icon beside a prompt's words | **fault, still:** on the screen, its words at 5.2 m. It is path geometry (command 0x12), not the page's own shader (feasibility.md, section 17) | measured, dump |
+| slivers behind the words while turning | none in 20 pictures | by eye |
+| reticle | -12.4 at 5.9 m, -34.2 at 36.2 m, as the formula has it; whole in both eyes | measured |
+| the sinkhole room, half width off, on, off, at two places | whole, 30 pictures each. 0.3.0 wasn't seen failing there, so this is no proof | by eye |
+| **the infinite hallway**, `feedback` 0, 1, 2 | ceiling lamp of copies 1, 2, 3 in texels of 3840: 0: +19.5, -9.6, +4.2; 1: -18, -8.5, -4.2; **2: -35 to -38, -37, -39: every copy as deep as the opening.** Expected +20, -10, +5; -20, -10, -5; -40, -40, -40 | measured; the few with a likeness under 0.8 are weak |
+| the same: eyes swapped, separation 0, half width, no path tracing | +43, +38; 0.0 everywhere; -37 for copy 1; copies seen, numbers unusable (a moving thing in front) | measured |
+| the same: turning by steps, walking to the opening | the copies stay at one depth, both eyes alike; slight ripples in the frames' upper edges, in both eyes. Not seen in motion | by eye, 4 pictures |
+| its cost, GPU lock, 3 rounds of 12 s | 24.95, 25.00, 25.20 ms at 0, 1, 2: **0.25 ms**; 18 textures, 197 MB, 102 at half width | measured |
+| the Gap, stage e and f twice, 2D | whole, e and f alike, dots at their depth | by eye |
+| "Forms", the same item (+3) as in the report | **not reproduced:** the number whole in 7 pictures in 3D and 12 in 2D, the first 1.4 s after the key; what comes before that wasn't seen | by eye |
+| not covered | waypoint with the fade modes, health bars, jump points, a marker behind a wall, dialog panel, the curtain, the hallway with no rays at all | |
+
+**Black specks on the jacket: ours, and narrowed down.** Seen in two rooms, 0.3.1 and the hallway build. Black are pieces of the figure and the letters, which are geometry of their own on the cloth.
+
+| Setting | Specks |
+|---|---|
+| 3D, stage c, d, e, f, path tracing on or off | in the left half |
+| 2D from ten camera angles, 3 pictures each; `mode` right; separation 0 | none |
+| `mode` left (one render, the left camera) | yes |
+| `convergence` 1000, separation 32.5 and 65 (the camera moved, the projection not shifted) | none |
+| `convergence` 8, or separation 16 | none |
+| `convergence` 2, or separation 65 | many more |
+| `swap_eyes`, same angle | none in either half |
+| from the other side of the character: as it is | none in either half |
+| from the other side, `swap_eyes` | in the left half again |
+
+So: only the render that comes first, only by the sideways shift of the projection, on the side it shifts to, from about 32.5 mm / 4 m on. Not histories (stage c), not rays, not the game's own.
+Suspected, not shown: something is culled for the view before we shift it. Begin forgets the culled views once per update and we do so again before the second eye only (`pair.cpp`, `kCullReset`); if the game culls the main view between begin and
+the first render, that eye draws with the unshifted view's list. To try: `kCullReset` before the first eye too. If that isn't it, the meshlets' occlusion test (`main_camera_occlusion`) is next.
+
+**The lab's own faults:** `specks` had an arm with Ray Reconstruction off, which the mod refuses in 3D by design, so the part ended early in a). `2-no-rays` tripped the monitor: with all rays off neither eye builds a scene (`count` stood still, equal to `done`),
+but the second eye's harmless first step counts as `second_alone`. Both arms are out; the monitor now goes by new ones only. It was changed during b), without a rehearsal; the guard wasn't touched.
+Menus: Photo Mode closes, and the Gap opens, only by a key held for 1.5 s and 4 s. The pause menu remembers its last entry.
 
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 

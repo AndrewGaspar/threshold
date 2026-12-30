@@ -88,7 +88,7 @@ struct Constants {
 };
 static_assert(sizeof(Constants) == 0x18);
 enum : uint32_t { kPipeline = 0, kVsConstants = 1, kPsConstants = 2, kVertexBuffer = 4, kIndexBuffer = 5, kDraw = 6, kDrawEffect = 7, kSetTarget = 8,
-                  kScissor = 0xa, kResolve = 0xc, kDrawInstanced = 0x12, kVertexBuffers = 0x13, kBeginPass = 0x18, kEndPass = 0x19 };
+                  kScissor = 0xa, kResolve = 0xc, kDrawPath = 0x12, kVertexBuffers = 0x13, kBeginPass = 0x18, kEndPass = 0x19 };
 struct Scissor {  // texels of the target; off: all of it
   uint32_t on;    // its first byte
   float x, y, w, h;
@@ -100,6 +100,9 @@ struct Vertex {
   float uv[4];
 };
 static_assert(sizeof(Vertex) == 0x20);
+// The outlines of vector pictures, the key's icon beside a prompt among them: {index count, first, base vertex, instances, first instance}. The
+// vertex buffer holds {f32 x, y, two for the edge}; a second one says for each instance, in 4 bytes, what a Vertex says in a, b, c, d.
+constexpr size_t kPathVertex = 0x10, kPathInstance = 4;
 
 // --- options, state --------------------------------------------------------------------------------------------------
 std::atomic<bool> g_markers{true}, g_reticle{true};
@@ -120,7 +123,7 @@ Stills g_stills;
 uint64_t g_paint = 0;  // one per paint of a view for both eyes
 
 struct Stats {
-  std::atomic<uint32_t> paints{0}, calls{0}, exact{0}, near_{0}, still{0}, reticle{0}, hidden{0}, segments{0}, loose{0}, samples{0}, other{0}, resolves{0};
+  std::atomic<uint32_t> paints{0}, calls{0}, exact{0}, near_{0}, still{0}, reticle{0}, hidden{0}, segments{0}, loose{0}, samples{0}, paths{0}, other{0}, resolves{0};
 } g_stats;
 std::atomic<const char*> g_stopped{nullptr};
 std::atomic<double> g_aim_m{0};
@@ -196,6 +199,7 @@ Buffer* describe(void* self, int id, bool vertices) {
 template <typename Map>
 void* map_ours(Map map, void* self, int id, bool vertices) {
   void* real = map(self, id);
+  if (!g_active) (vertices ? g_vertices : g_indices).erase(id);  // what we know of it gets old now
   if (!g_active || !real) return real;
   Buffer* b = describe(self, id, vertices);
   if (!b) return real;
@@ -308,7 +312,7 @@ bool rows_of(int id, uint32_t row, float (*out)[4]) {
 struct Patch {  // a command that each eye gets with arguments of its own
   uint32_t buffer, index;
   Scissor cut{};            // a rectangle that cuts, and
-  double width = 0;         // the target's width in texels
+  double width = 0, height = 0;  // the target's size in texels
   bool still = false;       // something under it stays on the screen
   std::vector<double> qs;   // what is moved under it, by depth
   std::vector<uint8_t> effect;  // or a draw with its transform inside
@@ -360,9 +364,9 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
   }
   const bool playing = GetTickCount64() - g_aim_at < 150;
   void* const view_texture = at<Texture*>(g_view, kViewTexture) ? at<Texture*>(g_view, kViewTexture)->d3d : nullptr;
-  int vs = -1, ps = -1, vb = -1, ib = -1, last = -1;
+  int vs = -1, ps = -1, vb = -1, instances = -1, ib = -1, last = -1;
   bool bound = false, final_ = false;
-  double final_width = 0;
+  double final_width = 0, final_height = 0;
   size_t cut = SIZE_MAX;  // the rectangle that cuts now, of plan->patches
   plan->segments.emplace_back();
   auto target = [&](int colour) {
@@ -372,7 +376,7 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
     uint8_t view = 0;
     o_find_target(self, colour, -1, &t, &d, &view);
     if (!t) return;
-    final_ = t == view_texture, final_width = at<uint32_t>(t, 0);
+    final_ = t == view_texture, final_width = at<uint32_t>(t, 0), final_height = at<uint32_t>(t, 4);
     if (std::find(plan->targets.begin(), plan->targets.end(), colour) == plan->targets.end()) plan->targets.push_back(colour);
   };
   const int dump = g_dump;
@@ -387,7 +391,10 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
             if (int(u(2 + k)) != -1) (kind == kVsConstants ? vs : ps) = int(u(2 + k));
           break;
         case kVertexBuffer: vb = int(u(0)); break;
-        case kVertexBuffers: if (u(0) == 0 && u(1)) vb = int(u(2)); break;
+        case kVertexBuffers:
+          for (uint32_t k = 0; k < u(1); k++)
+            if (u(0) + k < 2) (u(0) + k ? instances : vb) = int(u(2 + k));
+          break;
         case kIndexBuffer: ib = int(u(0)); break;
         case kSetTarget: case kBeginPass: target(int(u(0))); break;
         case kResolve: g_stats.resolves++; stop("the page is drawn with more than one sample"); return false;
@@ -396,14 +403,11 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
           Scissor r;
           memcpy(&r, p, sizeof r);
           cut = SIZE_MAX;
-          if (r.on & 0xff) cut = plan->patches.size(), plan->patches.push_back({b, i, r, final_width});
+          if (r.on & 0xff) cut = plan->patches.size(), plan->patches.push_back({b, i, r, final_width, final_height});
           if (dump) TH_LOG("ui: call %u draw %u.%u cuts: %d, %.1f %.1f, %.1f x %.1f", g_stats.calls.load(), b, i, int(r.on & 0xff), r.x, r.y, r.w, r.h);
           break;
         }
-        case kDrawEffect: case kDrawInstanced:
-          g_stats.other++;
-          [[fallthrough]];
-        case kDraw: {
+        case kDraw: case kDrawEffect: case kDrawPath: {
           if (!bound) {  // it goes on with the target of the call before, which would be the other eye's
             g_stats.loose++;
             stop("the page's drawing comes in pieces we don't know");
@@ -411,31 +415,61 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
           }
           if (!final_) break;
           auto v = g_vertices.find(vb), x = g_indices.find(ib);
-          const bool known = kind != kDrawInstanced && v != g_vertices.end() && x != g_indices.end() && v->second.element == sizeof(Vertex);
-          if (dump && (kind != kDraw || !known))
-            TH_LOG("ui: call %u draw %u.%u kind %u \"%.40s\", %u indices, vertices of %u bytes: %s", g_stats.calls.load(), b, i, kind,
-                   kind == kDrawEffect ? at<const char*>(const_cast<uint8_t*>(p), kEffectName) : "", u(0),
-                   v == g_vertices.end() ? 0u : unsigned(v->second.element), known ? "looked at" : "NOT looked at");
-          if (!known) break;
-          const uint64_t count = u(0), start = u(1), base = u(2), element = x->second.element;
-          if ((element != 2 && element != 4) || (start + count) * element > x->second.bytes || count > 1 << 20) break;
+          const uint64_t count = u(0), start = u(1), base = u(2);
+          auto readable = [&](size_t vertex) {
+            if (v == g_vertices.end() || x == g_indices.end() || v->second.element != vertex) return false;
+            const uint64_t element = x->second.element;
+            return (element == 2 || element == 4) && (start + count) * element <= x->second.bytes && count <= 1 << 20;
+          };
+          // f(x, y, what the vertex says of its transform and look): for each vertex the draw uses
+          auto each = [&](auto f) {
+            for (uint64_t k = start; k < start + count; k++) {
+              uint32_t index = 0;
+              memcpy(&index, x->second.ours.get() + k * x->second.element, x->second.element);
+              const uint64_t size = v->second.element;
+              if ((base + index + 1) * size > v->second.bytes) continue;
+              const uint8_t* at_ = v->second.ours.get() + (base + index) * size;
+              float xy[2];
+              memcpy(xy, at_, sizeof xy), f(xy[0], xy[1], at_ + offsetof(Vertex, a));
+            }
+          };
           std::vector<Part> parts;
-          for (uint64_t k = start; k < start + count; k++) {
-            uint32_t index = 0;
-            memcpy(&index, x->second.ours.get() + k * element, element);
-            if ((base + index + 1) * sizeof(Vertex) > v->second.bytes) continue;
-            Vertex w;
-            memcpy(&w, v->second.ours.get() + (base + index) * sizeof(Vertex), sizeof w);
-            const uint32_t row = (w.b & 15u) << 8 | w.a, look = uint32_t(w.c) << 4 | w.b >> 4;
+          auto part_of = [&](const uint8_t* who) -> Part& {
+            const uint32_t row = (who[1] & 15u) << 8 | who[0], look = uint32_t(who[2]) << 4 | who[1] >> 4;
             Part* part = nullptr;
             for (size_t j = parts.size(); j-- && !part;)
               if (parts[j].row == row) part = &parts[j];
             if (!part) part = &parts.emplace_back(Part{.row = row, .looks = {}});
-            if (part->looks.empty() || part->looks.back() != look)
-              if (std::find(part->looks.begin(), part->looks.end(), look) == part->looks.end()) part->looks.push_back(look);
-            part->x0 = std::min(part->x0, w.x), part->x1 = std::max(part->x1, w.x);
-            part->y0 = std::min(part->y0, w.y), part->y1 = std::max(part->y1, w.y);
+            if (std::find(part->looks.begin(), part->looks.end(), look) == part->looks.end()) part->looks.push_back(look);
+            return *part;
+          };
+          auto reach = [](Part& part, float px, float py) {
+            part.x0 = std::min(part.x0, px), part.x1 = std::max(part.x1, px);
+            part.y0 = std::min(part.y0, py), part.y1 = std::max(part.y1, py);
+          };
+          bool known = kind != kDrawPath && readable(sizeof(Vertex));
+          const Scissor* box = nullptr;  // of an outline we can't read: the rectangle it is cut with, which fits it
+          if (known) each([&](float px, float py, const uint8_t* who) { reach(part_of(who), px, py); });
+          if (auto who = g_vertices.find(instances); kind == kDrawPath && who != g_vertices.end() && who->second.element == kPathInstance) {
+            const uint64_t n_ = u(3), first = u(4);
+            const bool outline = readable(kPathVertex);
+            if (!outline && cut != SIZE_MAX) box = &plan->patches[cut].cut;
+            known = (outline || box) && n_ <= 4096 && (first + n_) * kPathInstance <= who->second.bytes;
+            for (uint64_t k = first; known && k < first + n_; k++) part_of(who->second.ours.get() + k * kPathInstance);
+            if (known && outline)
+              each([&](float px, float py, const uint8_t*) {
+                for (Part& part : parts) reach(part, px, py);
+              });
           }
+          if (kind == kDrawPath && known) g_stats.paths++;
+          else if (kind != kDraw) g_stats.other++;
+          if (dump && (kind != kDraw || !known))
+            TH_LOG("ui: call %u draw %u.%u kind %u \"%.40s\", %u indices, vertices of %u bytes, %u instances of %u: %s", g_stats.calls.load(), b, i, kind,
+                   kind == kDrawEffect ? at<const char*>(const_cast<uint8_t*>(p), kEffectName) : "", u(0),
+                   v == g_vertices.end() ? 0u : unsigned(v->second.element), kind == kDrawPath ? u(3) : 0u,
+                   kind == kDrawPath && g_vertices.count(instances) ? unsigned(g_vertices[instances].element) : 0u,
+                   !known ? "NOT looked at" : box ? "looked at, by its rectangle" : "looked at");
+          if (!known) break;
           if (kind == kDrawEffect) {  // one transform for all of it, in the command: the vertices' rows say nothing
             for (const Part& part : parts) {
               parts[0].x0 = std::min(parts[0].x0, part.x0), parts[0].x1 = std::max(parts[0].x1, part.x1);
@@ -459,6 +493,10 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
               piece.y0 = std::min(piece.y0, oy), piece.y1 = std::max(piece.y1, oy);
             }
             place(0, 0, &piece.ox, &piece.oy);
+            if (box) {
+              piece.x0 = box->x / final_width, piece.x1 = (box->x + box->w) / final_width;
+              piece.y0 = box->y / final_height, piece.y1 = (box->y + box->h) / final_height;
+            }
             const char* what;
             int which;
             const Change c = decide(piece, anchors, &last, playing, &what, &which);
@@ -728,10 +766,10 @@ std::string markers_json() {
   const char* why = g_stopped;
   snprintf(b, sizeof b,
            "{\"installed\":%s,\"markers\":%s,\"reticle\":%s,\"stopped\":\"%s\",\"projected\":%llu,\"paints\":%u,\"calls\":%u,\"on_a_place\":%u,\"near_one\":%u,"
-           "\"still\":%u,\"hidden\":%u,\"reticles\":%u,\"reticle_m\":%.2f,\"cut_in_two\":%u,\"other_draws\":%u,\"targets\":%zu,\"pictures\":%zu}",
+           "\"still\":%u,\"hidden\":%u,\"reticles\":%u,\"reticle_m\":%.2f,\"cut_in_two\":%u,\"paths\":%u,\"other_draws\":%u,\"targets\":%zu,\"pictures\":%zu}",
            g_installed ? "true" : "false", g_markers ? "true" : "false", g_reticle ? "true" : "false", why ? why : "", (unsigned long long)g_projected.load(),
            s.paints.load(), s.calls.load(), s.exact.load(), s.near_.load(), s.still.load(), s.hidden.load(), s.reticle.load(), g_aim_m.load(), s.segments.load(),
-           s.other.load(), g_depths.count(), g_twins.size());
+           s.paths.load(), s.other.load(), g_depths.count(), g_twins.size());
   return b;
 }
 void markers_trace(std::vector<std::string>& kv) {

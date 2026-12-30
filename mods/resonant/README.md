@@ -1,6 +1,6 @@
 # Aberrant: stereoscopic 3D for CONTROL Resonant
 
-Test version 0.3.1, for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
+Test version 0.3.2, for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
 
 ## Before the first start
 
@@ -66,6 +66,7 @@ On at least one Linux desktop (Hyprland, NVIDIA) the game has hung the graphics 
 | Reticle at its target | On | It sits at the depth of what it points at, never nearer than 2 m. Aiming doesn't change |
 | Markers behind something | In front | What a marker does while its place is hidden: come forward in front of what hides it, fade at its own depth, or both |
 | Fade of hidden markers | 60 % | For the two faded choices |
+| Pictures within pictures | One for each eye, and an endless hallway | For effects that draw their own last picture into the next one: the endless hallway, travel doors, trails, the Hiss. The hallway was checked in the game, the others not yet. If one of them looks wrong in 3D, try *As in the game* |
 | Swap eyes | Off | If near and far look the wrong way round |
 
 The Development page is for testing; leave it as it is.
@@ -79,6 +80,7 @@ The Development page is for testing; leave it as it is.
 - Some effects may play too fast.
 - Markers held at the edge of the screen, because their place is out of view, stay at the screen's depth.
 - Markers at their place, the reticle at its target, and the fix for a second, wider copy of an effect with *Half width per eye* are new in 0.3.1.
+- New in 0.3.2: the icon beside a prompt sits with its words, the endless hallway has depth, and small black specks on figures in the left eye should be gone.
 - Conversations, videos in the world and long fights in 3D haven't been checked, least of all with path tracing.
 - Saves are the game's own; the mod doesn't touch them.
 

@@ -2,7 +2,7 @@
 # Twenty minutes of play with path tracing in both eyes, with the exact package, before the person gets it. LAB.md has the plan.
 # Only after the coordinator's word, each launch. Everything that must not depend on the laptop's connection runs on rayblaster: the guard with
 # its end time, the launch, the monitor that turns 3D and rays off at a fault, and the parts (lab/longrun.py). Only menus need a look and a key from here.
-#   MOD=(the frozen mod folder) for every command; DRY=1 prints the lab commands
+#   MOD=(the frozen mod folder, or its name among the frozen builds) for every command; DRY=1 prints the lab commands
 #   put                         the package and the scripts to rayblaster, checked there; no game (do it before the slot: the upload is the slow part)
 #   END='45 minutes' launch      as the person starts: the package's own settings file, 3D off; their game settings with path tracing, DLSS Performance
 #   END='12 minutes' launch on   everything on from the first picture (the options and 3D), film grain off
@@ -19,6 +19,7 @@ set -uo pipefail
 me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/longrun}
 . "$me/common.sh"
+[[ $MOD == */* ]] || export MOD=${BUILDS:-$HOME/.cache/threshold/scratch/aberrant}/$MOD
 T=.cache/aberrant-long
 Q="export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER QUICK=${QUICK:-1}; quiver lab"
 sums() { (cd "$MOD" && sha256sum dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml); }
@@ -26,7 +27,7 @@ bad() { S "cd $T; cat BAD 2>/dev/null"; }
 
 case ${1:-} in
 put)
-  sums >"$OUT/package.sha256" || exit 1
+  echo "the build $MOD"; sums >"$OUT/package.sha256" || exit 1
   tar -C "$MOD" -c dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml >"$OUT/package.tar"
   S "mkdir -p $T && rm -rf $T/mod && mkdir $T/mod && tar -x -C $T/mod" <"$OUT/package.tar" && S "cat >$T/longrun.py" <"$me/longrun.py" || exit 1
   S "cd $T/mod && sha256sum -c -" <"$OUT/package.sha256" ;;
@@ -43,7 +44,7 @@ launch)
      cp -r mod run; [ $how = off ] || sed -i 's/^mode = .*/mode = sbs/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 1/' run/aberrant.ini
      [ ${CAP:-60} = 0 ] || grep -q '^max_fps' run/aberrant.ini || printf '\\n[debug]\\nmax_fps = ${CAP:-60}\\n' >>run/aberrant.ini
      [ -z '${EXTRA:-}' ] || python3 -I night.py ini run/aberrant.ini ${EXTRA:-} || exit 1  # lab/night's
-     echo menu >PART; grep -E '^(mode|ray_tracing|half_width|output) =' run/aberrant.ini" || exit 1
+     echo ${VKCAP:-0} >VKCAP; echo menu >PART; grep -E '^(mode|ray_tracing|half_width|output) =' run/aberrant.ini" || exit 1
   S "$Q edit $I net=quiver-only proton=$PROTON mod_dir=\$HOME/$T/run display=3840x2160@240 display.hdr=on sight=on log_file=run:aberrant.log \
        'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= env.VKD3D_FRAME_RATE=${VKCAP:-} &&
      quiver lab up $I && quiver lab exec $I -- test -w /dev/ntsync" || { echo "the instance isn't ready"; L down $I; exit 1; }

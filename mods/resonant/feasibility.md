@@ -270,7 +270,7 @@ with the game's own picture (when that still goes into both halves: "Telling the
 | Streamline viewport `0x5cd49d0` | the game's (1) | 2 |
 | what the update made for one render (section 13) | as begin left it | put back |
 | previous transforms `0x3000100`, `0x321f900` | skipped | run |
-| views already culled `renderer+0xc8` | cleared by begin | cleared again (`0x309e7d0`) |
+| the particle engine's marks `renderer+0xc8` (which views it has culled for) | cleared by begin | cleared again (`0x309e7d0`) |
 | UI | painted and composited | composited |
 | end `0x3012070` | clears, draws into the left half | clear skipped, draws into the right half |
 
@@ -308,7 +308,7 @@ Details in [LAB.md](LAB.md). [L] = live, 2026-12-29.
     buffer every time (`0x30123c6`), so a second end wipes the first eye unless that clear is skipped.
   - Binding a target (`0x1d70540`) sets viewport and scissor to its whole size. `0x1d70c40` sets the scissor.
   - The frame number `0x6172590` is written only at `0x300b7ec`, once per update: both calls get the same jitter and noise.
-  - Begin (`0x300b8c0`), once per update, clears "already culled" marks per view (`0x309e7d0` on `renderer+0xc8`).
+  - Begin (`0x300b8c0`), once per update, clears "already culled" marks per view (`0x309e7d0` on `renderer+0xc8`: the particle engine's, section 19).
     A second call needs them cleared again.
   - `0x61190f3` = any ray tracing this frame, `0x6119109` = path tracing, both set by begin; `0x5cd49f7` = RR in use;
     `0x5cd4a24` = frame generation on.
@@ -384,7 +384,7 @@ what `pair.cpp` does, by stage; what the other column says happens without a spl
 | **TAA**, three frames by frame number | `rend::SSAA` (`renderer+0x168`): from `+0x18`, stride 0x2d8, a view and a texture | **f** | the second eye overwrites the first's picture, so both blend with the second eye's |
 | smoothed screen-space reflections ("SSR:Filter SSRC") | global `0x6112088` | no | off by default and nothing found that turns it on |
 | exposure | `renderer+0x180` | shared | both eyes start from the last update's value, so it takes one step; the second eye's result is kept |
-| meshlets seen last frame | mesh engine | no | not looked into: it should cost time only, as what was missed is tested again [G] |
+| meshlets seen last frame | mesh engine | no | shared, and not harmless: only the first eye is tested for what is hidden, with a test that forgets the shift of its projection. Section 19 |
 
 **With ray tracing on** (refused): all shared, except the reservoirs, which are in the graph's list. See raytracing.md.
 
@@ -411,8 +411,10 @@ writes. In the game it left out 32 commands per pair in every scene, and both ha
 Why, from the code [S]; which of the 32 it was in the game isn't known, since their list wasn't logged:
 - A dispatch's command holds every resource it reads or writes: its constructor (`0x31a71c0`) puts each parameter of type 0x0d to 0x14 into the
   list at +0x08 (count +0x88, 32 at most), and the engine declares the command from that list alone (`0x31a4b00`). The old rule never looked at the inputs.
-- The picture can be one of them: `0x31b0bb0`, called at each render, puts the final colour and one more texture into the table as type 1. A
-  step that copies it into a lasting texture looked like a simulation. Left out, the second eye goes on with the first one's copy.
+- The picture can be one of them: the engine's textures are entries of type 6 (depth: 7), looked up anew in each render. A
+  step that copies one into a lasting texture looked like a simulation. Left out, the second eye goes on with the first one's copy.
+  (An earlier version of these notes took `0x31b0bb0` for the place where the picture enters the table. It sets type 1, the two *views*:
+  camera and frustum planes, handles at `+0x130` and `+0x134` of the table's object.)
 - A draw onto a texture (`0x31a5660`) lists its targets only. What its materials read isn't in the command, so a draw can never be judged harmless.
 - Parameter types (`0x31a36a0`): 2 to 0x0a are numbers and vectors, 0x0b a 4x4 matrix (perhaps the view's), 0x0c a texture by bare pointer.
 
@@ -569,7 +571,7 @@ switches of the passes, corrects what doesn't go together, and calls `0x3018de0`
 ## 17. Markers and the reticle at their depth
 
 `src/markers.cpp`, `src/markers_logic.h` (the rules, tested alone in `test/markers_test.cpp`), stand-in case `markers`. [S] from the exe, the UI library and the
-game's own page; [M] from one launch, 2026-12-30 (LAB.md, "Results: markers and half width"). What is marked **new** was written after it and hasn't run in the game.
+game's own page; [M] from one launch, 2026-12-30 (LAB.md, "Results: markers and half width"). What is marked **new** was written after it; in the launches of 02:10 and 02:34 the ring was whole and the slivers were gone [M], the icon was not cured.
 
 **How the game places them.** One function projects a world position for the HUD: `0x181eed0(out {x, y} 0..1, world, view, clamp)`, matrix at view `+0x1c8`. The result
 goes to the page as a property, and the page puts the element there with a transform. So the page has no depth, but the game had it a moment before. No list of icons:
@@ -597,8 +599,13 @@ along and which is what gets cleared. With the byte alone, slivers of a label st
 - Rectangles that cut (command 10, `{on, x, y, w, h}` in texels). A prompt's ring lies in a tight one and lost as much as it was moved, about 6 texels of 3840 [M]. Each eye gets a rectangle of its own: moved along if all under it moves alike,
   else wide enough for both places.
 - Draws with a shader of the page's own (command 7): the transform is in the command (`+0x80`), not in the constants, with the same arithmetic. One a gauge of an ability slot, one the icon of a prompt, by their places in the
-  list [inferred]: seven a paint, as counted [M]. The icon stayed on the screen beside its moved words [M]. It now goes with them; it doesn't fade with `ui_hidden = fade`.
-- Instanced draws (command 0x12) and other vertices are still left where they are. `debug.ui_dump` names each.
+  list [inferred]: seven a paint, as counted [M]. They now go with their marker. **That doesn't cure the icon beside a prompt's words**, as first thought: it is five draws of path geometry (command 0x12, 16-byte vertices)
+  under a cutting rectangle of their own, which 0.3.1 left where they are, so it stayed on the screen [M, dump of 0.3.1]. Next point.
+- Outlines of vector pictures (command 0x12: `{index count, first, base vertex, instances, first instance}`), new in 0.3.2 and right on the stand-in only. Their vertices are 16 bytes, `{f32 x, y, two for the edge}`; the transform's and the
+  look's rows come from a second vertex buffer (command 0x13 binds both), 4 bytes with the bits a vertex of the page has at `+0x0c` [S: `PathVS`, `PathPS` in `gameface_ui`]; that it holds one per *instance* follows from the draw's arguments, not
+  from the layout itself [inferred]. They go the same way as other draws now, with the same rules for what belongs to a marker. If the outline was made before we could read it, its cutting rectangle, which fits it, stands in for it.
+  In the dumps of 0.3.1 these used them: the icon beside a prompt's words (five draws), and two things that stay on the screen, a round gauge at the top right (four) and a small sign at the lower right (one). The dumps show no waypoint, health bar or jump point.
+- Other vertices are left where they are. `debug.ui_dump` names each.
 The right eye's panels show the right eye's own backdrop, one pair late.
 
 **Depth.** Its own, 1 / distance. When at least 60 % (35 % once hidden) of the scene right around it, as the right eye saw it, is nearer by over 0.5 m and 5 %, it is hidden: `stereo.ui_hidden` says whether it goes in front of that (0.5 % nearer), fades
@@ -610,6 +617,114 @@ The scene's depth is the close-up limit's (72 rows, every fourth texel), copied 
 
 **Checked** [M]: the projection and the page's transform agree (a waypoint on its object: -24.7 against -23.8 texels of 3840; the reticle on a wall: -25.8 against -25.5). Painting the page twice at 3840x2160: 0.4 ms of 19.6.
 **Not seen yet:** health bars, jump points, a marker behind a wall, a dialog panel, and all that is new above.
+
+## 18. The infinite hallway: pictures an effect graph feeds back to itself
+
+The user's report: a room that repeats without end "doesn't read as infinite" in 3D. The fix is on by default since 0.3.2 (`stereo.feedback` = 2), and on the options page.
+
+**In the game** [M, 2026-12-30, that hallway, 3840 wide]: a lamp's copies 1, 2, 3 at -37, -37, -39 with 2, where 0 gave +19.5, -9.6, +4.2 and 1 gave -18, -8.5, -4.2. 0.25 ms of 25 ms; 18 textures, 197 MB, 102 at half width.
+The Gap looks right with it. Looked at standing, turning by steps and walking up, in stills; not in motion. **Not tested in the game: everything else that 1 and 2 touch**, which is the travel doors, the trails
+of a dodge and of double exposure, and the Hiss (below). If one of those looks wrong in 3D, `feedback` 0 tells whether it is this.
+
+**How the game draws it** [S: `boss_gate_generic.gfxgraph` and `boss_gate.binshader`, technique `recursion_pattern_feedback`]. No mirror, portal, second
+camera or ray: a surface in the opening shows a picture that the graph copied from the engine's colour at an earlier render (`copySampling` into the
+lasting texture `PrevTex`). That picture has the surface in it, and so on. The pixel shader reads it at
+
+    uv' = 2 (uv - 1/2) + 1/2 - (n.x / 2, -n.y) + ripple      n: the surface's normal in the view; ripple: noise over the screen, by time
+
+so each copy is half as large as the last, around a point that only the camera's direction decides: the same for both eyes. The surface fades with the
+distance (`g_fFeedbackDistance`) and towards its edge. It writes one colour target and no motion.
+
+**What 3D does to it.** `PrevTex` is one texture. Each eye's render draws from it and then overwrites it, so each eye finds the *other* eye's picture:
+every copy changes the sign of the offset and halves it.
+
+**Seen in the user's recording** [L, both eyes separated from the weave; pixels of 3840, negative = behind the screen, infinity about -40]: room and opening
+-28 to -39; the lamp -41, its copies +24 and -12; the frame of the first copy +19 and +17. Copy sizes 0.54, 0.51, 0.5, 0.5. Both fit the shader. That this
+room uses this graph follows from those numbers and the ripple; the level's data wasn't followed to it.
+
+**What it should be.** With d the offset, A the one of infinitely far things, and each copy half as large:
+
+| | next copy | series from -39 |
+|---|---|---|
+| now | -d / 2 | +19, -10, +5: in front, behind, in front |
+| each eye its own picture | d / 2 | -20, -10, -5: comes back to the screen while it shrinks |
+| and the picture read around each eye's own vanishing point | d / 2 + A / 2 | -39.5, -39.8, .. to A |
+
+The last is exact for everything in the copies, not only for the opening: a thing at depth z has the offset A (1 - C/z), C the screen's distance, and its copy
+gets A (1 - C/2z): that of a thing at 2z, which is also what its half size says. So each room is twice as deep as the one before, as the
+game's own picture has it in 2D; equal rooms would shrink as 1/n, and the game doesn't draw that. The point is moved by moving the kept picture: by A/2 per
+eye, right for the right eye (`0.5 m00 e / C` of its width).
+
+**On the stand-in** (`test/run`, case `hallway`, `test/fake_hall.h`: the built mod, a loop like the graph's with its textures on a real Direct3D 12 device, the
+integrated GPU, the shader's arithmetic done on numbers). A lamp 100 m away, `separation` 50, `convergence` 2; left eye's x less the right's in pixels of 1920, for the room and four copies,
+each eye's own place also checked to 1.1 pixels:
+
+| `feedback` | | the rule above |
+|---|---|---|
+| 0 | -42.3, +21.2, -10.6, +5.3, -2.6 | the same |
+| 1 | -42.3, -21.2, -10.6, -5.3, -2.6 | the same |
+| 2 | -42.3, -43.2, -43.6, -43.8, -43.9 | -42.3, -42.8, -43.0, -43.1, -43.2: whole texels, 22 for 21.6 per eye |
+
+The same with the eyes swapped (every sign turns), at half width, with three mip levels, at separation 0 (nothing), after switching live 0, 1, 2, 1, 0, 2, and after the hallway was out of
+sight. A trail's texture becomes one per eye and isn't moved; one made from numbers alone stays shared; at 0 and in 2D every texture goes back to the pool. After switching on, one more
+update shows the old state in one eye. That the game's graph has these commands and this shader is still [S].
+
+**What stays wrong:** the ripple is the same on both screens, not in space; a copy shows the update before, per level, as in 2D; objects in a copy
+have no parallax of their own beyond the offset (things don't uncover anything); whole texels only, so up to half a pixel off per eye; a strip as
+wide as A/2 at one edge of the kept picture is unmoved.
+
+**The mod** (`src/feedback.cpp`, `stereo.feedback`, live, 2 by default):
+- 1: before a pair it follows the update's commands. A lasting texture (type 3, life 1) counts as the eye's when a dispatch writes it that reads an
+  engine texture (type 6, 7) or another such texture, or when something is drawn into it with the picture's view (`+0x38` of the draw against the two handles
+  above); exchanges of textures carry it on. It gets a second texture from the engine's pool (`0x2ff9af0`, description by `0x31b57a0`), filled with the first
+  one's contents after a present, and the pointers (`+0x58`) are exchanged around the second eye. At most 1 GB.
+- 2: also moves the kept picture of draws that have the parameter `g_fFeedbackDistance`, which only this shader has. After the engine's present, on
+  its own queue (`0x5ed76a8`, `+0x10`), through a texture in between.
+
+**What else is affected** [S, by the graphs' nodes; none looked at in the game]: the same fault, cured by 1, should be in the travel doors
+(`fast_travel_door_portal`: the same loop, but turned and scaled by the distance, 2.3 - 0.1 d, so 2 leaves it alone), the trails of a dodge and of double
+exposure (`PlayerBlurredPrevRT`, `ObjectBlurredPrevRT`), and the Hiss (`rmd_hiss`: feedback on the screen, with the picture's motion). The last could be the
+"screen space" look the user reported; not shown. It also ends their taking two steps per update, where all of the state is in textures. Real mirrors
+(`glass_mirror_*`) have no such graph: they are the ray-traced or screen-space reflections of sections 10 and 14.
+
+**Denoiser, DLSS:** the copies are a picture, drawn by rasterizing whatever the ray tracing settings, so no ray or denoiser history belongs to them. The surface
+gives no motion, so if it is drawn before DLSS, DLSS follows whatever has motion there, as in 2D, with each eye's own history. Before or after: the
+kept texture's size in the log tells.
+
+**Cost** [G; measured above]: per texture its size again (4K, 4 bytes a texel, without levels: 32 MB; 8 bytes: 63 MB); mode 2 four full copies per update while the
+hallway is on, some tenths of a millisecond at 4K on the user's card. Nothing on the CPU but following a few dozen commands.
+
+## 19. Black specks: the test for what is hidden forgets the projection's shift
+
+The user's report: black specks on the back of the jacket, in the left eye only, gone after a turn of 30 degrees. In the lab [M, LAB.md]: only in the render that comes first; only with the sideways shift of the projection
+(none at `convergence` 1000 with the camera moved as before, many more at 2); also in `mode = left`, which renders once; not in 2D; with or without path tracing.
+
+**Not it:** the frustum. Begin's marks at `renderer+0xc8`, suspected at first, are the particle engine's (`0x309e820` reset, `0x309eb00` cull), and every cull gets the eye's own camera [S].
+
+**The cause** [S, read from the shaders `gpupipe_culling_meshlet`, `gpupipe_culling_draw`, `gpupipe_culling`, `particle_engine_culling`, `heightfield_culling`; that it explains the specks is inferred until the switch below has been tried in the game].
+The engine tests on the graphics card whether a thing lies behind what is already in the depth picture (`main_camera_occlusion`): it takes the thing's bounding sphere, works out the rectangle it covers, and looks
+there. For a perspective camera it uses the projection's two scales only (`[0][0]`, `[1][1]`) and leaves out the shift (`[2][0]`, `[2][1]`), which is 0 in the game's own cameras; the branch for parallel cameras has it. An eye's camera
+in 3D has a shift, so the test looks beside the thing, `offset x m00 / convergence` in halves of the width: about 15 texels of 3840 at the defaults. A small patch of the figure next to a nearer part of the same figure is then
+taken for hidden, and the black behind it shows. That fits all of the above.
+
+**Why only the first eye** [S]. A set is tested only if its last cull was the last update's (`0x3125980`: its number at `+0x80` or `+0x18`, plus one, against `0x6172590`). The first render's cull writes this update's number
+(`0x312ea24`), so the second render of the update finds that and tests nothing: it draws more, and nothing is missing. *Not explained:* the second render leaves "all visible" behind, and the first one of the next update, which
+starts from that list, still loses patches.
+
+**The mod** (`src/culling.cpp`, `debug.culling`, live, not on the options page). A shift in the projection is the same as a shear of the view: `x' = x + z [2][0] / [0][0]`, and the projection without a shift gives the same places in the
+picture and the same distances. For the time of the engine's cull call (`0x3127750`) the view of a render of ours has its matrices so (`rend::View` `+0x494`, `+0x514`; the byte at `+0x848` = 0 makes the constant block anew from them), and gets
+the old ones back after it. Views that a set brings itself (shadow cascades) are left alone.
+
+| `debug.culling` | |
+|---|---|
+| 1 (default) | the corrected view for meshes, both renders |
+| 2 | for particles too (`0x309eb00`, which also sets the constants one by one) |
+| 3 | no such test for meshes in our renders (`0x6128e10`, the engine's own setting): what the second eye has anyway, and slower |
+| 0 | as the game has it |
+
+If 1 and 3 both clear the specks, this was the cause; 3 alone: the test has another fault; neither: the cause is elsewhere. **Not run in the game yet.** On the stand-in (`test/fake_cull.h`, case `culling`) the shader's arithmetic is done on numbers.
+
+**Open:** the terrain has the same fault, but its shader takes a matrix the processor makes (`0x31914e0`), so it isn't corrected. Pieces of ground missing beside a near object, in the first eye, would be this. A later fix.
 
 ## Not established
 

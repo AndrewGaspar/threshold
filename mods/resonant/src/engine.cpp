@@ -15,6 +15,8 @@
 #include "core/log.h"
 #include "core/module.h"
 #include "core/quiver.h"
+#include "culling.h"
+#include "feedback.h"
 #include "game.h"
 #include "fg.h"
 #include "half.h"
@@ -91,12 +93,15 @@ const uint8_t* eye_options(const uint8_t* options) {
   return eye_copy(options, eye_offset_m(o, eye), o.convergence_m);
 }
 
+bool g_moved = false;  // this single render has one eye's camera ([stereo] mode = left | right)
+
 // One renderFrame, as the trace sees it.
 uintptr_t render_once(const Frame& f) {
   trace_enter('F', f.options[kOptWorld] != 0, f.options[kOptHud] != 0);
   uintptr_t r;
   {
     FgPictures own(pair_eye());
+    CullingRender culling(pair_eye() || g_moved);
     r = o_render(f.self, f.options, f.capture, f.debugger);
   }
   trace_leave('F');
@@ -112,7 +117,10 @@ uintptr_t hk_render(void* self, const uint8_t* options, void* capture, void* deb
   Frame f{self, options, capture, debugger};
   if (pair_render(f, render_once, &r)) return r;
   f.options = eye_options(options);
-  return render_once(f);
+  g_moved = f.options != options;
+  r = render_once(f);
+  g_moved = false;
+  return r;
 }
 
 uintptr_t hk_end(void* self) {
@@ -143,6 +151,7 @@ uintptr_t hk_present(void* self) {
   trace_enter('P');
   uintptr_t r = o_present(self);
   trace_leave('P');
+  feedback_presented();
   pair_presented();
   live_presented(self);
   half_settle(self, pair_half_width());
@@ -172,6 +181,7 @@ void update() {
     bool render = target_hook(kRenderFrame, (void*)hk_render, (void**)&o_render);
     g_ends = target_hook(kEnd, (void*)hk_end, (void**)&o_end);
     g_ends &= target_hook(kPresent, (void*)hk_present, (void**)&o_present);
+    culling_install();
     hook_batch_end();
     g_state = render ? State::on : State::refused;
     TH_LOG("engine: 3D %s; trace %s", render ? "available" : "off (renderFrame)",
@@ -303,6 +313,7 @@ void engine_report_build() {
 
 void engine_register() {
   pair_register();
+  culling_register();
   fg_register();
   record_register();
   live_register();
@@ -328,7 +339,7 @@ void engine_start() {
   if (known_build())
     quiver_live({"stereo.mode", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes",
                  "stereo.ray_tracing", "stereo.half_width", "stereo.ui_markers", "stereo.ui_reticle",
-                 "stereo.ui_hidden", "stereo.ui_fade", "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
+                 "stereo.ui_hidden", "stereo.ui_fade", "stereo.feedback", "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
   if (g_state == State::idle) TH_LOG("engine: nothing is on: no hooks installed");
 }
 

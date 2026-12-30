@@ -49,7 +49,7 @@ def put(**kv):
     kv = {k: str(v) for k, v in kv.items() if conf(k) != str(v)}
     if not kv:
         return True
-    lab("set", inst, *(f"install:aberrant.ini:[{'debug' if k in ('renderer', 'ui_dump', 'max_fps') else 'stereo'}]{k}={v}" for k, v in kv.items()), "--wait")
+    lab("set", inst, *(f"install:aberrant.ini:[{'debug' if k in ('renderer', 'ui_dump', 'max_fps', 'culling') else 'stereo'}]{k}={v}" for k, v in kv.items()), "--wait")
     ok = all(conf(k) == v for k, v in kv.items())
     say(f"set {kv}{'' if ok else ': NOT WRITTEN'}")
     nap(1)
@@ -120,6 +120,7 @@ def flat():
 def monitor():
     dumb = refused = 0
     spoke = False  # the mod has answered; before that the game is starting
+    alone = None  # "alone" counts the harmless first step too, once per pair while all rays are off: only new ones are a fault
     while not os.path.exists("STOP") and not os.path.exists(GUARD + "/ABORT"):
         if not guarded():
             say("the guard is gone: down")
@@ -137,6 +138,7 @@ def monitor():
         dumb = dumb + 1 if spoke and s is None else 0
         if s:
             p = s["pair"]
+            alone = p["rays"]["second_alone"] if alone is None else alone
             row = {"t": time.time(), "part": part(), "pairs": p["pairs"], "single": p["single"], "stopped": p["stopped"], "why": p["why"],
                    "restarts": p["restarts"], "late": s["late"], "late_ms": s["late_ms"], "half": p["half"].get("on"), "rays": p["rays"].get("allowed"),
                    "alone": p["rays"]["second_alone"], "done": p["rays"]["done"][2], "skipped": p["rays"]["skipped"][2], "count": p["rays"]["count"],
@@ -146,7 +148,7 @@ def monitor():
                 f.write(json.dumps(row) + "\n")
             on = row["mode"] == "sbs" and row["ray_tracing"] == "1"
             refused = refused + 1 if on and p["why"] not in ("", "-") else 0  # twice: a switch takes a moment
-            why = ("3D stopped itself: " + p["why"] if p["stopped"] else "the right eye built a scene of its own" if row["alone"]
+            why = ("3D stopped itself: " + p["why"] if p["stopped"] else "the right eye built a scene of its own" if row["alone"] > alone
                    else "no 3D: " + p["why"] if refused > 1 else f"graphics memory {card[0]:.0f} MiB" if card and card[0] >= MOST else "")
             if why and not os.path.exists("BAD"):
                 fault(why)
@@ -253,7 +255,12 @@ def debug_key():
 
 def unlimited(measure):
     """The limit on pictures a second goes only while something is timed. vkd3d's can't go: then nothing is timed."""
-    if "VKD3D_FRAME_RATE" in (lab("show", inst) or ""):
+    try:
+        with open("VKCAP") as f:  # written by the launch
+            vkd3d = f.read().strip() not in ("", "0")
+    except OSError:
+        vkd3d = True
+    if vkd3d:
         return say("FAILED: not timed, this launch is limited by vkd3d")
     cap = conf("max_fps")
     if cap:
@@ -294,7 +301,7 @@ def first():
 
 def options():
     for kv in ({"half_width": 0}, {"half_width": 1}, {"mode": "off"}, {"mode": "sbs"}, {"ray_tracing": 0}, {"ray_tracing": 1},
-               {"ui_markers": 0, "ui_reticle": 0}, {"ui_markers": 1, "ui_reticle": 1}, {"ui_hidden": "fade"}, {"ui_hidden": "front"}, {"stage": "f"}, {"stage": "e"}):
+               {"ui_markers": 0, "ui_reticle": 0}, {"ui_markers": 1, "ui_reticle": 1}, {"ui_hidden": "fade"}, {"ui_hidden": "front"}, {"feedback": 0}, {"feedback": 2}, {"stage": "f"}, {"stage": "e"}):
         if ended():
             return
         put(**kv)

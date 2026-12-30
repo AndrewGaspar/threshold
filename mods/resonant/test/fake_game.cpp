@@ -275,7 +275,12 @@ static void ui_make() {
 }
 static void t_barrier_target(void* d3d) { if (UiTexture* t = ui_of(d3d)) t->shader = false; else ui_faults++; }
 static void t_barrier_shader(void* d3d) { if (UiTexture* t = ui_of(d3d)) t->shader = true; else ui_faults++; }
+static UiTexture* hall_take(const uint32_t* desc);  // fake_hall.h
+static bool hall_give(UiTexture* t);
+static void hall_render(const uint8_t* options);
+static bool hall_on;
 static void t_take(void* pool, const uint32_t* desc, const char* name, UiTexture** out) {
+  if (desc[4] == 0x77) return void(*out = hall_take(desc));
   ui_faults += pool != ui_inner || *out || !*name || desc[2] != 1 || desc[3] != 1 || desc[5] != 1 || desc[10] != ~0u;
   ui_taken.push_back(*out = new UiTexture{.w = desc[0], .h = desc[1], .format = uint8_t(desc[4])});
   if (ui_library) at_of<void*>((void*)(*out)->d3d, 0x58) = ui_resource();
@@ -483,6 +488,7 @@ constexpr uintptr_t kRayKept[] = {0x611fcc0, 0x611fcc8, 0x611fd00, 0x611fd08, 0x
 static int pool_used;
 static std::vector<size_t> ray_history[9];  // per call: the call that made what it found, + 1
 static void t_give_back(size_t* t) {
+  if (hall_on && hall_give(reinterpret_cast<UiTexture*>(t))) return;
   if (auto i = std::find(ui_taken.begin(), ui_taken.end(), reinterpret_cast<UiTexture*>(t)); i != ui_taken.end()) {
     delete *i, ui_taken.erase(i);
     return;
@@ -537,6 +543,8 @@ static void t_composite(void* ui, const uint32_t* target) {
     ui_call->ui_back_width = t->back_width, ui_call->ui_back_of = t->back_of;
   }
 }
+
+#include "fake_cull.h"
 
 static DWORD slow_ms;
 static void fake_render(void* self, const uint8_t* o) {
@@ -609,6 +617,8 @@ static void fake_render(void* self, const uint8_t* o) {
   c.effects = std::exchange(fx_count(0x28), 0), c.passes = std::exchange(fx_count(0x38), 0);
   c.particles = std::exchange(fx_count(0x48), 0);
   if (c.particles) c.particle_draws = commands[2].particles() += 5;
+  if (hall_on) hall_render(o);
+  if (cull_on) cull_render(o);
   calls.push_back(c);
   static char lists[0x10000];
   at<Kept>(0x6119610) = {lists + renders, 1, 1};
@@ -655,6 +665,8 @@ static void t_apply(uint8_t* self, const uint8_t* block, int force) {
   at<uint32_t>(0x611a228) = fg_dlss, at<uint8_t>(0x611975a) = fg_dlss == 6;
 }
 static bool ui_wanted;
+static void* t_name_id(uint32_t* out, const void* name);
+static void* t_pool_desc(uint32_t* out, const void* e);
 static void build_code() {
   uint8_t* scratch = base + 0x2000000;
   uint8_t* ret = scratch;
@@ -723,7 +735,12 @@ static void build_code() {
   fn(0x1b252a0, "48 89 5c 24 08 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 81 ec b0 02 00 00 c5 f8 29 b4 24 a0 02 00 00 4d 8b f8 4c 8b e9 "
      "80 3a 00 0f 84 00 00 00 00", (void*)t_graph_sizes,
      "c5 f8 28 b4 24 a0 02 00 00 48 81 c4 b0 02 00 00 41 5f 41 5e 41 5d 41 5c 5f 48 8b 5c 24 08 48 8b 74 24 18 c3");
+  fn(0x2f98a20, "48 89 5c 24 18 48 89 6c 24 20 57 48 83 ec 40 48 8b da 48 8b f9 c7 01 00 00 00 00 48 83 7a 08 00", (void*)t_name_id,
+     "48 83 c4 40 5f 48 8b 5c 24 18 48 8b 6c 24 20 c3");
+  fn(0x31b57a0, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 48 89 7c 24 20 41 56 48 83 ec 20 48 63 42 1c 48 8b f2 48 8b f9 83 f8 3f",
+     (void*)t_pool_desc, "48 83 c4 20 41 5e 48 8b 5c 24 08 48 8b 6c 24 10 48 8b 74 24 18 48 8b 7c 24 20 c3");
   if (ui_wanted) ui_code(put, ret, scratch + 0x4000);
+  cull_code(scratch + 0x5000, ret);
   p = base + 0x353e010;
   put(p, "4c 8b 41 50 48 8b 02 49 89 80 48 08 00 00 c3");
   for (auto [r, bytes] : {std::pair{0x2ff6abd, "c5 f2 2a 0d 7b ba 17 03"}, {0x2ff6ce9, "c5 3a 2a 05 4f b8 17 03"}, {0x2ff3301, "c5 ca 2a 35 37 f2 17 03"}})
@@ -1341,6 +1358,59 @@ static void test_pair(const Opt& world) {
   CHECK(ui_worst == 1);  // no update went by without a paint
 }
 
+#include "fake_hall.h"
+
+static void test_culling() {
+  const Opt world = make_options(true, true);
+  cull_on = true;
+  auto run = [&](const char* mode, const char* debug, int n = 6) {
+    write_ini((std::string("[stereo]\nmode = ") + mode + "\nseparation = 50\nconvergence = 4\nmax_crossed = 0\n[debug]\n" + debug + "\n[trace]\nenabled = 1\n").c_str());
+    Sleep(600);
+    frame(world), frame(world);
+    looked[0].clear(), looked[1].clear(), cull_left_block = cull_left_constants = 0;
+    for (int i = 0; i < n; i++) frame(world);
+  };
+  auto worst = [&](int what, bool tested_only) {
+    double d = 0;
+    for (const Looked& l : looked[what])
+      if (l.tested || !tested_only) d = std::max(d, l.off);
+    return d;
+  };
+  auto tested = [&](size_t eye) {  // of six pairs
+    int n = 0;
+    for (size_t i = eye; i < looked[0].size(); i += 2) n += looked[0][i].tested;
+    return n;
+  };
+  const double shift = .05 * .9 / 4, right = 1e-3;
+  auto untouched = [&] { return cull_left_block < 1e-4 && cull_left_constants < 1e-4 && at<uint8_t>(0x6128e10) == 1; };
+  run("sbs", "");  // as shipped, before the key is ever written: taking it out of the file again wouldn't bring the default back
+  CHECK(looked[0].size() == 12 && tested(0) == 6 && worst(0, false) < right && untouched());
+  run("off", "culling = 1");  // 2D: the game's own, and it is right
+  const int blocks = cull_blocks;
+  frame(world);
+  CHECK(cull_blocks == blocks + 1 && worst(0, false) < right && untouched());
+  run("sbs", "culling = 0");  // the fault: beside it by the shift, and only the first eye tests
+  CHECK(looked[0].size() == 12 && tested(0) == 6 && tested(1) == 0);
+  CHECK(fabs(worst(0, true) - shift) < right && fabs(worst(1, false) - shift) < right && untouched());
+  run("sbs", "culling = 1");
+  CHECK(looked[0].size() == 12 && tested(0) == 6 && worst(0, false) < right && untouched());
+  double depth = 0;
+  for (const Looked& l : looked[0]) depth = std::max(depth, l.depth);
+  CHECK(depth < 1e-4);
+  CHECK(fabs(worst(1, false) - shift) < right);
+  run("sbs", "culling = 2");  // the particles too, and the constants they set are put right again
+  CHECK(worst(0, false) < right && worst(1, false) < right && untouched());
+  run("sbs", "culling = 3");  // neither eye tests, and the setting is back after each render
+  CHECK(tested(0) == 0 && tested(1) == 0 && untouched());
+  run("left", "culling = 0");  // one eye's camera only: the same fault, the same cure
+  CHECK(fabs(worst(0, true) - shift) < right);
+  run("left", "culling = 1");
+  CHECK(looked[0].size() == 6 && looked[0].back().tested && worst(0, false) < right && untouched());
+  run("off", "culling = 3");
+  CHECK(looked[0].back().tested && untouched());
+  cull_on = false;
+}
+
 int main(int argc, char** argv) {
   std::string how = argc > 1 ? argv[1] : "";
   size_t image = 0x65c3000;
@@ -1600,6 +1670,20 @@ int main(int argc, char** argv) {
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }
+  if (how == "culling") {  // what is hidden is looked up where it is
+    write_ini("[stereo]\nmode = off\n[trace]\nenabled = 1\n");
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    test_culling();
+    CHECK(read_log().find("culling: not on this build") == std::string::npos);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "hallway") {  // a picture that is fed back to itself: each eye its own
+    test_hallway();
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
   if (how == "live") {  // the game's settings changed for a measurement, with 3D off
     auto u32 = [](size_t at) -> uint32_t& { return *reinterpret_cast<uint32_t*>(self_obj + at); };
     u32(0x5fc) = 3, u32(0x604) = 2, u32(0x610) = 3, self_obj[0x634] = 1, u32(0x664) = 2560, u32(0x668) = 1440, u32(0x688) = 77;
@@ -1741,6 +1825,10 @@ int main(int argc, char** argv) {
         ui_page.push_back({13, 0.9, 0.2, 0.05, 0.05, -1, false, 2});                           // something that stays under the same one
         ui_page.push_back({14, 0.8, 0.2, 0.05, 0.05, -1, false, 3, true});                     // a gauge that isn't a marker
         ui_page.push_back({9, 0.7, 0.9, 0.1, 0.05, 0});                    // flat again
+        // Outlines: a key's icon beside a prompt, cut to fit; one whose vertices we never saw; and one that is no marker's.
+        ui_page.push_back({15, a.x + 0.01, a.y + 0.016, 0.018, 0.03, -1, false, 4, false, 1});
+        ui_page.push_back({16, b.x - 0.01, b.y - 0.016, 0.018, 0.03, -1, false, 5, false, 2});
+        ui_page.push_back({17, 0.9, 0.4, 0.07, 0.13, -1, false, 6, false, 1});
       }
       ui_page_step();
       frame(w);
@@ -1768,6 +1856,7 @@ int main(int argc, char** argv) {
     CHECK(ui_whole == 2);  // the page is told to paint all of itself
     CHECK(at_depth(7, 4, 10) && at_depth(7, 5, 10) && at_depth(7, 6, 30) && at_depth(7, 102, 10));
     CHECK(at_depth(7, 10, 10) && at_depth(7, 11, 10) && at_depth(7, 12, 10) && flat(7, 13) && flat(7, 14));  // all of one marker at one depth
+    CHECK(at_depth(7, 15, 10) && at_depth(7, 16, 30) && flat(7, 17));
     CHECK(at_depth(7, 8, 30) && flat(7, 1) && flat(7, 2) && flat(7, 9));  // the constants they share are cut in two
     CHECK(flat(7, 7));  // the reticle, with no depth picture to be had: on the screen
     for (size_t c : {7, 8}) {

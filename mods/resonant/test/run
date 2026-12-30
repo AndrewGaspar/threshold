@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build fake_game.exe and run it against build/resonant/mod/dxgi.dll under Wine, in a throwaway prefix.
-# No game, no display, no lab instance. Prints aberrant.log of the main case with -v.
-# rows_test.exe reads a depth texture back on a real Direct3D 12 device: a Proton's vkd3d-proton on the integrated
+# No game, no display, no lab instance. Prints aberrant.log of the main case with -v. CASES="main half": only these.
+# The case hallway (the stand-in again) and rows_test.exe use a real Direct3D 12 device: a Proton's vkd3d-proton on the integrated
 # (AMD or Intel) GPU, so that nothing runs on the one the lab uses. Skipped without either.
 set -euo pipefail
 # The whole test in a sandbox whose /dev has only the integrated GPU (or none): Wine and vkd3d can't open the NVIDIA card, whatever they pick.
@@ -34,16 +34,28 @@ diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-
   <(awk -F'"' '/^\[option\./{o=$2} /^apply = "live"/{print o}' "$here/../dist/quiver-options.toml" | sort) &&
   echo "live options: as in the options page" || rc=1
 # Nothing that hasn't run in the game is offered: these keys stay out of what we ship.
-if grep -nE '^(frame_gen|rays3d|renderer|max_fps|rows)' "$here"/../dist/*; then rc=1; else echo "untested switches: not in the package"; fi
-for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays rays-start half fg-pt markers}; do
+if grep -nE '^(frame_gen|rays3d|renderer|max_fps|rows|culling)' "$here"/../dist/*; then rc=1; else echo "untested switches: not in the package"; fi
+for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays rays-start half culling fg-pt markers}; do
   echo "== $how"
   (cd "$t" && timeout 120 wine ./fake_game.exe "$how" 2>/dev/null) || rc=1
   if [[ ${1:-} == -v && $how == main ]]; then cat "$t/aberrant.log"; else grep -E 'game build|engine:|stereo:|rays:' "$t/aberrant.log"; fi
 done
 echo "== markers"
 g++ -std=c++20 -O1 -Wall -I"$here/../src" "$here/markers_test.cpp" -o "$t/markers_test" && "$t/markers_test" || rc=1
-echo "== depth reading"
 proton=$(ls -d ~/.local/share/Steam/compatibilitytools.d/GE-Proton*/files/lib/wine 2>/dev/null | sort -V | tail -1 || true)
+echo "== hallway"  # the stand-in with a real device: our dxgi.dll in front, and DXVK's as the system's
+if [[ -n $proton && -n $icd ]]; then
+  mkdir "$t/hall"; cp "$t/fake_game.exe" "$dll" "$proton"/vkd3d-proton/x86_64-windows/d3d12*.dll "$t/hall/"
+  [[ -d $WINEPREFIX ]] || { wineboot -i >/dev/null 2>&1; wineserver -w; }
+  mv "$WINEPREFIX/drive_c/windows/system32/dxgi.dll" "$t/dxgi.builtin"
+  cp "$proton"/dxvk/x86_64-windows/dxgi.dll "$WINEPREFIX/drive_c/windows/system32/dxgi.dll"
+  (cd "$t/hall" && WINEDLLOVERRIDES="d3d12,d3d12core=n;dxgi=n,b;mscoree,mshtml=" VK_DRIVER_FILES=$icd DXVK_LOG_LEVEL=none VKD3D_DEBUG=none \
+    timeout 300 wine ./fake_game.exe hallway 2>/dev/null) || rc=1
+  mv -f "$t/dxgi.builtin" "$WINEPREFIX/drive_c/windows/system32/dxgi.dll"
+else
+  echo "SKIPPED: no Proton or no integrated GPU"
+fi
+echo "== depth reading"
 if [[ -n $proton && -n $icd ]]; then
   mkdir "$t/rows"
   x86_64-w64-mingw32-g++ -std=c++20 -O1 -Wall -static -DUNICODE -D_UNICODE -DNOMINMAX -D__USE_MINGW_ANSI_STDIO=1 -I"$root/src" \
