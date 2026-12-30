@@ -329,6 +329,9 @@ change went through in r15). `RAYS3D=1 lab/rehearse` runs all of it against stan
   disconnected; two other containers, one of them with nearly the same name, a process outside, and what ran before were untouched; the logs were saved. Not shown by it: that a card in
   real trouble lets go of a killed game.
 
+**The slot of 2026-12-29** (everything down by 19:55): after `loaded pt` do `look` and `perf` first, then `hold` for the time that is left. `launch` with
+`MINUTES=$(( ($(date -d 19:53 +%s) - $(date +%s)) / 60 ))`, so that the guard ends it in time by itself.
+
 To end it at once: `$P flat` (3D and rays off), or `$P down`.
 
 ## What rays cost one eye: the plan (one launch, about 25 minutes, waits for the GO)

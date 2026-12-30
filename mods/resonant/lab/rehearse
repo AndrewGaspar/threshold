@@ -58,7 +58,7 @@ now = time.time(); n = int((now - s["t"]) * 60) if conf("mode") == "sbs" else 0
 s["pairs"] += n; s["t"] = now
 if 60 <= s["px"] <= 63: s["one"] += n  # here one eye alone sees the light
 rng = np.random.default_rng(int(now * 1000))
-if a[0] == "list": print("aberrant  steam:3669870  1920x1080@60  %s  quiver-only" % ("down" if os.path.exists(home + "/down") else "up"))
+if a[0] == "list": print("aberrant  steam:3669870  1920x1080@60  %s  quiver-only" % ("down" if os.path.exists(home + "/down") else "up")); print("\nlab folders (copies follow the games' disks):\n  /home/x/quiver-lab (home: manifests, runs, fixtures), 9 GiB free on its disk\n    gold copies: 1875, steam-3669870\n    instance parts: aberrant:prefix, aberrant:install")
 elif a[0] == "down": open(home + "/down", "w")
 elif a[0] == "up": os.path.exists(home + "/down") and os.remove(home + "/down")
 elif a[0] == "edit": json.dump(load("edit", {}) | dict(x.split("=", 1) for x in a[2:]), open(home + "/edit", "w"))

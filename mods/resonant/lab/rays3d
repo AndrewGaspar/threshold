@@ -82,7 +82,8 @@ clear)
   [[ -z $f ]] || { echo "a card fault is on record, no launch: $f"; exit 1; }
   p=$(person_plays) && { echo "not clear: ${p:-the person plays}"; exit 1; }
   up=$(quiver --machine $H lab list </dev/null 2>/dev/null) && grep -q "^$I " <<<"$up" || { echo "no list of instances: not clear"; exit 1; }
-  up=$(awk '$2 ~ /^[a-z]+:/ && !/ down /{print $1}' <<<"$up"); [[ -z $up ]] || { echo "not clear, up: "$up; exit 1; }
+  # Instances only: the list ends with the lab's folders ("gold copies: …").
+  up=$(awk '$2 ~ /^[a-z]+:./ && !/ down /{print $1}' <<<"$up"); [[ -z $up ]] || { echo "not clear, up: "$up; exit 1; }
   j=$(L host --json 2>/dev/null) && python3 -I -c 'import json,sys; g=json.load(sys.stdin).get("gpu_lock"); print("the card is locked:", g) if g else 0; sys.exit(bool(g))' <<<"$j" || { echo "not clear"; exit 1; }
   # The desktop's own programs hold up to about 700 MiB each; anything bigger is somebody's work.
   S "nvidia-smi --query-compute-apps=pid,used_memory,name --format=csv,noheader,nounits; nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits" >"$OUT/card.txt" || { echo "no answer: not clear"; exit 1; }
