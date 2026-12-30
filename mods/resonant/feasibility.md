@@ -498,6 +498,16 @@ keeps data per viewport and evaluates all at the present. Its text "supports jus
   in generated pictures [G]; it was sharp and single in those looked at (2026-12-30).
 - If Streamline refuses either viewport, both are switched off before that same present, then 3D refuses frame generation as before, and says so.
 
+**With the hallway's own textures per eye** (`stereo.feedback`, `src/feedback.cpp`; its notes come with 0.3.2) [S: read from both sources; not run together in the game]:
+- They are read and written by the two renders only. Streamline never gets them: the game tags depth, motion and the picture without HUD (`0x1d9d240`), and the mod's five copies per eye are other textures. A generated
+  picture is made from two finished pictures of the same eye, so it shows that eye's hallway.
+- They advance once per pair, whatever the factor: `feedback_swap` runs around the second render, `feedback_presented` once after the engine's present. So 4x doesn't make the copies in the hallway follow each other faster or
+  move them four times. Fewer pairs a second make them follow more slowly, as in the flat game.
+- `feedback_presented` puts its copies on the game's queue after the present has returned. What Streamline needs for that present is tagged as valid until the present, and none of it is touched by the copies.
+- What can look wrong is in the picture, not in the mix of the eyes: the surface's motion is the wall's, not that of the copies seen in it. When walking, a generated picture may draw the far copies a little off, in both eyes
+  alike [G]. The flat game has the same.
+- Memory: the second eye's textures come on top (at most 1 GB, 18 textures in that hallway).
+
 **One factor for both eyes, fixed or dynamic** [S: the shipped `sl.dlss_g.dll` 2.12.130, sha256 abe382a0, its `sl.reflex.dll` and `sl.common.dll`; the mod's
 part on the stand-in and, on 2026-12-30, in the game without rays: one count for both, the aim 230 on a display of 240 Hz, 4x at 60 pairs]. RVAs of `sl.dlss_g.dll` unless named:
 - At each present `0x45bc0` makes one record from all viewports' options (`0x49350` once per viewport): the highest count, the highest target rate, and

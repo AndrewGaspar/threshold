@@ -17,6 +17,7 @@
 #     twod         3D off and on: the game's own frame generation in between
 #     menu         last, everything else is saved by then (the card hung in a menu once): pause and back, nothing generated for the menu,
 #                  both eyes after it. THEN=6: opened with FG, changed to dynamic mode while it is open, so once is enough for both
+#     small        not in `run`: how many small bright things generated pictures lose while turning, for NS="0 1 3 6"
 #   FG=6           before menu, twod or hold: with dynamic mode instead of 2x (`run` does both)
 #   hold NAME SEC  while something else happens (a load, a cutscene, walking): no half black in any picture, no refusal
 #   down           stop, fetch the log, down
@@ -108,7 +109,7 @@ PY
 step_of() { STEP=${PAN_STEP:-$([[ $1 =~ ^[01]$ ]] && echo 2 || echo 4)}; }  # 10 ms a step: fast enough to follow with N generated, slow enough to last
 record() {  # NAME still|pan N
   local n=$1 how=$2 s ref= d='' run try; step_of "$3"
-  if [[ $how == pan ]]; then L mouse $I "$PAN" 0 --steps $((PAN / STEP)) >/dev/null & sleep .4; fi
+  if [[ $how == pan ]]; then L mouse $I "$PAN" 0 --steps $((${PAN#-} / STEP)) >/dev/null & sleep .4; fi
   conf "[debug]record=$COUNT:$n" || return 1
   [[ -z ${DRY:-} ]] || { wait; return 0; }
   for ((s = 0; s < 20; s++)); do
@@ -119,12 +120,13 @@ record() {  # NAME still|pan N
     "${SSH[@]}" "cat \$(ls -td $R/lab/runs/r*/ | head -1)rows-$n.bin | gzip -1" </dev/null | gunzip >"$OUT/rows-$n.bin"; [[ "${PIPESTATUS[*]}" == "0 0" ]] && break; reach || return 1
   done
   [[ $how == still && $n != control-still ]] && ref=$OUT/rows-control-still.bin
+  [[ $how == still ]] || python3 -I "$me/small_fg.py" "$OUT/rows-$n.bin" "$3" | sed 's/^/  small lights: /' | tee -a "$OUT/result.txt"  # a number to read, no verdict
   python3 -I "$me/pictures_fg.py" $how "$OUT/rows-$n.bin" "$3" ${ref:+"$ref"} | sed 's/^/  /' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
 }
 both_ways() {  # NAME N: still, and turning there and back
   record "$1-still" still "$2" || return 1
   record "$1-pan" pan "$2"; local rc=$?
-  L mouse $I -"$PAN" 0 --steps $((PAN / STEP)) >/dev/null; return $rc
+  L mouse $I -"$PAN" 0 --steps $((${PAN#-} / STEP)) >/dev/null; return $rc
 }
 room() {  # with path tracing: stop before the card is full
   [[ -n $PT && -z ${DRY:-} ]] || return 0
@@ -206,7 +208,7 @@ only)
   begin "generated alone"; conf "[debug]renderer=fg1$PT" '[debug]only_generated=1' || bad "the config wasn't read"; sleep 3
   ONLY=1 viewports 1 1 || bad "generated alone"; look only
   # One picture per pair: the flag works, and all of them are generated. Two: this Streamline ignores it.
-  if record only-still still 0; then record only-pan pan 0 || bad "generated pictures alone, turning"; L mouse $I -"$PAN" 0 --steps $((PAN / STEP)) >/dev/null
+  if record only-still still 0; then record only-pan pan 0 || bad "generated pictures alone, turning"; L mouse $I -"$PAN" 0 --steps $((${PAN#-} / STEP)) >/dev/null
   elif [[ -z ${DRY:-} ]] && python3 -I "$me/pictures_fg.py" still "$OUT/rows-only-still.bin" 1 "$OUT/rows-control-still.bin" >/dev/null; then say "  this Streamline shows the rendered pictures all the same: nothing learned, nothing wrong"
   else bad "generated pictures alone, still"; fi
   conf '[debug]only_generated=0'; now_ok ;;
@@ -222,6 +224,17 @@ factors)
   done
   conf "[debug]fg_target=${aim[2]}/${aim[4]}" || bad "the config wasn't read"; sleep 2; viewports 3 mix && both_ways factors any && viewports 3 mix || bad "the factor changing"
   say "  graphics memory $(memory)"; conf '[debug]fg_target=0'; now_ok ;;
+small)
+  # Four turns each: enough lights to give a rate. Whether each picture is right was on, control and dynamic's question.
+  begin "small bright things while turning"
+  for n in ${NS:-0 1 3 6}; do
+    conf "[debug]renderer=fg$n$PT" '[debug]only_generated=0' '[debug]fg_target=0' || bad "the config wasn't read"; sleep 4
+    for i in 1 2; do
+      for by in "$PAN" "-$PAN"; do
+        PAN=$by record "small-fg$n-$i$([[ $by == -* ]] && echo b)-pan" pan "$([[ $n == 6 ]] && echo any || echo $n)" >"$OUT/small.txt" || [[ -s $OUT/small.txt ]] || bad "no recording"; grep 'small lights' "$OUT/small.txt"
+      done
+    done; now_ok
+  done ;;
 menu)
   begin "menu, FG=$FG"; conf "[debug]renderer=fg$FG$PT"; sleep 3; L key $I Escape; sleep 8; look menu
   viewports menu || bad "in the menu"
@@ -245,5 +258,5 @@ hold)
   ! grep -qaE 'refused it|(LEFT|RIGHT) BLACK after' "$OUT/hold-$n.log" || bad "$n: see above"; say "  $n ok" ;;
 down)
   "$me/step3" down; rc=$?; wallpaper restore || { echo "the wallpaper isn't back"; rc=1; }; keep_kernel end || rc=1; exit $rc ;;
-*) sed -n 2,24p "$0"; exit 2 ;;
+*) sed -n 2,25p "$0"; exit 2 ;;
 esac

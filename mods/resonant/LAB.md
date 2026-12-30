@@ -906,10 +906,10 @@ It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`ab
 PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED 2026-12-30, with the precautions below
 export MOD=~/.cache/threshold/step3-fgpt-76d123c   # 0.3.1 (e735509) with this branch's frame generation (dxgi.dll 88b302605581), read-only; the same folder is on rayblaster
 mods/resonant/lab/fg-pt pre                # reads only; `launch` wants 22 GB of graphics memory free
-mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world with Continue (`key Return` only), a look before each key
-mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 15 minutes; UPTO=2x: only the first part
+mods/resonant/lab/fg-pt launch             # 3840x2160 HDR, path traced, 3D off; into the world with Continue (`key Return` only), a look before each key
+mods/resonant/lab/fg-pt run                # stand still where nothing moves near and a quarter turn crosses something lit; about 20 minutes (an estimate). UPTO=full: only full width
 mods/resonant/lab/fg-pt hold walk 120      # then hold load 60, hold cutscene 60
-mods/resonant/lab/fg-pt perf               # camera still; takes the GPU lock; the only part without the limit of 60
+mods/resonant/lab/fg-pt perf               # in `run` already, at each width; camera still; takes the GPU lock; the only part without the limit of 60
 FG=1 THEN=6 mods/resonant/lab/fg-pt menu   # last: the pause menu, once
 mods/resonant/lab/fg-pt down
 ```
@@ -917,20 +917,19 @@ mods/resonant/lab/fg-pt down
 | Step | Question | Done when |
 |---|---|---|
 | flat | is it path traced, with Ray Reconstruction, at DLSS Performance? | the game says so |
-| full | both eyes, full width | one scene build per pair, none by the second eye |
-| half, control | half width | the same; every picture ok: the reference for the rest |
-| on 1 | 2x | both viewports, two pictures per pair, every one ok |
-| switch | the size changes while pictures are generated | six times without a fault; memory doesn't grow from round to round |
-| twod, stand; menu last | 3D off and on, a minute; the pause menu | as for `lab/fg`, with the rays' counts still right |
-| on 2, on 3 | 3x and 4x | only after all of 2x: 3 and 4 pictures for each pair, every one ok |
-| dynamic, factors | dynamic mode, and the factor changing while running | as for `lab/fg` |
-| switch, twod, stand with `FG=6` | the same as with 2x, in dynamic mode | the same |
+| full | both eyes, full width: as the person has it | one scene build per pair, none by the second eye |
+| control, on 1, on 3, dynamic | nothing generated, 2x, 4x, dynamic | both viewports, as many pictures per pair as asked for, every one ok; memory |
+| small | how many small bright things are lost while turning | a rate beside that of rendered pictures: a number to read, no verdict |
+| perf | speed without the limit of 60: none, 2x, dynamic, under the GPU lock; what dynamic chooses for 240 Hz | numbers |
+| half, then control, on 1, on 3, dynamic, perf | the same at half width | the same |
+| on 2, switch, twod and a minute in dynamic mode | 3x; the size changes while pictures are generated; 3D off and on | six times without a fault; memory doesn't grow from round to round |
+| menu, last and by itself | the pause menu | as for `lab/fg` |
 
 **Not faults of frame generation**: the build has 0.3.1, whose markers and reticle at their depth, dialog backdrops and effect graphs at half width have not run in the
 game either. A wrong picture is first compared with `renderer=fg0`, then with `half_width = 0`, `ui_markers = 0` and `ui_reticle = 0` (all live), before anything is
 said about frame generation. A live switch of `half_width` restarts the effect graphs once. A marker that jumps or doubles only with pictures being generated is ours.
 
-1920x1080 SDR first; if all of it is fine, `SIZE=3840x2160 HDR=1` as the person plays. Without generated pictures that gave 65.5 pairs a second (r16,
+3840x2160 HDR from the start, as the person plays (`SIZE=1920x1080 HDR=` for less). Without generated pictures half width gave 65.5 pairs a second (r16,
 measured); with 2x about 55 pairs, 110 pictures (an estimate: one eye's 2.8 ms for 2x at full output, for two halves). By eye: is the HUD clean in generated pictures (it should be now, as wide as its half), noise, ghosts in one eye.
 If turning is "too fast to follow", `PAN_STEP=2`. In dynamic mode, aimed at 240: about 5x, 47 pairs, 235 pictures (an estimate from the same costs); `perf` measures
 each factor. Fewer pairs means more delay between hand and picture: worth the person's own comparison with 2x.
@@ -957,8 +956,16 @@ a second. No Xid, no `NVRM` line, no stall. Everything below is measured with th
 - **3D off and on**, three times, at 2x and in dynamic mode: the game's own frame generation in between, both eyes afterwards.
 - **Pause menu**, once, last: nothing generated in halves at 2x or in dynamic mode; both eyes afterwards, in dynamic mode.
 - **By eye** (pictures of generated frames alone, turning and walking): whole in both eyes, HUD text sharp and single, the one marker in view single and at its place in both. While turning, generated pictures are softer than rendered ones
-  in small bright things far away: two wall lights a few pixels wide are plain in rendered pictures, missing in one generated at 2x, and at 4x, turning fast, one eye had one and the other two. A few single pictures, so how
-  often isn't known; at speed it could be a slight flicker there. Key labels that fade over a bright wall do so without generated pictures as well.
+  in small bright things far away: two wall lights a few pixels wide were missing in one generated at 2x, and at 4x, turning fast, one eye had one and the other two. Counted afterwards in the recordings (`lab/small_fg.py`:
+  bright spots of at most 6 of a half's 960 pixels, on nine rows, that the rendered pictures before and after both have):
+
+  | | nothing generated | 2x | 3x | 4x | 5x | 6x | dynamic (4x) |
+  |---|---|---|---|---|---|---|---|
+  | missing in a picture, left and right, % | 7.0, 7.0 | 6.0, 9.0 | 8.5, 11.6 | 10.4, 11.3 | 7.8, 10.9 | 8.9, 11.0 | 11.3, 11.6 |
+  | in one eye only, % | 4.5 | 5.9 | 6.3 | 7.7 | 5.8 | 5.2 | 10.3 |
+
+  Without generated pictures the same is asked of every rendered picture between its neighbours. So the loss through generating is a few in a hundred, a little more in the right eye. 30 to 100 steps each, one place, no rays.
+- Key labels that fade over a bright wall do so without generated pictures as well.
 - The first switch from none to 2x held the picture for 1.1 s, once. Later switches didn't.
 - **Not covered**: rays of any kind, HDR, 3840x2160, half width, a real rate below or above 60 pairs, frame pacing and delay, a cutscene, a fight, a load with generated pictures, the reticle, more than one marker, moving effects, a real 3D screen.
 - Two faults of the check, not of the picture, corrected in `lab/pictures_fg.py`: in a dark place the HUD, which sits at 0, outweighs the scene. And stand where a turn of 600 px of the mouse (a quarter) crosses something lit;

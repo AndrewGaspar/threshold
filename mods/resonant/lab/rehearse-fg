@@ -103,7 +103,7 @@ elif a[0] == "bench":
     open(run + "aberrant.log", "a").write('[1.0 1] renderer: "fg1,pt3,render960x540" for 15.0 s: 750 rendered (50.0/s), 1500 presented (100.0/s)\n')
 elif a[0] == "call" and a[2] == "renderer":
     r = re.findall(r"render(\d+x\d+)", conf("renderer")) or ["1280x720"]
-    print(json.dumps({"state": "ray tracing 1, path tracing %d, ray reconstruction 1, frame generation 0, render %s, output 1920x1080" % (fault != "no-pt", r[0])}))
+    print(json.dumps({"state": "ray tracing 1, path tracing %d, ray reconstruction 1, frame generation 0, render %s, output %s" % (fault != "no-pt", r[0], "x".join(str(2 * int(x)) for x in r[0].split("x")))}))
 elif a[0] == "call":
     text = open(ini).read(); half = "half_width = 1" in text; pt = "ray_tracing = 1" in text
     extra = {"rays": {"hooked": pt, "allowed": pt, "done": [s["rays"]] * 3, "skipped": [0 if fault == "twice" else s["rays"]] * 3, "second_alone": s["alone"]},
@@ -145,10 +145,12 @@ if [[ $rays && $PART == run ]]; then
   want 1 flat  # no guard
   SHOW=8 want 0 launch; wall paused "paused for the run"
   is "$(sed -n 's/^\(frame_gen\|half_width\|mode\|pictures\|ray_tracing\) = //p' "$inst/install/aberrant.ini" | tr '\n' ' ')" "off 1 1 0 1 " "3D is off at launch, the switches for later are there"
-  is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 True 3 0" "path tracing and RR on, FG and HDR off at launch"
+  is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 True 3 1" "path tracing, RR and HDR on, FG off at launch"
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
   [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
   SHOW=200 want 0 run
+  is "$(ls "$OUT"/full-width/rows-control-still.bin "$OUT"/rows-control-still.bin | wc -l) $(ls "$OUT"/rows-small-fg6-*.bin | wc -l) $(grep -c "^== perf, \(full\|half\) width" "$OUT/result.txt")" "2 0 2" "both widths, each with its own recordings and its speed"
+  grep -A3 "small bright" "$OUT/result.txt" | grep -q "missing left -" && { echo "FAIL: nothing counted"; rc=1; }
   want 0 perf
 is "$(sed -n 's/^max_fps = //p' "$inst/install/aberrant.ini")" 60 "the limit is back after perf"
   grep -q '50.0/s), 1500 presented' "$OUT/result.txt" && echo "ok: perf notes the rates" || { echo "FAIL: no rates"; rc=1; }
