@@ -546,7 +546,8 @@ with `forms off` too.
 ## 0.3.2: one short launch (waits for the coordinator's word)
 
 `$P start hall` (`P=mods/resonant/lab/night`): 0.3.2 with the save in the hallway, 3840x2160 HDR, path tracing, DLSS Performance, full width, 60 pictures a second at most, the package's own `aberrant.ini`. The other room, with the prompt, comes in the launch
-after it (`lab/longrun`, or `$P start new`). A look before each key.
+after it: `$P save new`, then `EXTRA='debug.culling=1 debug.renderer= debug.ui_dump=0' lab/longrun launch`, rows 3, 5 and 6 there once
+3D is on. Those three lines are all that file has beside the package's own and the limit. A look before each key.
 
 | | What | Right | Wrong means |
 |---|---|---|---|

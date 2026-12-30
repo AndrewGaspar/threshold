@@ -299,6 +299,7 @@ if [[ -n ${NIGHT:-} ]]; then
   begin mod-e735509 hall user-1229-hallway; want 0 hallway walk; is "$(now feedback) $(now separation) $(now swap_eyes) $(now renderer)|" "2 32.5 0 |" "as it was"; want 0 hallway-motion; is "$(now feedback)" 2 "and after moving"
   want 0 hallway-costs; want 0 specks 900 600; is "$(now culling) $(now convergence) $(now mode)" "1 4 sbs" "the test for what is hidden as it was"; want 0 forms off Return; want 0 gap; want 0 curtain
   touch "$t/alone"; want 1 gap; is "$(now mode)$(now ray_tracing)" off0 "a fault turns 3D and rays off"; want 1 curtain; rm "$t/alone"; want 0 down; game_off
+  want 2 save nothing; want 0 save new; is "$(cat "$st/remote/slot") $(cat "$st/remote/slot-0_auto-6-header") $(cat "$st/remote.own/slot")" "user-1229-sinkhole wanted own" "a save for the long run, without a launch"; [[ ! -f $t/game ]] || { echo "FAIL: launched"; rc=1; }
   want 0 restore; is "$(cat "$st/remote/slot")" own "the instance's own saves are back"; want 0 put
   cp "$BUILDS/mod-e735509/dxgi.dll" "$inst/install/"; NOCAP=1 want 1 start new; [[ -f $t/down ]] && echo "ok: down, the limit doesn't hold" || { echo "FAIL: goes on without the limit"; rc=1; }; game_off; wall playing "back after a launch that failed"
   begin mod-e735509 new user-1229-sinkhole; (sleep 4; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel") & QUICK=1 want 1 sinkhole

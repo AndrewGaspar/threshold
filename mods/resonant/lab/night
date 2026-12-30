@@ -6,6 +6,7 @@
 #                        scripts only. At most RATE MB a second (5), nice: others may be measuring there
 #   start new|old|hall   a launch: 0.3.2, 0.3.0, or 0.3.2 with the save in the endless hallway; 3840x2160 HDR, path tracing, 3D on. Then into the world:
 #                        "Continue" is the save for it: no Load Game menu. 60 pictures a second at most but in the timing parts (0.3.0: all through)
+#   save new|old|hall    only that save put in place, no launch: for lab/longrun, which starts with what is there (instance down)
 #   shot N, key K        a look before each key; `key` takes the next picture itself
 #   PART [ARGS]          one part, its pictures and numbers fetched to build/lab/night/PART-TIME, and a verdict on the numbers:
 #                          basics look sinkhole sinkhole-more hallway [walk] hallway-motion hallway-costs costs specks Y H forms MODE KEY gap curtain
@@ -38,6 +39,13 @@ with open(sys.argv[1], "rb") as f:
   done; return 1
 }
 
+place() {  # BUILD's save where the game's "Continue" looks: a fresh lab copy. The instance is down (clear says so). Its own saves are kept once
+  local v=${SAVE[$1]}
+  S "set -e; [ -d $T/saves/$v/remote ]; cd $R/lab/steam; [ -e remote.own ] || mv remote remote.own; rm -rf remote; cp -a ~/$T/saves/$v/remote remote; ls remote | wc -l
+     w='${SLOT[$v]:-}'; if [ -n \"\$w\" ]; then last=\$(grep -aoE 'auto-[0-9]+|key-[0-9]+|return' remote/preferences_savegame | head -1); [ -n \"\$last\" ] && [ -e remote/slot-0_\$w-header ] || exit 1
+       for f in remote/slot-0_\$w-*; do cp \"\$f\" remote/slot-0_\$last-\${f#remote/slot-0_\$w-}; done; fi" || { echo "the save isn't in place: not started"; return 1; }
+}
+
 case ${1:-} in
 put)
   only=("${@:2}")
@@ -63,11 +71,8 @@ start)
   b=${2:?new, old or hall}; [[ -n ${MODS[$b]:-} ]] || exit 2; v=${SAVE[$b]}
   "$me/rays3d" clear || exit 1
   [[ -n ${DRY:-} ]] || S "cd $T/builds/$b && sha256sum -c --quiet -" <"$OUT/$b.sha256" || { echo "rayblaster hasn't got this build: $0 put"; exit 1; }
-  # The instance is down (clear says so). Its own saves are kept once; each start gets fresh copies of the ones for it.
-  S "set -e; [ -d $T/saves/$v/remote ]; cd $R/lab/steam; [ -e remote.own ] || mv remote remote.own; rm -rf remote; cp -a ~/$T/saves/$v/remote remote; ls remote | wc -l
-     w='${SLOT[$v]:-}'; if [ -n \"\$w\" ]; then last=\$(grep -aoE 'auto-[0-9]+|key-[0-9]+|return' remote/preferences_savegame | head -1); [ -n \"\$last\" ] && [ -e remote/slot-0_\$w-header ] || exit 1
-       for f in remote/slot-0_\$w-*; do cp \"\$f\" remote/slot-0_\$last-\${f#remote/slot-0_\$w-}; done; fi
-     cd ~/$T; rm -rf mod arms.jsonl; cp -r builds/$b mod" || { echo "the save isn't in place: not started"; exit 1; }
+  place "$b" || exit 1
+  S "cd $T && rm -rf mod arms.jsonl && cp -r builds/$b mod" || exit 1
   for f in longrun.py night.py; do S "cat >$T/$f" <"$me/$f" || exit 1; done
   echo "$b" >"$OUT/build"
   [[ $b == old ]] && export CAP=0 VKCAP=60 || export CAP=60 VKCAP=
@@ -114,9 +119,10 @@ if "end: done" not in open(d + "/night.log").read(): bad.append("the part didn't
 print("BAD: " + "\n     ".join(bad) if bad else "ok by the numbers: look at the pictures, " + d + "/shots"); sys.exit(bool(bad))
 PY
   k=$(kernel "$(cat "$OUT/t0")"); [[ -z $k ]] || { echo "KERNEL: $k"; exit 1; }; ready; exit $rc ;;
+save) b=${2:?new, old or hall}; [[ -n ${SAVE[$b]:-} ]] || exit 2; "$me/rays3d" clear || exit 1; place "$b" && echo "${SAVE[$b]} is in place" ;;
 restore) "$me/rays3d" clear || exit 1; S "set -e; cd $R/lab/steam; [ -d remote.own ]; rm -rf remote; mv remote.own remote; rm -rf ~/$T/saves; ls remote | wc -l" ;;
 times) python3 -I "$me/night.py" times ;;
 flat | shot | key) exec "$me/longrun" "$@" ;;
 down) "$me/longrun" down; rc=$?; k=$(kernel "$(cat "$OUT/t0")"); [[ $rc == 0 && -z $k ]] ;;
-*) sed -n 2,17p "$0"; exit 2 ;;
+*) sed -n 2,18p "$0"; exit 2 ;;
 esac
