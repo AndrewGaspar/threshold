@@ -309,6 +309,7 @@ static void count_fg() { fg_frames += at<uint32_t>(0x5cd4a24) || at<uint8_t>(0x5
 struct Texture {
   uint8_t b[0x40];
   size_t call;  // the render whose picture it holds
+  uint32_t w;
 };
 struct SlView {
   uint32_t mode = 0, frames = 0, flags = 0, part[4]{};  // part: top, left, width, height; no width: all of it
@@ -325,7 +326,9 @@ static void t_tag_pictures(void*, uint8_t) {
   v.tagged = at<const void*>(0x5cd49e0);
   for (int i = 0; i < 5; i++) {
     auto*& t = at<Texture*>(kFgPictures[i]);
-    if (!t) t = new Texture{}, textures_made++;
+    // Without HUD, as shown, distortion: as wide as the output; depth and motion as the render. Made anew at another size.
+    const uint32_t w = at<uint32_t>(i == 2 || i == 3 ? 0x6172548 : 0x6172540);
+    if (!t || t->w != w) t = new Texture{.w = w}, textures_made++;
     t->call = calls.size(), v.pictures[i] = t;
   }
 }
@@ -567,6 +570,7 @@ static void t_apply(uint8_t* self, const uint8_t* block, int force) {
   memcpy(self + 0x5b0, block, 0xdc);
   memcpy(&at<uint32_t>(0x6172540), self + 0x654, 8), memcpy(&at<uint32_t>(0x6172548), self + 0x664, 8);
   if (!self[0x634] && *reinterpret_cast<uint32_t*>(self + 0x5fc) > 2) *reinterpret_cast<uint32_t*>(self + 0x5fc) = 2;
+  at<uint32_t>(0x611a228) = fg_dlss, at<uint8_t>(0x611975a) = fg_dlss == 6;
 }
 static void build_code() {
   uint8_t* scratch = base + 0x2000000;
@@ -1577,6 +1581,95 @@ int main(int argc, char** argv) {
     CHECK(pool_used == 9);
     write_ini(off.c_str()), Sleep(600);
     CHECK(run(8) && calls.size() == 8);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "fg-pt") {  // all of it together: path tracing, Ray Reconstruction, half width and frame generation, per eye
+    auto u32 = [](size_t at) -> uint32_t& { return *reinterpret_cast<uint32_t*>(self_obj + at); };
+    u32(0x654) = W, u32(0x658) = H, u32(0x65c) = W, u32(0x660) = H, u32(0x664) = 1280, u32(0x668) = 720;
+    at<uint32_t>(0x6172548) = 1280, at<uint32_t>(0x617254c) = 720;
+    uint8_t &rt = at<uint8_t>(0x61190f3), &pt = at<uint8_t>(0x6119109), &rr = at<uint8_t>(0x5cd49f7);
+    rt = pt = rr = 1;
+    set_fg(1, 0);
+    auto ini = [](const char* more, const char* debug) {
+      write_ini((std::string("[stereo]\nseparation = 50\n") + more + "[trace]\nenabled = 0\n[debug]\n" + debug).c_str());
+      Sleep(600);
+    };
+    constexpr uintptr_t kOurs[] = {0x1d9d240, 0x1d9d5f0, 0x3040040, 0x30411a0, 0x3042820, 0x353e3c0, 0x30174f0};  // tags, options, rays x3, half x2
+    std::vector<uint8_t> code;
+    for (uintptr_t a : kOurs) code.insert(code.end(), base + a, base + a + 16);
+    auto touched = [&] {
+      int n = 0;
+      for (size_t i = 0; i < std::size(kOurs); i++) n += memcmp(&code[16 * i], base + kOurs[i], 16) != 0;
+      return n;
+    };
+    const Opt w = make_options(true, true), menu = make_options(false, true);
+    ini("mode = sbs\n", "");
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    frame(w), frame(w);
+    CHECK(touched() == 0 && calls.size() == 2 && screen.size() == 1 && sl[1].mode == 1 && !sl.count(2));  // by default: none of it
+    const char* const all = "mode = sbs\nframe_gen = 1\nhalf_width = 1\n";
+    // n updates: the scene for the rays once in each, traced by both eyes.
+    auto run = [&](int n) {
+      calls.clear(), ray_begins = ray_updates = ray_faults = 0, ray_traced_old = false;
+      const uint64_t from = ray_scene.count();
+      for (int i = 0; i < n; i++) frame(w);
+      return ray_begins == n && ray_updates == n && ray_scene.count() == from + n && !ray_faults && !ray_traced_old;
+    };
+    // At the present: each viewport on, its half of the screen, pictures of its own render, and those as wide as that half
+    // (`wide`: as the whole, which Streamline ignores the picture without HUD for).
+    auto eyes = [&](uint32_t n, bool wide = false) {
+      const void* token = at<const void*>(0x5cd49e0);
+      bool ok = calls.size() > 1 && halves(calls.size() - 2, calls.size() - 1);
+      for (int e = 0; ok && e < 2; e++) {
+        const SlView& v = sl[1 + e];
+        const uint32_t in = calls.back().in[0];
+        ok &= v.mode == 1 && v.frames == n && v.tagged == token && v.part[1] == uint32_t(e * W / 2) && v.part[2] == uint32_t(W / 2) && v.part[3] == uint32_t(H);
+        for (int i = 0; i < 5; i++)
+          ok &= v.pictures[i]->call == calls.size() - 2 + e && v.pictures[i]->w == (i == 2 || i == 3 ? in : wide ? uint32_t(W) : v.part[2]);
+      }
+      return ok;
+    };
+    ini(all, "");  // rays aren't allowed: refused, at full width, with the game's own frame generation
+    calls.clear(), frame(w), frame(w);
+    CHECK(calls.size() == 2 && screen.size() == 1 && calls[1].out[0] == uint32_t(W) && sl[1].mode == 1 && sl[1].part[2] == 0 && sl[2].mode == 0);
+    ini(all, "rays3d = pt,rr\n");
+    CHECK(touched() == int(std::size(kOurs)));
+    frame(w), frame(w);  // the first pair is at full width, the second has the new size
+    CHECK(run(8) && calls.size() == 16 && eyes(1) && calls[15].out[0] == W / 2 && calls[15].in[0] == 640 && !ui_faults);
+    CHECK(!calls[14].cut && !calls[15].cut && fabs(calls[14].x - 99.95) < 1e-9 && fabs(calls[15].x - 100.05) < 1e-9);
+    int made = textures_made;
+    CHECK(run(4) && textures_made == made);
+    frame(menu);  // in halves, nothing generated, the size and the memory stay
+    CHECK(halves(calls.size() - 1, calls.size() - 1) && sl[1].mode == 0 && sl[2].mode == 0 && calls.back().out[0] == W / 2 && textures_made == made);
+    CHECK(run(3) && eyes(1) && textures_made == made);
+    for (int i = 0; i < 3; i++) {  // half width off and on with everything else running
+      ini("mode = sbs\nframe_gen = 1\nhalf_width = 0\n", "rays3d = pt,rr\n");
+      CHECK(run(1) && eyes(1));  // this one still in the old size: the switch comes after its present
+      CHECK(run(3) && eyes(1, true) && calls.back().out[0] == uint32_t(W));
+      ini(all, "rays3d = pt,rr\n");
+      CHECK(run(1) && eyes(1, true) && run(3) && eyes(1) && !ui_faults);
+    }
+    ini("mode = off\nframe_gen = 1\nhalf_width = 1\n", "rays3d = pt,rr\n");
+    frame(w), calls.clear(), frame(w);
+    CHECK(calls.size() == 1 && screen.size() == 1 && calls[0].out[0] == uint32_t(W) && sl[1].mode == 1 && sl[1].part[2] == 0 && sl[2].mode == 0 && sl[2].flags == 0);
+    CHECK(sl[1].pictures[0]->w == uint32_t(W));
+    ini(all, "rays3d = pt,rr\n");
+    frame(w), frame(w);
+    CHECK(run(4) && eyes(1));
+    // As lab/fg-pt switches it: the game's settings live, from the ones at launch, with half width on.
+    ini(all, "rays3d = pt,rr\nrenderer = fg0,render960x540\n");
+    frame(w), frame(w), frame(w);
+    CHECK(run(4) && calls.size() == 8 && halves(6, 7) && sl[1].tagged != at<const void*>(0x5cd49e0) && calls[7].out[0] == W / 2 && calls[7].in[0] == 480);
+    ini(all, "rays3d = pt,rr\nrenderer = fg1,render960x540\n");
+    frame(w), frame(w), frame(w);
+    CHECK(run(4) && eyes(1) && calls[7].in[0] == 480 && calls[7].in[1] == 540);
+    sl_refuses = 2;  // Streamline takes one viewport only: the game's own picture at full width, rays and all
+    frame(w), frame(w), calls.clear(), frame(w);
+    CHECK(calls.size() == 1 && screen.size() == 1 && calls[0].out[0] == uint32_t(W) && read_log().find("Streamline refused it for two eyes") != std::string::npos);
+    sl_refuses = 0;
+    if (getenv("SHOW")) puts(read_log().c_str());
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }
