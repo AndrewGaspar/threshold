@@ -903,11 +903,12 @@ It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`ab
 `NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
 
 ```sh
-PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED 2026-12-30, with the precautions below
+PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED 2026-12-30, with the precautions below and the hallway
 export MOD=~/.cache/threshold/step3-fgpt-76d123c   # 0.3.1 (e735509) with this branch's frame generation (dxgi.dll 88b302605581), read-only; the same folder is on rayblaster
 mods/resonant/lab/fg-pt pre                # reads only; `launch` wants 22 GB of graphics memory free
-mods/resonant/lab/fg-pt launch             # 3840x2160 HDR, path traced, 3D off; into the world with Continue (`key Return` only), a look before each key
-mods/resonant/lab/fg-pt run                # stand still where nothing moves near and a quarter turn crosses something lit; about 20 minutes (an estimate). UPTO=full: only full width
+mods/resonant/lab/fg-pt launch             # 3840x2160 HDR, path traced, 3D off; the save in front of the hallway (SAVE); into the world with Continue (`key Return` only), a look before each key
+mods/resonant/lab/fg-pt view               # once, there: from the hallway straight ahead to the lit room left of it; look at the picture
+mods/resonant/lab/fg-pt run                # about 23 minutes (an estimate). UPTO=full: only full width, with the hallway
 mods/resonant/lab/fg-pt hold walk 120      # then hold load 60, hold cutscene 60
 mods/resonant/lab/fg-pt perf               # in `run` already, at each width; camera still; takes the GPU lock; the only part without the limit of 60
 FG=1 THEN=6 mods/resonant/lab/fg-pt menu   # last: the pause menu, once
@@ -921,9 +922,15 @@ mods/resonant/lab/fg-pt down
 | control, on 1, on 3, dynamic | nothing generated, 2x, 4x, dynamic | both viewports, as many pictures per pair as asked for, every one ok; memory |
 | small | how many small bright things are lost while turning | a rate beside that of rendered pictures: a number to read, no verdict |
 | perf | speed without the limit of 60: none, 2x, dynamic, under the GPU lock; what dynamic chooses for 240 Hz | numbers |
+| hallway | the infinite hallway at full width with `stereo.feedback = 2`: nothing generated, 2x, 4x, dynamic, standing and some steps forward | copies 1 to 3 as deep in generated pictures as in rendered ones, in both eyes, and trembling no more: numbers to read (`lab/hall_fg.py`), and pictures |
 | half, then control, on 1, on 3, dynamic, perf | the same at half width | the same |
 | on 2, switch, twod and a minute in dynamic mode | 3x; the size changes while pictures are generated; 3D off and on | six times without a fault; memory doesn't grow from round to round |
 | menu, last and by itself | the pause menu | as for `lab/fg` |
+
+**The place** is the person's save of 2026-12-29 23:14 (`user-1229-hallway`): the camera looks straight into the infinite hallway, the lit room for the turns is 250 mouse px to the left. It suited `lab/fg`'s checks on 2026-12-30.
+`launch` puts a copy into the instance as `night start` does and compares the sums. For the hallway the mod reads its nine rows between 368 and 376 thousandths of the height (`[debug] rows`, lab only), through the lights beside the openings.
+Tried on a screenshot of 0.3.1 with `feedback=2` (2026-12-30, 3840x2160): `hall_fg.py` finds copy 1's lights at -41.5 and -41.6 px of the whole width, copy 2's at -40.2 and -42.9, copy 3's right one at -46.0; the left one is behind
+the character there. With `feedback` 0 and 1 the copies weren't found at those places in screenshots, so only `feedback=2` is measured. In a recording it tells the rendered pictures from the generated ones by their sharpness.
 
 **Not faults of frame generation**: the build has 0.3.1, whose markers and reticle at their depth, dialog backdrops and effect graphs at half width have not run in the
 game either. A wrong picture is first compared with `renderer=fg0`, then with `half_width = 0`, `ui_markers = 0` and `ui_reticle = 0` (all live), before anything is
