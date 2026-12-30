@@ -679,6 +679,24 @@ starts and runs as before; its cost isn't measured. r30 is the game without the 
 Slips. (1) `lab/night flat --help` isn't help: it turned 3D and rays off and stopped the monitor in r29; put back within a minute, pairs and rays ran again before the part that counts. (2) `lab/night fight 40` went on for three minutes after the character had died and sent its keys and clicks
 into the death menu with nobody looking; as far as the pictures show it only moved the highlight. `fight` does five rounds at most now, then somebody looks. (3) `put` copies the frozen folder's missing write permission along, and `start` fails before the game: `chmod -R u+w` on rayblaster.
 
+## 0.4.2 before it goes out: the plan for the evening of 2026-12-30 (waits for the go)
+
+Package `package-0.4.2` from 7dc9568, dxgi.dll 3dd04feda316, on both machines; full stand-in suite on that DLL passed (804), scripts rehearsed with `NIGHT=1`.
+
+One start of the frozen package, `lab/night start evening`: 3840x2160 HDR, path tracing with Ray Reconstruction, full width, the game's own frame generation (dynamic) on from the start, the save in the open world. At most 60 pairs a second, `VKD3D_CONFIG=fault`.
+Nothing is timed. New limits (the user, 30 December): only while the desktop isn't in use, that is nothing playing, no stream, screens asleep. `rays3d clear` refuses a start otherwise, and the guard ends the run when a screen wakes or a stream starts (seen twice running, about 4 s apart).
+
+| Step | What | Right |
+|---|---|---|
+| 1 | after the load `page`, then the log | generation runs, both eyes whole, nothing refused |
+| 2 | walk to ordinary enemies, `page` with some near and some beyond 20 m; `ui_dump` while the camera and they move | every bar `marker` or `part` at a depth, no bar on the screen; menu and HUD text 0 |
+| 3 | `fight 5`, then a look, as often as the character lives | bars stay with their enemies; no freeze or fault (the thread fix) |
+| 4 | the ability screens, looked at only | all text 0; F and the dots at the rock's depth before and after |
+| 5 | `halves`: half width off, on, off, with generation on | both eyes whole, no second copy, 3D never stops |
+| 6 | about ten minutes of play in all | no Xid, no stall, no stop, no message in vkd3d.log |
+
+Then, if time is left, `start plain` with `series 20`, and `start light` with `series 20`, for the round patches with rainbow edges at the hallway: the same spot, nothing pressed, about 30 s each. In both: the game's. Only with the mod: ours.
+
 ## The last launches of 2026-12-30: long run, start with frame generation on, half width at the case
 
 rayblaster, 3840x2160 HDR, path tracing with Ray Reconstruction, DLSS Performance, 60 pairs a second at most, the save of the sinkhole room. No Xid, no NVRM line in any of them. Pictures looked at one by one.
