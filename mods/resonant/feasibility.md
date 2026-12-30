@@ -270,7 +270,7 @@ with the game's own picture (when that still goes into both halves: "Telling the
 | Streamline viewport `0x5cd49d0` | the game's (1) | 2 |
 | what the update made for one render (section 13) | as begin left it | put back |
 | previous transforms `0x3000100`, `0x321f900` | skipped | run |
-| views already culled `renderer+0xc8` | cleared by begin | cleared again (`0x309e7d0`) |
+| the particle engine's marks `renderer+0xc8` (which views it has culled for) | cleared by begin | cleared again (`0x309e7d0`) |
 | UI | painted and composited | composited |
 | end `0x3012070` | clears, draws into the left half | clear skipped, draws into the right half |
 
@@ -308,7 +308,7 @@ Details in [LAB.md](LAB.md). [L] = live, 2026-12-29.
     buffer every time (`0x30123c6`), so a second end wipes the first eye unless that clear is skipped.
   - Binding a target (`0x1d70540`) sets viewport and scissor to its whole size. `0x1d70c40` sets the scissor.
   - The frame number `0x6172590` is written only at `0x300b7ec`, once per update: both calls get the same jitter and noise.
-  - Begin (`0x300b8c0`), once per update, clears "already culled" marks per view (`0x309e7d0` on `renderer+0xc8`).
+  - Begin (`0x300b8c0`), once per update, clears "already culled" marks per view (`0x309e7d0` on `renderer+0xc8`: the particle engine's, section 19).
     A second call needs them cleared again.
   - `0x61190f3` = any ray tracing this frame, `0x6119109` = path tracing, both set by begin; `0x5cd49f7` = RR in use;
     `0x5cd4a24` = frame generation on.
@@ -384,7 +384,7 @@ what `pair.cpp` does, by stage; what the other column says happens without a spl
 | **TAA**, three frames by frame number | `rend::SSAA` (`renderer+0x168`): from `+0x18`, stride 0x2d8, a view and a texture | **f** | the second eye overwrites the first's picture, so both blend with the second eye's |
 | smoothed screen-space reflections ("SSR:Filter SSRC") | global `0x6112088` | no | off by default and nothing found that turns it on |
 | exposure | `renderer+0x180` | shared | both eyes start from the last update's value, so it takes one step; the second eye's result is kept |
-| meshlets seen last frame | mesh engine | no | not looked into: it should cost time only, as what was missed is tested again [G] |
+| meshlets seen last frame | mesh engine | no | shared, and not harmless: only the first eye is tested for what is hidden, with a test that forgets the shift of its projection. Section 19 |
 
 **With ray tracing on** (refused): all shared, except the reservoirs, which are in the graph's list. See raytracing.md.
 
@@ -658,3 +658,35 @@ hallway is on, some tenths of a millisecond at 4K on the user's card. Nothing on
 
 Whether 3D holds in cutscenes, combat, other levels and long play; any cost figure; the complete per-eye state; the camera-relative
 question; packet ids for begin and present (inferred from order); NoMoreFlat's method.
+## 19. Black specks: the test for what is hidden forgets the projection's shift
+
+The user's report: black specks on the back of the jacket, in the left eye only, gone after a turn of 30 degrees. In the lab [M, LAB.md]: only in the render that comes first; only with the sideways shift of the projection
+(none at `convergence` 1000 with the camera moved as before, many more at 2); also in `mode = left`, which renders once; not in 2D; with or without path tracing.
+
+**Not it:** the frustum. Begin's marks at `renderer+0xc8`, suspected at first, are the particle engine's (`0x309e820` reset, `0x309eb00` cull), and every cull gets the eye's own camera [S].
+
+**The cause** [S, read from the shaders `gpupipe_culling_meshlet`, `gpupipe_culling_draw`, `gpupipe_culling`, `particle_engine_culling`, `heightfield_culling`; that it explains the specks is inferred until the switch below has been tried in the game].
+The engine tests on the graphics card whether a thing lies behind what is already in the depth picture (`main_camera_occlusion`): it takes the thing's bounding sphere, works out the rectangle it covers, and looks
+there. For a perspective camera it uses the projection's two scales only (`[0][0]`, `[1][1]`) and leaves out the shift (`[2][0]`, `[2][1]`), which is 0 in the game's own cameras; the branch for parallel cameras has it. An eye's camera
+in 3D has a shift, so the test looks beside the thing, `offset x m00 / convergence` in halves of the width: about 15 texels of 3840 at the defaults. A small patch of the figure next to a nearer part of the same figure is then
+taken for hidden, and the black behind it shows. That fits all of the above.
+
+**Why only the first eye** [S]. A set is tested only if its last cull was the last update's (`0x3125980`: its number at `+0x80` or `+0x18`, plus one, against `0x6172590`). The first render's cull writes this update's number
+(`0x312ea24`), so the second render of the update finds that and tests nothing: it draws more, and nothing is missing. *Not explained:* the second render leaves "all visible" behind, and the first one of the next update, which
+starts from that list, still loses patches.
+
+**The mod** (`src/culling.cpp`, `debug.culling`, live, not on the options page). A shift in the projection is the same as a shear of the view: `x' = x + z [2][0] / [0][0]`, and the projection without a shift gives the same places in the
+picture and the same distances. For the time of the engine's cull call (`0x3127750`) the view of a render of ours has its matrices so (`rend::View` `+0x494`, `+0x514`; the byte at `+0x848` = 0 makes the constant block anew from them), and gets
+the old ones back after it. Views that a set brings itself (shadow cascades) are left alone.
+
+| `debug.culling` | |
+|---|---|
+| 1 (default) | the corrected view for meshes, both renders |
+| 2 | for particles too (`0x309eb00`, which also sets the constants one by one) |
+| 3 | no such test for meshes in our renders (`0x6128e10`, the engine's own setting): what the second eye has anyway, and slower |
+| 0 | as the game has it |
+
+If 1 and 3 both clear the specks, this was the cause; 3 alone: the test has another fault; neither: the cause is elsewhere. **Not run in the game yet.** On the stand-in (`test/fake_cull.h`, case `culling`) the shader's arithmetic is done on numbers.
+
+**Open:** the terrain has the same fault, but its shader takes a matrix the processor makes (`0x31914e0`), so it isn't corrected. Pieces of ground missing beside a near object, in the first eye, would be this.
+

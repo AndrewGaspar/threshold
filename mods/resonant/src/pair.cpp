@@ -18,6 +18,7 @@
 #include "core/log.h"
 #include "core/present.h"
 #include "core/quiver.h"
+#include "culling.h"
 #include "effects.h"
 #include "feedback.h"
 #include "engine.h"
@@ -731,7 +732,7 @@ std::string pair_json() {
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
            g_videos_skipped.load(), g_shapes_again.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
-  return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"feedback\":" + feedback_json() + ",\"closeup\":" + closeup_json() +
+  return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"feedback\":" + feedback_json() + ",\"culling\":" + culling_json() + ",\"closeup\":" + closeup_json() +
          ",\"fg\":" + fg_json() + ",\"half\":" + half_json() + ",\"markers\":" + markers_json() + ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
          ",\"display\":" + hypr_status() + "}";
 }

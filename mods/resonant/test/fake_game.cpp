@@ -509,6 +509,8 @@ static void t_composite(void* ui, const uint32_t* target) {
   }
 }
 
+#include "fake_cull.h"
+
 static DWORD slow_ms;
 static void fake_render(void* self, const uint8_t* o) {
   renders++;
@@ -581,6 +583,7 @@ static void fake_render(void* self, const uint8_t* o) {
   c.particles = std::exchange(fx_count(0x48), 0);
   if (c.particles) c.particle_draws = commands[2].particles() += 5;
   if (hall_on) hall_render(o);
+  if (cull_on) cull_render(o);
   calls.push_back(c);
   static char lists[0x10000];
   at<Kept>(0x6119610) = {lists + renders, 1, 1};
@@ -700,6 +703,7 @@ static void build_code() {
   fn(0x31b57a0, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 48 89 7c 24 20 41 56 48 83 ec 20 48 63 42 1c 48 8b f2 48 8b f9 83 f8 3f",
      (void*)t_pool_desc, "48 83 c4 20 41 5e 48 8b 5c 24 08 48 8b 6c 24 10 48 8b 74 24 18 48 8b 7c 24 20 c3");
   if (ui_wanted) ui_code(put, ret, scratch + 0x4000);
+  cull_code(scratch + 0x5000, ret);
   p = base + 0x353e010;
   put(p, "4c 8b 41 50 48 8b 02 49 89 80 48 08 00 00 c3");
   for (auto [r, bytes] : {std::pair{0x2ff6abd, "c5 f2 2a 0d 7b ba 17 03"}, {0x2ff6ce9, "c5 3a 2a 05 4f b8 17 03"}, {0x2ff3301, "c5 ca 2a 35 37 f2 17 03"}})
@@ -1512,6 +1516,15 @@ int main(int argc, char** argv) {
     Sleep(600);
     frame(w);
     CHECK(calls[2].hud && !calls[3].hud && calls[2].paints == 1);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "culling") {  // what is hidden is looked up where it is
+    write_ini("[stereo]\nmode = off\n[trace]\nenabled = 1\n");
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    test_culling();
+    CHECK(read_log().find("culling: not on this build") == std::string::npos);
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }
