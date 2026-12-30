@@ -21,6 +21,7 @@
 #include "effects.h"
 #include "engine.h"
 #include "fg.h"
+#include "half.h"
 #include "flares.h"
 #include "game.h"
 #include "probe.h"
@@ -41,9 +42,6 @@ constexpr Target kClear{"clear target", 0x1d714a0,
 constexpr Target kBind{"bind targets", 0x1d70540,
                        "48 8b c4 48 89 58 08 48 89 68 10 48 89 70 18 57 41 54 41 55 41 56 41 57 48 81 ec 90 01 00 00 "
                        "48 8b 32"};
-constexpr Target kDrawGamma{"draw picture (SDR)", 0x3085b20,
-                            "48 89 5c 24 08 48 89 74 24 10 c5 fa 11 5c 24 20 57 41 56 41 57 48 81 ec 70 01 00 00 "
-                            "41 8b f0 4c 8b f1"};
 constexpr Target kDrawColour{"draw picture (SDR, colour settings)", 0x31e1180,
                              "48 83 ec 38 8b 42 04 45 33 c9 89 44 24 28 45 33 c0 8b 02 89 44 24 20 e8 ?? ?? ?? ?? "
                              "48 83 c4 38 c3"};
@@ -350,7 +348,7 @@ void hk_paint_ui(void* self, int a, int b, int c, char d) {
   }
   g_painted = true;
   g_paints++;
-  o_paint_ui(self, a, b, c, d);
+  o_paint_ui(self, half_paint_width(self, a), b, c, d);
 }
 
 // The second render draws the update's shapes too, so the first one's end only takes back what its own render added.
@@ -538,8 +536,10 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
 int pair_eye() { return g_eye; }
 Output pair_output() { return g_layout; }
 bool pair_packed() { return g_packed; }
+bool pair_half_width() { return g_packed && g_layout == Output::hsbs && half_wanted(); }
 
 bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
+  half_render();
   const bool fg = frame_gen_on(f.self) && g_layout != Output::sbs;
   g_frame_gen = !fg_takes(f.self, fg, g_stage >= 'd' && probe_parts().own_viewport, g_layout == Output::hsbs, &g_fg_reason) && fg;
   g_now = now_from_config();
@@ -685,6 +685,7 @@ void pair_trace(std::vector<std::string>& kv) {
   kv.push_back("pair.effects=" + effects_json());
   kv.push_back("pair.closeup=" + closeup_json());
   fg_trace(kv);
+  half_trace(kv);
   if (!why.empty() && why != "-") kv.push_back("pair.why=" + why);
 }
 
@@ -708,7 +709,7 @@ std::string pair_json() {
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
            g_videos_skipped.load(), g_shapes_again.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
   return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"closeup\":" + closeup_json() +
-         ",\"fg\":" + fg_json() + ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
+         ",\"fg\":" + fg_json() + ",\"half\":" + half_json() + ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
          ",\"display\":" + hypr_status() + "}";
 }
 

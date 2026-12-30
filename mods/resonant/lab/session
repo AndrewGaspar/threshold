@@ -23,6 +23,7 @@
 #   perf-launch, perf    a launch of its own at 3840x2160 with HDR; in the world, camera still: 2D against 3D under the GPU lock
 #   exact-launch         MOD= as it is, nothing added, in an instance made for it (INSTANCE=): 3840x2160 with HDR; says which file runs
 #   layout               in the world: what Quiver is told (mono, hsbs) with 3D off, on, refused for frame generation, on, off
+#   half NAME            in the world, a cutscene or a menu, 3D on, no rays: full width per eye, half of it, full again; numbers and pictures
 #   burst NAME SECONDS   screenshots one after the other, in the background there; then burst-fetch NAME: the halves' brightness
 #   rays-launch, rays [ROUNDS]   a launch of its own, 3D OFF: what ray tracing and path tracing cost one eye (lab/rays.py); rays-fetch: the table
 #   restore              the instance's display and environment as `make` set them (after full, hdr, perf)
@@ -273,6 +274,25 @@ print(v.get("layout") if isinstance(v, dict) else v)'; }
   conf '[debug]renderer='; expect "frame generation off again" hsbs
   conf '[stereo]mode=off'; expect "3D off again" mono; conf '[stereo]mode=sbs'
   [[ $rc == 0 ]] && echo "layout: ok" || echo "layout: FAILED, see above"; exit $rc ;;
+half)
+  ready; n=${2:?name}; rc=0; now_ok
+  S "grep -q '^half_width = ' $R/install/aberrant.ini || sed -i 's/^mode = .*/&\nhalf_width = 0/' $R/install/aberrant.ini" || exit 1; sleep 1
+  for w in 0 1 2; do
+    conf "[stereo]half_width=$((w % 2))"; sleep 3; now_ok; state >"$OUT/half-$n-$w.json"; L shot $I "$OUT/half-$n-$w.png" --settle 1
+  done
+  run "$here/pictures.py" same "$OUT/half-$n-0.png" "$OUT/half-$n-1.png" || rc=1
+  run "$here/pictures.py" same "$OUT/half-$n-0.png" "$OUT/half-$n-2.png" || rc=1
+  [[ -z ${DRY:-} ]] || exit 0
+  python3 -I - "$OUT/half-$n" <<'PY' || rc=1
+import json, sys
+p = [json.load(open(f"{sys.argv[1]}-{i}.json"))["pair"] for i in range(3)]; h = [x["half"] for x in p]
+ok = [x["on"] for x in h] == [False, True, False] and h[1]["squeezed"] > h[0]["squeezed"] and h[2]["missed"] == h[0]["missed"] and not any(x["stopped"] for x in p)
+ok &= h[2]["switches"] == h[0]["switches"] + 2 and h[2]["textures"] == 0 < h[1]["textures"]
+print("half width", h[1], "restarts", [x["restarts"] for x in p], "ok" if ok else "BAD")
+sys.exit(not ok)
+PY
+  log | grep -aE 'half width:|fault:|stall:' | tail -4
+  [[ $rc == 0 ]] && echo "half $n: ok by the numbers, look at the pictures" || echo "half $n: FAILED, see above"; exit $rc ;;
 burst)
   ready; S "mkdir -p $G && cat >$G/burst.py" <"$here/burst.py" || exit 1
   S "cd $G; rm -rf burst; setsid nohup python3 -I burst.py $I ${3:?seconds} >burst.log 2>&1 </dev/null &" ;;

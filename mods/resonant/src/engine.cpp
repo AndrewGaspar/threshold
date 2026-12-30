@@ -17,6 +17,7 @@
 #include "core/quiver.h"
 #include "game.h"
 #include "fg.h"
+#include "half.h"
 #include "live.h"
 #include "pair.h"
 #include "rays.h"
@@ -143,6 +144,7 @@ uintptr_t hk_present(void* self) {
   trace_leave('P');
   pair_presented();
   live_presented(self);
+  half_settle(self, pair_half_width());
   trace_update_end();
   return r;
 }
@@ -150,7 +152,7 @@ uintptr_t hk_present(void* self) {
 enum class State { idle, on, refused };
 std::atomic<State> g_state{State::idle};
 std::mutex g_install_mu;
-bool g_started = false, g_pair_tried = false, g_pair_ok = false, g_fg_tried = false, g_ends = false;
+bool g_started = false, g_pair_tried = false, g_pair_ok = false, g_fg_tried = false, g_half_tried = false, g_ends = false;
 
 // Install the hooks the first time something needs them; the pair's own ones when sbs does.
 void update() {
@@ -192,6 +194,13 @@ void update() {
     const bool ok = fg_install();
     hook_batch_end();
     TH_LOG("engine: frame generation for both eyes %s", ok ? "available" : "off (a hook is missing)");
+  }
+  if (pair && g_pair_ok && half_wanted() && !g_half_tried) {
+    g_half_tried = true;
+    hook_batch_begin();
+    const bool ok = half_install();
+    hook_batch_end();
+    TH_LOG("engine: half width per eye %s", ok ? "available" : "off (a hook is missing)");
   }
   if (g_pair_ok) rays_install();
 }

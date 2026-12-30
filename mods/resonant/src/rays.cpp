@@ -44,9 +44,6 @@ constexpr uintptr_t kKept[] = {
     0x61196e0, 0x61196e8,  // reflections: input, output
     0x6119b10,             // indirect diffuse
 };
-//   (texture): back to the pool
-constexpr Target kGiveBack{"give back a texture", 0x2ff9600,
-                           "48 85 c9 0f 84 7f 00 00 00 48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 48 8b f1 4c 8b 3d"};
 void* g_other[std::size(kKept)]{};  // the eye's that isn't rendering
 void* g_left[std::size(kKept)]{};   // what the last pair left in the globals
 bool g_own = false;                 // in this pair

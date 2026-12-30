@@ -19,7 +19,7 @@ rc=0
 diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-z_.]*"' | tr -d '"' | sort) \
   <(awk -F'"' '/^\[option\./{o=$2} /^apply = "live"/{print o}' "$here/../dist/quiver-options.toml" | sort) &&
   echo "live options: as in the options page" || rc=1
-for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays}; do
+for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays half}; do
   echo "== $how"
   (cd "$t" && timeout 120 wine ./fake_game.exe "$how" 2>/dev/null) || rc=1
   if [[ ${1:-} == -v && $how == main ]]; then cat "$t/aberrant.log"; else grep -E 'game build|engine:|stereo:|rays:' "$t/aberrant.log"; fi

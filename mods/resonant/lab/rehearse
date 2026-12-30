@@ -42,6 +42,11 @@ def load(f, d):
     try: return json.load(open(home + "/" + f))
     except Exception: return d
 def conf(k): return re.search(rf"^{k} = (.*)", open(ini).read(), re.M)[1]
+def half(p):
+    if "half_width" not in open(ini).read(): return {}
+    on = conf("half_width") == "1" and not os.environ.get("NOTHALF"); n = load("half", 0)
+    if on != n % 2: n += 1; json.dump(n, open(home + "/half", "w"))
+    return {"on": on, "switches": n, "squeezed": p if n else 0, "textures": int(on), "missed": 0}
 def flat(): return not os.environ.get("UNREFUSED") and bool(re.search(r"^renderer = fg1", open(ini).read(), re.M))
 s = load("state", {"t": time.time(), "pairs": 0, "one": 0, "px": 0, "up": 1})
 now = time.time(); n = int((now - s["t"]) * 60) if conf("mode") == "sbs" else 0
@@ -92,6 +97,7 @@ elif a[0] == "call":
     p = s["pairs"]; two = [p, p]; way = os.environ.get("DRAWN") or ("hdr" if load("edit", {}).get("display.hdr") == "on" else "gamma")
     if os.environ.get("FULL"): print(json.dumps({"left_alone": 0, "pair": {"pairs": p, "stopped": False, "why": "", "single": 0, "undrawn": 0, "fences_held": p,
         "longest_ms": [9, 9], "restarts": 0, "drawn": {k: 2 * p * (k == way) for k in ("gamma", "colour", "hdr")}, "display": {"applied": ""}, "videos_skipped": 0,
+        "half": half(p),
         "flares": {"seen": two, "again": 0, "queries_drawn": two, "one_eye": 0}, "effects": {"lost": 0, "steps_held": 0, "steps_mixed": 0},
         "closeup": {"readings": p, "missed": 0, "missed_why": "", "signal_alive": True, "lag": 2, "near_m": 3.5, "signals_seen": 1, "limited": 0, "cuts": 0}}}))
     else: print(json.dumps({"presents": int(now * 60) % 100000, "late": int(now - 1e9) // 5 % 100, "late_ms": 750, "pair": {"pairs": s["pairs"], "flares": {"one_eye": s["one"]},
@@ -171,7 +177,7 @@ if [[ -n ${EXACT:-} ]]; then
   trap 'kill $g $(cat "$t/.cache/aberrant-guard/pid" "$t/game" 2>/dev/null) 2>/dev/null; rm -rf "$t"' EXIT
   echo y >"$inst/install/dxgi.dll"; want 1 exact-launch; rm -f "$OUT/ABORT" "$t/down"; kill "$(cat "$t/game")"
   cp "$MOD/dxgi.dll" "$inst/install/"; want 0 exact-launch
-  want 0 hdr-check sdr; want 0 layout; is "$(now renderer)$(now mode)" sbs "the lab's switches are back"
+  want 0 hdr-check sdr; want 0 half world; is "$(now half_width)" 0 "full width again"; NOTHALF=1 want 1 half world; want 0 layout; is "$(now renderer)$(now mode)" sbs "the lab's switches are back"
   DEAF=1 want 1 layout; UNREFUSED=1 want 1 layout; want 0 down
   [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
 fi

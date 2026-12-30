@@ -129,6 +129,20 @@ constexpr uint64_t kLinearDepthName = 0xca970354dafdca24;  // FNV-1a of "lineard
 constexpr th::stereo_common::RowsTexture kD3dTexture{.width = 0x00, .height = 0x04, .flags = 0x2c, .untracked = 0x40, .resource = 0x58,
                                                      .holder = 0x30, .in_place = 0x30, .value = 8};
 
+// Used by more than one file.
+// rend::RendererInterface, "apply these settings" (self, settings, force the output mode). The game sends the settings as a packet
+// to the renderer's thread; its handler (0x3247850) only calls this, as begin's, renderFrame's and present's do with theirs.
+constexpr Target kApply{"apply settings", 0x30174f0, "48 8b c4 55 41 56 48 8d a8 98 fe ff ff 48 81 ec 58 02 00 00"};
+constexpr size_t kSelfSettings = 0x5b0, kSettingsSize = 0xdc;  // the ones applied last
+constexpr size_t kSelfOutput = 0x654, kSelfRender = 0x664;  // u32 x2 each, in them
+// The SDR way to draw a picture: (texture, texture to draw into, 0 = as it is, gamma, dither). `end` uses it.
+constexpr Target kDrawGamma{"draw picture (SDR)", 0x3085b20,
+                            "48 89 5c 24 08 48 89 74 24 10 c5 fa 11 5c 24 20 57 41 56 41 57 48 81 ec 70 01 00 00 "
+                            "41 8b f0 4c 8b f1"};
+// (texture): back to the engine's pool
+constexpr Target kGiveBack{"give back a texture", 0x2ff9600,
+                           "48 85 c9 0f 84 7f 00 00 00 48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 56 41 57 48 83 ec 20 48 8b f1 4c 8b 3d"};
+
 // RenderFrameOptions: 0x2e8 bytes, copied by value into the renderer thread's packet.
 constexpr size_t kOptionsSize = 0x2e8;
 constexpr size_t kOptWorld = 8, kOptHud = 9, kOptView = 0x10;

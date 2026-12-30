@@ -268,6 +268,22 @@ At most 8 minutes, 3D without rays, nothing new switched on, on `aberrant-fresh`
 4. Exit to Menu, a picture; `$P down`, the kernel log.
 Wrong at 2 or 3: it doesn't go out. Only the lab's Quiver hears the mod here; the person's desktop passing the window tag on is Quiver's part.
 
+## Half width per eye: the first look (waits for a go)
+
+3D without rays, no frame generation; about 12 minutes, on `aberrant-fresh` (3840x2160, HDR). `half` was rehearsed with `EXACT=1 lab/rehearse`.
+`$P pre; $P exact-launch` with a build that has `src/half.cpp`; into the save, a look before each key.
+
+| Step | Look at | Wrong means |
+|---|---|---|
+| `$P half world` | the same picture in all three; HUD whole, in place, readable; `missed` 0; each half still its own eye | HUD cut off: the paint; gone or black: the squeeze |
+| `$P half menu`, with the pause menu open | the menu whole, its marker where the mouse is | |
+| `$P half cutscene`, in a conversation | bars as high as at full width, lens blur of the same shape | bars too large: the three reads |
+| bright lamps, near things out of focus | bloom and blur not stretched sideways | a pixel-sized blur: note which |
+| load a checkpoint; 3D off and on | no stall; one hitch per switch, how long (`late_ms`) | |
+| graphics memory before and after | back to where it was | the old size isn't freed |
+
+Speed comes later, with `$P perf`, under the GPU lock.
+
 ## What rays cost one eye (2026-12-29, run r15)
 
 `lab/rays.py`, 3D off, results in [raytracing.md](raytracing.md) section 6. One launch, every setting changed live and accepted, no card fault. The guard
