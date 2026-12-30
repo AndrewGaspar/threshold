@@ -337,7 +337,7 @@ Change decide(const Piece& piece, const std::vector<Anchor>& anchors, int* last,
     const int i = match(piece, anchors, *last, &exact);
     if (reticle && !exact) {
       // a marker near the middle doesn't take it along
-    } else if (i >= 0 && !exact && g_stills.still(piece, anchors[size_t(i)], g_pair)) {
+    } else if (i >= 0 && !exact && g_stills.still(piece, newest(anchors, size_t(i)), g_pair)) {
       g_stats.still++, *what = "still";
     } else if (i >= 0) {
       if (exact) *last = i;
