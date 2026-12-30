@@ -9,7 +9,10 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "closeup.h"
@@ -60,20 +63,103 @@ static void g_apply(void* r, const uint8_t* s, uint32_t) {  // 0x22368e0
 static int worlds, huds, ends, stores;
 static std::vector<double> eyes;  // each world render's camera, metres right of the game's
 static int picture_no;
-static char pictures[8];
+struct D3d { int w = 1920, h = 1080, what[2] = {}; };  // a texture: what is in it, in its halves
+struct Pooled { D3d* d3d; };
+static D3d d3d_of_pictures[8];
+static Pooled pictures[8];
+static Pooled* next_picture() {
+  const int i = picture_no++ % 8;
+  pictures[i].d3d = &d3d_of_pictures[i], d3d_of_pictures[i].what[0] = d3d_of_pictures[i].what[1] = picture_no;
+  return &pictures[i];
+}
+
+// Frame generation in the game: its copies {d3d texture*, w, h, ...}, and Streamline 2.7 behind it. Structures by offset.
+struct Copy { D3d* d3d; int w, h; uint8_t rest[0x30]; };
+static int copies_alive, copy_w = 1920;
+static constexpr uintptr_t kHudless = 0x377f2d8, kTagged = 0x377f2e0, kDepth = 0x377f2e8, kMotion = 0x377f2f0, kLens = 0x377f2f8;
+static void end_copy(Copy** c) { if (*c) delete (*c)->d3d, delete *c, copies_alive--; }                       // 0x11cd9f0
+static void copy_to(uintptr_t where, int what) {                                                              // 0x205ff00, 0x205fcf0
+  Copy*& c = var<Copy*>(where);
+  if (c && c->w != copy_w) end_copy(&c), c = nullptr;
+  if (!c) c = new Copy{new D3d{copy_w, 1080}, copy_w, 1080, {}}, copies_alive++;
+  if (what) c->d3d->what[0] = c->d3d->what[1] = what;
+}
+struct SlTag { const D3d* d3d = nullptr; uint32_t extent[4] = {}; };  // top, left, width, height
+struct SlView { std::map<uint32_t, SlTag> tags; uint32_t mode = 0, frames = 0, flags = 0; bool memory = false; int set = 0; };
+static std::map<uint32_t, SlView> sl;
+static int sl_refuses = 0;  // this viewport's options
+static uint32_t sl_presented = 1;
+static uint32_t view_of(const void* v) { return *reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(v) + 0x20); }
+static int sl_set_tag(const void* v, const uint8_t* t, uint32_t n, void*) {
+  for (; n--; t += 0x40) {
+    if (*reinterpret_cast<const uint32_t*>(t + 8) != 0x4c6a5aad) return 5;
+    SlTag& x = sl[view_of(v)].tags[*reinterpret_cast<const uint32_t*>(t + 0x28)];
+    x.d3d = *reinterpret_cast<const D3d* const*>(t + 0x20), memcpy(x.extent, t + 0x30, 16);
+  }
+  return 0;
+}
+static int sl_state(const void*, uint8_t* s, const void*) {
+  *reinterpret_cast<uint32_t*>(s + 0x30) = sl_presented, *reinterpret_cast<uint32_t*>(s + 0x34) = 3;
+  return 0;
+}
+static int sl_options(const void* v, const uint8_t* o) {
+  auto u = [&](size_t off) { return *reinterpret_cast<const uint32_t*>(o + off); };
+  if (u(8) != 0xfac5f1cb || u(0x24) > 3) return 5;
+  if (int(view_of(v)) == sl_refuses && u(0x20)) return 7;
+  SlView& x = sl[view_of(v)];
+  x.mode = u(0x20), x.frames = u(0x24), x.flags = u(0x28), x.set++;
+  if (x.mode) x.memory = true;
+  else if (!(x.flags & 8)) x.memory = false;
+  return 0;
+}
+static void g_tag(void* picture, uint8_t) {  // 0x205f2e0
+  if (!var<int>(0x377f2c8)) return;
+  copy_to(kHudless, 1000 + static_cast<D3d*>(picture)->what[0]), copy_to(kTagged, 0);
+  alignas(8) uint8_t t[3][0x40] = {};
+  const D3d* d[3] = {var<Copy*>(kDepth)->d3d, var<Copy*>(kMotion)->d3d, var<Copy*>(kTagged)->d3d};
+  for (uint32_t i = 0; i < 3; i++) at<uint32_t>(t[i], 8) = 0x4c6a5aad, at<const D3d*>(t[i], 0x20) = d[i], at<uint32_t>(t[i], 0x28) = i, at<uint32_t>(t[i], 0x2c) = 1;
+  var<int (*)(const void*, const uint8_t*, uint32_t, void*)>(0x2615308)(&var<uint8_t>(0x377f230), t[0], 3, nullptr);
+}
+static void (*tag)(void*, uint8_t) = g_tag;
+static void g_set_options() {  // 0x2062590
+  auto& state = var<decltype(&sl_state)>(0x3bb31b8);
+  auto& options = var<decltype(&sl_options)>(0x3bb31d0);
+  if (!state) state = sl_state;
+  alignas(8) uint8_t s[0x50] = {}, o[0x70] = {};
+  at<uint32_t>(s, 0x18) = 3, at<uint32_t>(o, 8) = 0xfac5f1cb, at<uint32_t>(o, 0x18) = 3;
+  state(&var<uint8_t>(0x377f230), s, nullptr);
+  const uint32_t want = var<uint32_t>(0x377f2c8);
+  const uint64_t tagged = std::exchange(var<uint64_t>(0x377f290), 0);
+  at<uint32_t>(o, 0x20) = want && tagged && tagged == var<uint64_t>(0x377f268);
+  at<uint32_t>(o, 0x24) = std::min(std::max(1u, want), at<uint32_t>(s, 0x34)), at<uint32_t>(o, 0x28) = 8;
+  if (!options) options = sl_options;
+  options(&var<uint8_t>(0x377f230), o);
+}
+static void (*set_options)() = g_set_options;
 static uint64_t g_world(void* r, void* view, void*, void*) {  // 0x2267230
   if (var<uint8_t>(0x3b6f7e7)) var<int>(0x38a6fa8) = var<int>(0x38a6fa4), var<uint8_t>(0x3b6f7e7) = 0, var<uint8_t>(0x3b6f3cb) = 1;
   double d = 0;
   for (int i = 0; i < 3; i++) d += (at<double>(view, 0x70 + 72 + 8 * i) - at<double>(game_view, 0x70 + 72 + 8 * i)) * at<double>(game_view, 0x70 + 8 * i);
   eyes.push_back(d), worlds++;
   memcpy(main_view, view, kViewSize);
-  at<void*>(r, 0x598) = main_view, at<void*>(r, 0x448) = &pictures[picture_no++ % 8];
+  at<void*>(r, 0x598) = main_view, at<void*>(r, 0x448) = next_picture();
+  if (var<int>(0x377f2c8)) {
+    const int what = at<Pooled*>(r, 0x448)->d3d->what[0];
+    copy_to(kDepth, 2000 + what), copy_to(kMotion, 3000 + what), copy_to(kLens, 4000 + what);
+    var<uint64_t>(0x377f290) = var<uint64_t>(0x377f268);
+    tag(at<Pooled*>(r, 0x448)->d3d, 0);
+  }
   var<uint8_t>(0x3b6f3cb) = 0;
   return 0;
 }
 static uint64_t g_hud(void*) { return huds++, 0; }
-static uint64_t g_end(void*) { return ends++, 0; }
-static uint64_t g_present(void*) { return 0; }
+static D3d shown;  // the back buffer
+static uint64_t g_end(void* r) {  // 0x2239730
+  shown = *at<Pooled*>(r, 0x448)->d3d;
+  if (var<int>(0x377f2c8) && var<Copy*>(kHudless) && var<Copy*>(kTagged)) memcpy(var<Copy*>(kTagged)->d3d->what, var<Copy*>(kHudless)->d3d->what, 8);
+  return ends++, 0;
+}
+static uint64_t g_present(void*) { return set_options(), 0; }
 static void g_store(void*) { stores++; }
 static uint64_t (*world)(void*, void*, void*, void*) = g_world;
 static void (*apply)(void*, const uint8_t*, uint32_t) = g_apply;
@@ -83,7 +169,7 @@ static uint64_t g_frame(void* r, void* params, void* view, void*) {  // 0x223b87
   var<uint8_t>(0x377f29f) = var<uint8_t>(0x377f29e) && var<int>(0x3b6ff44);
   var<int>(0x377f2c8) = var<int>(0x3b6ff40);                                        // 0x2060130
   if (at<bool>(params, 8)) return world(r, view, nullptr, nullptr);
-  return at<void*>(r, 0x448) = &pictures[picture_no++ % 8], 0;
+  return at<void*>(r, 0x448) = next_picture(), 0;
 }
 static uint64_t (*frame)(void*, void*, void*, void*) = g_frame;
 static uint64_t (*hud)(void*) = g_hud, (*end)(void*) = g_end, (*present)(void*) = g_present;
@@ -94,7 +180,7 @@ static void updates(int n) {
   static uint8_t params[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
   static uint8_t swapchain[16];
   params[8] = in_world;
-  for (int i = 0; i < n; i++) var<uint64_t>(0x3b6f3c0)++, var<uint32_t>(0x39271d4)++, frame(ri, params, game_view, nullptr), hud(ri), end(ri), present(swapchain);
+  for (int i = 0; i < n; i++) var<uint64_t>(0x3b6f3c0)++, var<uint32_t>(0x39271d4)++, var<uint64_t>(0x377f268)++, frame(ri, params, game_view, nullptr), hud(ri), end(ri), present(swapchain);
 }
 
 static void camera() {  // straight ahead from (100, 20, -5), an infinite reversed projection
@@ -119,6 +205,7 @@ static void config(const std::string& id, const std::string& v) {
     if (!id.compare(0, l.first.size(), l.first)) l.second(id, v);
 }
 static int composed, halves_drawn;
+static int make_fails = 0;  // the n-th texture from now isn't there
 static std::string told;  // Quiver and the window
 
 namespace overlap {
@@ -134,7 +221,7 @@ template uint8_t* global_at<uint8_t>(uintptr_t);
 template uint32_t* global_at<uint32_t>(uintptr_t);
 std::string module_of(const void*) { return "stand-in"; }
 static void nothing(void*) {}
-void* function(uintptr_t) { return reinterpret_cast<void*>(nothing); }
+void* function(uintptr_t r) { return r == 0x11cd9f0 ? reinterpret_cast<void*>(end_copy) : reinterpret_cast<void*>(nothing); }
 template <typename F> static bool take(F& f, void* detour, void** original) { return *original = reinterpret_cast<void*>(f), f = reinterpret_cast<F>(detour), true; }
 bool install(uintptr_t r, void* d, void** o) {
   switch (r) {
@@ -145,6 +232,8 @@ bool install(uintptr_t r, void* d, void** o) {
     case 0x204b4e0: return take(present, d, o);
     case 0x222a9d0: return take(store, d, o);
     case 0x22368e0: return take(apply, d, o);
+    case 0x205f2e0: return take(tag, d, o);
+    case 0x2062590: return take(set_options, d, o);
   }
   return false;
 }
@@ -160,13 +249,18 @@ void picture_wide_end(bool) {}
 void pool_release(Texture*) {}
 void tape_register() {}
 PictureEngine picture_engine(void* r, th::stereo_common::Output) {
-  static char both;
+  static D3d d3d[8];
+  static Pooled made[8];
+  static int no;
   PictureEngine e;
   e.picture = &at<void*>(r, 0x448), e.owned = &at<uint8_t>(r, 0x460);
   e.known = [](void*) { return true; }, e.hold = [](void*) { return true; }, e.release = [](void*) {};
-  e.make = [](void*, int) -> void* { return &both; };
-  e.draw = [](void*, int half, void* from) {
+  e.make = [](void*, int) -> void* { if (make_fails && !--make_fails) return nullptr; return no++, made[no % 8].d3d = &d3d[no % 8], &made[no % 8]; };
+  e.draw = [](void* into, int half, void* from) {
     static void* left;
+    const int what = static_cast<Pooled*>(from)->d3d->what[0];
+    static_cast<Pooled*>(into)->d3d->what[half] = what;
+    if (what > 1000) return;  // frame generation's
     halves_drawn++;
     if (!half) left = from;
     else composed += left != from;
@@ -192,6 +286,7 @@ void logf(const char* f, ...) {
   said += b, said += '\n';
 }
 void cfg_listen(const std::string& p, std::function<void(const std::string&, const std::string&)> f) { listeners.push_back({p, f}); }
+void* hook_vtable(void* obj, size_t i, void* detour) { return std::exchange((*static_cast<void***>(obj))[i], detour); }
 void hook_batch_begin() {}
 void hook_batch_end() {}
 void hypr_set_window_tag(const std::string& t) { told += "tag[" + t + "] "; }
@@ -212,11 +307,19 @@ static void with(const Settings& s) { apply(ri, block(s).data(), 5), updates(2),
 static bool both() { return worlds == 20 && composed == 10 && eyes.size() == 20 && std::fabs(eyes[0] - 0.0325) < 1e-9 && std::fabs(eyes[1] + 0.0325) < 1e-9; }
 static bool one() { return worlds == 10 && !composed && std::fabs(eyes[0]) < 1e-9; }
 
-int main() {
+static bool half(uint32_t v) {
+  const uint32_t* e = sl[v].tags[53].extent;
+  return sl[v].mode == 1 && e[1] == (v == 2) * 960u && e[2] == 960;
+}
+
+int main(int argc, char**) {
   setvbuf(stdout, nullptr, _IONBF, 0);
   image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x3c00000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
   camera();
   var<uint8_t>(0x377f29e) = 1;  // DLSS is there
+  var<int>(0x3ae46b8) = 1920, var<int>(0x3ae46bc) = 1080;
+  var<uint32_t>(0x377f250) = 1, var<uint64_t>(0x377f268) = 0x100;
+  var<decltype(&sl_set_tag)>(0x2615308) = sl_set_tag;
   const Settings r18{.hdr = 1, .aa = 2};
   auto tells = [&](const char* what) {
     if (told != what) printf("FAIL: want \"%s\", told \"%s\"\n", what, told.c_str()), fails++;
@@ -224,6 +327,20 @@ int main() {
   };
 
   th::features_register();
+  if (argc > 1) {  // the game starts with 3D, the option and its frame generation on
+    config("stereo.max_crossed", "0"), config("stereo.frame_gen", "1"), config("stereo.mode", "sbs");
+    th::features_start();
+    Settings on = r18;
+    on.dlss_fg = 1, in_world = false, apply(ri, block(on).data(), 5), told.clear(), updates(5), tells("");  // logos: its own pictures
+    CHECK(!sl[1].mode && !sl[2].set && !halves_drawn);
+    in_world = true, updates(2);  // the upscaler comes into force in the first world render
+    CHECK(worlds == 3 && composed == 1 && half(1) && half(2) && sl[1].tags[2].d3d->what[0] == 1000 + shown.what[0] && sl[2].tags[2].d3d->what[1] == 1000 + shown.what[1]);
+    tells("tag[stereo-hsbs] hsbs@3 ");
+    in_world = false, updates(3);
+    CHECK(!sl[1].mode && !sl[2].mode && sl[2].memory);
+    printf(fails ? "%d checks FAILED\n%s" : "PASSED\n", fails, said.c_str());
+    return fails != 0;
+  }
   config("stereo.mode", "off"), config("stereo.max_crossed", "0");
   th::features_start();
   apply(ri, block(r18).data(), 5), updates(10);
@@ -279,6 +396,77 @@ int main() {
   CHECK(both());
   with(r18);
   CHECK(both() && said.empty());
+
+  // Frame generation. What the present had: both eyes generated from their own pictures, each for its half...
+  using Extents = std::vector<uint32_t>;
+  auto extent = [](uint32_t view, uint32_t type) { const uint32_t* e = sl[view].tags[type].extent; return Extents(e, e + 4); };
+  const Extents halves[] = {{0, 0, 960, 1080}, {0, 960, 960, 1080}}, whole = {0, 0, 0, 0};
+  auto generated = [&] {
+    bool ok = true;
+    for (uint32_t v : {1u, 2u}) {
+      SlView& x = sl[v];
+      const int what = shown.what[v - 1];
+      ok &= x.mode == 1 && x.memory && extent(v, 53) == halves[v - 1] && extent(v, 2) == halves[v - 1] && extent(v, 0) == whole;
+      ok &= x.tags[0].d3d->what[0] == 2000 + what && x.tags[1].d3d->what[0] == 3000 + what && x.tags[2].d3d->what[v - 1] == 1000 + what;
+    }
+    return ok && shown.what[0] != shown.what[1] && sl[1].frames == sl[2].frames;
+  };
+  // ... or nothing generated for two halves, or the game's own picture with its own frame generation as without the mod.
+  auto none = [&](bool memory) { return !sl[1].mode && !sl[2].mode && sl[2].memory == memory; };
+  auto games_own = [&] {
+    const int what = shown.what[0];
+    return sl[1].mode == 1 && !sl[2].mode && !sl[2].memory && extent(1, 53) == whole && extent(1, 2) == whole && sl[1].tags[2].d3d->what[0] == 1000 + what &&
+           sl[1].tags[0].d3d->what[0] == 2000 + what && shown.what[1] == what;
+  };
+  Settings fg = r18;
+  fg.dlss_fg = 1;
+  with(fg);
+  CHECK(one() && games_own() && !sl[2].set && set_options == g_set_options);  // the option is off: nothing hooked, 3D ruled out
+  config("stereo.frame_gen", "1");
+  with(fg);
+  CHECK(both() && generated() && copies_alive == 9);  // two sets of four and the one the end draws
+  for (int i = 0; i < 5; i++) {
+    updates(1);
+    CHECK(generated());
+  }
+  fg.dlss_fg = 3, with(fg);
+  CHECK(both() && generated() && sl[2].frames == 3);
+  // A menu: no generated pictures, the memory stays; and back.
+  in_world = false, updates(1); CHECK(none(true) && shown.what[0] == shown.what[1]);
+  updates(3); CHECK(none(true));
+  in_world = true, updates(1); CHECK(generated());
+  // Another size: both sets follow. And the game's own pictures count in between.
+  copy_w = 2560, updates(1); CHECK(generated() && copies_alive == 9);
+  copy_w = 1920, updates(1); CHECK(generated());
+  // 3D off and on, then refused by another setting, with frame generation staying on.
+  config("stereo.mode", "off"), updates(1); CHECK(games_own());
+  updates(1); CHECK(games_own() && copies_alive == 5);  // the other eye's set is let go
+  config("stereo.mode", "sbs"), updates(1); CHECK(generated() && copies_alive == 9);
+  config("stereo.stage", "d"), updates(2); CHECK(games_own());
+  config("stereo.stage", "f"), updates(1); CHECK(generated());
+  config("stereo.frame_gen", "0"), updates(1); CHECK(games_own());
+  config("stereo.frame_gen", "1"), updates(1); CHECK(generated());
+  // Off in the game's settings, in the world and in a menu: the second viewport gives its memory back.
+  with(r18); CHECK(both() && none(false) && copies_alive == 5);
+  with(fg); CHECK(both() && generated());
+  in_world = false, apply(ri, block(r18).data(), 5), updates(2); CHECK(none(false));
+  in_world = true, updates(2); CHECK(none(false) && composed);
+  apply(ri, block(fg).data(), 5), updates(1); CHECK(generated());
+  // No room for the HUD-less pictures, or for the picture itself: nothing is generated for halves that aren't there.
+  make_fails = 2, updates(1); CHECK(none(true) && shown.what[0] != shown.what[1]);
+  updates(1); CHECK(generated());
+  make_fails = 1, updates(1); CHECK(none(true) && shown.what[0] == shown.what[1]);
+  updates(1); CHECK(generated());
+  // Streamline refuses one eye: neither generates, in that very present; then 3D is ruled out until the setting is made again.
+  sl_refuses = 2, said.clear(), updates(1); CHECK(none(true));
+  updates(1); CHECK(games_own() && said.find("no 3D: frame generation is on: Streamline refused it") != std::string::npos);
+  sl_refuses = 0, updates(3); CHECK(games_own());
+  config("stereo.frame_gen", "0"), config("stereo.frame_gen", "1"), updates(1); CHECK(generated());
+  // FSR's doesn't work for two eyes, option or not.
+  Settings fsr = r18;
+  fsr.fsr_fg = 1, with(fsr); CHECK(one());
+  config("stereo.frame_gen", "0"), with(r18);
+  CHECK(both() && none(false));
 
   // The lab's profiler gets every part from the hooks: with 3D both eyes, without it one world.
   for (const char* mode : {"sbs", "off"}) {

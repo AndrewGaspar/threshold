@@ -78,6 +78,12 @@ constexpr Sig kSigs[] = {
      "c5 f8 29 70 b8"},
     {rva::kApplySettings, "apply settings",
      "48 8b c4 55 53 48 8d 68 a1 48 81 ec 88 00 00 00 c5 f8 10 02 48 89 70 e8 41 8b d8 48 8d b1 d0 05 00 00"},
+    {rva::kFgTagPictures, "tag frame generation's pictures",
+     "48 89 5c 24 08 48 89 7c 24 10 55 48 8d ac 24 a0 fe ff ff 48 81 ec 60 02 00 00 83 3d ?? ?? ?? ?? 00 0f b6 fa"},
+    {rva::kFgSetOptions, "frame generation's options",
+     "48 89 5c 24 08 55 48 8d 6c 24 a9 48 81 ec f0 00 00 00 33 db 38 1d ?? ?? ?? ?? 0f 84"},
+    {rva::kFgHolderEnd, "end a texture's holder",
+     "48 89 5c 24 08 57 48 83 ec 20 48 8b 19 48 85 db 74 39 80 7b 1c 00 74 07 48 c7 03 00 00 00 00 48 8d 4b 20 e8 ?? ?? ?? ?? 90 48 8b 3b"},
 };
 
 std::string file_version() {

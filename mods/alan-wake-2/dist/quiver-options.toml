@@ -15,7 +15,7 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes", "stereo.frame_gen"]
 
 [[page]]
 id = "development"
@@ -25,7 +25,7 @@ options = ["stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interv
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. There is no 3D while ray tracing, path tracing, Ray Reconstruction or frame generation is on: turn all four off in the game's display settings, and choose DLSS as the upscaler."
+help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. There is no 3D while ray tracing, path tracing, Ray Reconstruction or frame generation is on: turn all four off in the game's display settings, and choose DLSS as the upscaler. For frame generation there is a separate option, not tested yet."
 values = [
   { value = "off", label = "Off" },
   { value = "sbs", label = "Side by side" },
@@ -110,6 +110,13 @@ apply = "live"
 type = "bool"
 label = "Swap eyes"
 help = "Cross-eyed viewing, or a display that expects the right eye on the left."
+default = false
+apply = "live"
+
+[option."stereo.frame_gen"]
+type = "bool"
+label = "Frame generation in 3D (untested)"
+help = "Lets the game's DLSS frame generation run for both eyes, with half side-by-side only. The game's own setting switches it on and chooses 2x to 4x. Off: there is no 3D while it is on. FSR's frame generation doesn't work in 3D."
 default = false
 apply = "live"
 

@@ -60,6 +60,14 @@ constexpr uintptr_t kRayRecon = 0x377f29f;       // u8: Ray Reconstruction this 
 constexpr uintptr_t kFgMode = 0x377f2c8;         // i32: 0 = the game's frame generation is off
 constexpr uintptr_t kFgWanted = 0x3b6ff40;       // i32: DLSS frame generation the settings ask for; becomes kFgMode in the frame
 constexpr uintptr_t kSlViewport = 0x377f250;     // u32: Streamline viewport id
+// Frame generation (fg.h). The game's copies: pointers to {d3d texture*, u32 width, height, ...}.
+constexpr uintptr_t kFgTagPictures = 0x205f2e0;    // (d3d texture*, u8 format): tags depth, motion and the picture without HUD, in each render
+constexpr uintptr_t kFgSetOptions = 0x2062590;     // (): reads the state and sets the options, for one viewport, in each present
+constexpr uintptr_t kFgHolderEnd = 0x11cd9f0;      // (copy**): frees the copy, leaves the pointer. Called, not hooked
+constexpr uintptr_t kSlSetTag = 0x2615308;         // import of slSetTag
+constexpr uintptr_t kSlFrameToken = 0x377f268;     // sl::FrameToken*: one per update
+constexpr uintptr_t kFgHudless = 0x377f2d8, kFgDepth = 0x377f2e8, kFgMotion = 0x377f2f0, kFgDistortion = 0x377f2f8;
+constexpr uintptr_t kFgGetState = 0x3bb31b8, kFgSendOptions = 0x3bb31d0;  // Streamline's functions, once the game has asked for them
 constexpr uintptr_t kAaMode = 0x38a6fa8;         // i32: 0 off, 2 DLSS, 3 FSR, 4 no jitter
 constexpr uintptr_t kRenderW = 0x3ae46a0, kRenderH = 0x3ae46a4;  // i32
 constexpr uintptr_t kOutputW = 0x3ae46b8, kOutputH = 0x3ae46bc;  // i32

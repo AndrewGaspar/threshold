@@ -29,6 +29,7 @@
 #include "core/quiver.h"
 #include "effects.h"
 #include "engine.h"
+#include "fg.h"
 #include "framegen.h"
 #include "pair.h"
 #include "picture_engine.h"
@@ -193,7 +194,7 @@ PairEngine pair_engine(void* ri) {
 // stays in 3D. Until then, and once 3D is off or refused, the picture is the game's own: Quiver and the window tag are
 // told "mono", and a display that isn't told would show two flat halves.
 void decide_pack(void* ri) {
-  g_pack = g_wide || (pair_wanted() && g_stage >= 'e' && !framegen_on(ri));
+  g_pack = g_wide || (pair_wanted() && g_stage >= 'e' && (!framegen_on(ri) || fg_refusal(ri, g_stage).empty()));
   if (g_on && (!g_pack || !refusal(ri, g_stage).empty())) g_on = false;
   if (!g_pack) return;
   std::string why = picture_refusal(ri);
@@ -239,6 +240,7 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
     ULONGLONG t = GetTickCount64();
     trace_enter('W');
     {
+      const FgEye fg(g_pack ? eye : 0, g_pack ? kShown : 0);
       ProfPart part(call ? Part::second : Part::first);
       o_world(ri, const_cast<void*>(v), light, capture);
     }
@@ -343,7 +345,9 @@ uint64_t end_hook(void* ri) {
     packed = g_picture.compose(picture_engine(ri, g_layout), g_layout);
     if (packed && g_wide) picture_wide_end(true);
   }
+  fg_end_begin(picture_engine(ri, g_layout), packed);
   uint64_t r = o_end(ri);
+  fg_end_done(picture_engine(ri, g_layout));
   flares_call(0);
   if (g_pack) {
     picture_wide_end(false);
@@ -404,6 +408,7 @@ void extra(std::vector<std::string>& kv) {
   }
   if (pair_wanted() && g_stage >= 'c') kv.push_back("closeup=" + closeup_status());
   if (uint32_t n = framegen_refused()) add("frame generation=kept off %u times", n);
+  if (std::string f = fg_status(); !f.empty()) kv.push_back("fg=" + f);
   if (pair_wanted() && g_stage >= 'f') kv.push_back("effects=" + effects_status());
   if (g_wide || (pair_wanted() && g_stage >= 'e')) {
     std::string why;
@@ -474,6 +479,7 @@ void prepare_pair() {
 }
 
 void pair_config(const std::string& id, const std::string& v) {
+  fg_config(id, v);
   if (id == "stereo.mode") {
     g_longest[0] = g_longest[1] = 0;
     std::lock_guard lk(g_mu);
@@ -493,7 +499,7 @@ void hook_if_wanted() {
   if (pair_wanted()) {
     prepare_pair();
     if (g_stage >= 'c') closeup_prepare();
-    if (g_stage >= 'e') picture_prepare();
+    if (g_stage >= 'e') picture_prepare(), fg_prepare();
     if (g_stage >= 'f' && !effects_prepare()) TH_LOG("stereo: distortion, glow and particles stay in one eye");
     if (g_stage >= 'f' && !flares_prepare()) TH_LOG("stereo: the lens flares stay in one eye");
     if (g_stage >= 'f' && !videos_prepare()) TH_LOG("stereo: videos in the world may play too fast");
