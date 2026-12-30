@@ -1524,8 +1524,9 @@ int main(int argc, char** argv) {
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }
-  if (how == "rays") {  // the scene for the rays: once per update, and only when a development switch lets both eyes trace
-    const std::string on = "[stereo]\nmode = sbs\nseparation = 50\n", off = "[stereo]\nmode = off\n", key = "[debug]\nrays3d = ";
+  if (how == "rays" || how == "rays-start") {  // the scene for the rays: once per update, and only when the option lets both eyes trace
+    const std::string on = "[stereo]\nmode = sbs\nseparation = 50\n", off = "[stereo]\nmode = off\nray_tracing = 1\n";
+    const std::string allowed = on + "ray_tracing = 1\n", not_allowed = on + "ray_tracing = 0\n", ways_out = "turn on \"Ray tracing in both eyes\" in the mod's options";
     uint8_t &rt = at<uint8_t>(0x61190f3), &pt = at<uint8_t>(0x6119109), &rr = at<uint8_t>(0x5cd49f7);
     auto begin_bytes = [] { return base[0x3040040] == 0x48 && base[0x30411a0] == 0x48 && base[0x3042820] == 0x48; };
     auto run = [&](int n) {
@@ -1536,12 +1537,40 @@ int main(int argc, char** argv) {
       for (int i = 0; i < n; i++) frame(w);
       return ray_begins == n && ray_updates == n && ray_scene.count() == from + n && !ray_faults && !ray_traced_old;
     };
+    if (how == "rays-start") {  // everything on in the game and in the mod before the first picture, as a player leaves it
+      auto u32 = [](size_t at) -> uint32_t& { return *reinterpret_cast<uint32_t*>(self_obj + at); };
+      u32(0x654) = W, u32(0x658) = H, u32(0x65c) = W, u32(0x660) = H, u32(0x664) = 1280, u32(0x668) = 720;
+      rt = pt = rr = 1;
+      const std::string all = allowed + "half_width = 1\n";
+      write_ini(all.c_str());
+      CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+      Sleep(1500);
+      const Opt menu = make_options(false, true);
+      for (int i = 0; i < 5; i++) frame(menu);
+      CHECK(calls.size() == 5);
+      frame(make_options(true, true)), frame(make_options(true, true));  // the first world picture; half width comes after a pair's present
+      CHECK(run(10) && calls.size() == 20 && halves(18, 19) && calls[18].out[0] == uint32_t(W) / 2 && calls[19].out[0] == uint32_t(W) / 2);
+      for (int i = 0; i < 4; i++) {  // the player changes the game's settings with 3D on
+        pt = rr = i % 2;
+        CHECK(run(4) && calls.size() == 8);
+      }
+      write_ini((allowed + "half_width = 0\n").c_str()), Sleep(600), frame(make_options(true, true));
+      CHECK(run(6) && calls.size() == 12 && calls[11].out[0] == uint32_t(W));
+      write_ini((not_allowed + "half_width = 1\n").c_str()), Sleep(600), frame(make_options(true, true));
+      CHECK(run(6) && calls.size() == 6 && calls[5].out[0] == uint32_t(W) && screen.size() == 1);  // refused: flat and whole
+      write_ini(all.c_str()), Sleep(600), frame(make_options(true, true)), frame(make_options(true, true));
+      CHECK(run(6) && calls.size() == 12 && calls[11].out[0] == uint32_t(W) / 2 && !ui_faults);
+      if (getenv("SHOW")) puts(read_log().c_str());
+      puts(fails ? "FAILED" : "PASSED");
+      return fails != 0;
+    }
     rt = 1;
     write_ini(on.c_str());
     CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
     Sleep(1500);
     CHECK(run(8) && calls.size() == 8 && begin_bytes());  // refused, and none of it touched
-    write_ini((on + key + "rt\n").c_str()), Sleep(600);
+    CHECK(count_of(read_log(), ("ray tracing is on in the game's display settings: for 3D, " + ways_out).c_str()) == 1);
+    write_ini(allowed.c_str()), Sleep(600);
     CHECK(run(12) && calls.size() == 24 && !begin_bytes() && halves(22, 23));
     CHECK(fabs(calls[22].x - 99.95) < 1e-9 && fabs(calls[23].x - 100.05) < 1e-9);
     // Each eye finds what it drew itself. When the engine drops its histories, the other eye's go too.
@@ -1559,25 +1588,21 @@ int main(int argc, char** argv) {
     CHECK(run(4) && own(2) && pool_used == 18);
     at<uint8_t>(0x61190ff) = 1;  // NRD has one history for both
     CHECK(run(4) && calls.size() == 4);
+    CHECK(count_of(read_log(), "Turn on Ray Reconstruction") == 1);
     at<uint8_t>(0x61190ff) = 0;
-    pt = 1;
-    CHECK(run(8) && calls.size() == 8);  // each on its own word
-    write_ini((on + key + "pt\n").c_str()), Sleep(600);
+    pt = rr = 1;
     CHECK(run(8) && calls.size() == 16);
-    rr = 1;
-    CHECK(run(8) && calls.size() == 8);
-    write_ini((on + key + "pt,rr\n").c_str()), Sleep(600);
+    write_ini(not_allowed.c_str()), Sleep(600);
+    CHECK(run(8) && calls.size() == 8 && count_of(read_log(), "no 3D: path tracing with Ray Reconstruction is on") == 1);
+    write_ini(allowed.c_str()), Sleep(600);
     CHECK(run(8) && calls.size() == 16);
-    write_ini((on + key + "pt,all\n").c_str()), Sleep(600);
-    CHECK(run(8) && calls.size() == 8 && count_of(read_log(), "isn't known (rt, pt, rr)") == 1);
     pt = rr = 0;
-    write_ini((on + key + "rt\n").c_str()), Sleep(600);
     for (int i = 0; i < 6; i++) {  // rays off and on in a running pair
       rt = i % 2;
       CHECK(run(3) == bool(i % 2) && calls.size() == 6);
     }
-    write_ini((on + key + "\n").c_str()), Sleep(600);  // emptied: a line that is taken out isn't noticed
-    rt = 0, frame(make_options(true, true)), rt = 1;  // the switch is gone: so are the second set's textures
+    write_ini(not_allowed.c_str()), Sleep(600);
+    rt = 0, frame(make_options(true, true)), rt = 1;  // the option is off: gone are the second set's textures
     CHECK(pool_used == 9);
     write_ini(off.c_str()), Sleep(600);
     CHECK(run(8) && calls.size() == 8);
@@ -1609,7 +1634,8 @@ int main(int argc, char** argv) {
     Sleep(1500);
     frame(w), frame(w);
     CHECK(touched() == 0 && calls.size() == 2 && screen.size() == 1 && sl[1].mode == 1 && !sl.count(2));  // by default: none of it
-    const char* const all = "mode = sbs\nframe_gen = 1\nhalf_width = 1\n";
+    const char* const all = "mode = sbs\nray_tracing = 1\nframe_gen = 1\nhalf_width = 1\n";
+    const char* const none = "mode = sbs\nray_tracing = 0\nframe_gen = 1\nhalf_width = 1\n";
     // n updates: the scene for the rays once in each, traced by both eyes.
     auto run = [&](int n) {
       calls.clear(), ray_begins = ray_updates = ray_faults = 0, ray_traced_old = false;
@@ -1631,10 +1657,10 @@ int main(int argc, char** argv) {
       }
       return ok;
     };
-    ini(all, "");  // rays aren't allowed: refused, at full width, with the game's own frame generation
+    ini(none, "");  // rays aren't allowed: refused, at full width, with the game's own frame generation
     calls.clear(), frame(w), frame(w);
     CHECK(calls.size() == 2 && screen.size() == 1 && calls[1].out[0] == uint32_t(W) && sl[1].mode == 1 && sl[1].part[2] == 0 && sl[2].mode == 0);
-    ini(all, "rays3d = pt,rr\n");
+    ini(all, "");
     CHECK(touched() == int(std::size(kOurs)));
     frame(w), frame(w);  // the first pair is at full width, the second has the new size
     CHECK(run(8) && calls.size() == 16 && eyes(1) && calls[15].out[0] == W / 2 && calls[15].in[0] == 640 && !ui_faults);
@@ -1645,24 +1671,24 @@ int main(int argc, char** argv) {
     CHECK(halves(calls.size() - 1, calls.size() - 1) && sl[1].mode == 0 && sl[2].mode == 0 && calls.back().out[0] == W / 2 && textures_made == made);
     CHECK(run(3) && eyes(1) && textures_made == made);
     for (int i = 0; i < 3; i++) {  // half width off and on with everything else running
-      ini("mode = sbs\nframe_gen = 1\nhalf_width = 0\n", "rays3d = pt,rr\n");
+      ini("mode = sbs\nray_tracing = 1\nframe_gen = 1\nhalf_width = 0\n", "");
       CHECK(run(1) && eyes(1));  // this one still in the old size: the switch comes after its present
       CHECK(run(3) && eyes(1, true) && calls.back().out[0] == uint32_t(W));
-      ini(all, "rays3d = pt,rr\n");
+      ini(all, "");
       CHECK(run(1) && eyes(1, true) && run(3) && eyes(1) && !ui_faults);
     }
-    ini("mode = off\nframe_gen = 1\nhalf_width = 1\n", "rays3d = pt,rr\n");
+    ini("mode = off\nray_tracing = 1\nframe_gen = 1\nhalf_width = 1\n", "");
     frame(w), calls.clear(), frame(w);
     CHECK(calls.size() == 1 && screen.size() == 1 && calls[0].out[0] == uint32_t(W) && sl[1].mode == 1 && sl[1].part[2] == 0 && sl[2].mode == 0 && sl[2].flags == 0);
     CHECK(sl[1].pictures[0]->w == uint32_t(W));
-    ini(all, "rays3d = pt,rr\n");
+    ini(all, "");
     frame(w), frame(w);
     CHECK(run(4) && eyes(1));
     // As lab/fg-pt switches it: the game's settings live, from the ones at launch, with half width on.
-    ini(all, "rays3d = pt,rr\nrenderer = fg0,render960x540\n");
+    ini(all, "renderer = fg0,render960x540\n");
     frame(w), frame(w), frame(w);
     CHECK(run(4) && calls.size() == 8 && halves(6, 7) && sl[1].tagged != at<const void*>(0x5cd49e0) && calls[7].out[0] == W / 2 && calls[7].in[0] == 480);
-    ini(all, "rays3d = pt,rr\nrenderer = fg1,render960x540\n");
+    ini(all, "renderer = fg1,render960x540\n");
     frame(w), frame(w), frame(w);
     CHECK(run(4) && eyes(1) && calls[7].in[0] == 480 && calls[7].in[1] == 540);
     sl_refuses = 2;  // Streamline takes one viewport only: the game's own picture at full width, rays and all

@@ -65,7 +65,7 @@ if sys.argv[5]:  # path tracing: one scene build per pair, traced by both eyes, 
     done, skipped, alone = [y - x for x, y in zip(a["rays"]["done"], r["done"])], [y - x for x, y in zip(a["rays"]["skipped"], r["skipped"])], r["second_alone"] - a["rays"]["second_alone"]
     print(f"  rays: scene steps done {done}, left out for the second eye {skipped}, by the second eye alone {alone}; half width {'on' if h['on'] else 'off'}")
     if want not in ("menu", "own"):
-        if not (r["hooked"] and r["pt"] and r["rr"]): bad.append("path tracing isn't allowed for both eyes")
+        if not (r["hooked"] and r["allowed"]): bad.append("path tracing isn't allowed for both eyes")
         if any(abs(x - pairs) > 3 or abs(x - y) > 2 for x, y in zip(done, skipped)): bad.append(f"not one scene build for each of {pairs} pairs")
         if alone: bad.append("the second eye built the scene")
         if h["on"] != h["wanted"]: bad.append("the eyes aren't at the width asked for")

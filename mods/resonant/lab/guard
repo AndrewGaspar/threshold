@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs on rayblaster itself, so that a lost connection doesn't matter: takes the instance down and stays gone.
   guard INSTANCE MINUTES     (session watch starts it; its files are in ~/.cache/aberrant-guard)
+  guard INSTANCE @EPOCH      until that moment instead
 Ends the run at the first: an Xid or NVRM line, a game of the person's, a present that hangs (the mod's stall report),
 the game gone, no answer to whether the person plays (three times running), or MINUTES since the start.
 Writes why into ABORT; every later step of `session` then refuses. After a line of the kernel's it also leaves CARD-FAULT (nothing here removes
@@ -10,7 +11,8 @@ processes in its own instance's container, and never the driver, the session or 
 parents (a test of another agent's looks the same to the GPU). WHO stays on rayblaster; sign-in arguments are masked."""
 import glob, json, os, re, signal, subprocess, sys, threading, time
 
-inst, minutes = sys.argv[1], float(sys.argv[2])
+inst = sys.argv[1]
+minutes = (float(sys.argv[2][1:]) - time.time()) / 60 if sys.argv[2][:1] == "@" else float(sys.argv[2])
 home = os.path.expanduser("~")
 os.environ["PATH"] = f"{home}/.local/bin:{home}/.cargo/bin:" + os.environ["PATH"]
 os.environ["QUIVER_SOURCE"], os.environ["QUIVER_LAB_OWNER"] = "agent:aberrant", "claude:aberrant"
@@ -167,7 +169,7 @@ def newest():
 
 threading.Thread(target=follow, daemon=True).start()
 old, blind, seen = newest(), 0, False
-say(f"watching {inst} for {minutes:g} minutes")
+say(f"watching {inst} for {minutes:.4g} minutes")
 n = 0
 while True:
     k = out("journalctl", "-k", "--since", since, "--no-pager", "-o", "short-iso")
@@ -209,6 +211,6 @@ while True:
                     how = run.get("exit") or {}
                     down(f"the game is gone: {how.get('how')} {how.get('detail') or ''}")
     if time.time() - start > minutes * 60:
-        down(f"{minutes:g} minutes are over")
+        down(f"{minutes:.4g} minutes are over")
     n += 1
     time.sleep(2)

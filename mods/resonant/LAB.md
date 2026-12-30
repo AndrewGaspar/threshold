@@ -296,11 +296,52 @@ ended it at 16:56:53, when the person started a game: the instance was down 5 s 
 round of 4x (Performance and Quality), and the whole third group (reflections only, all ray tracing without path tracing, path tracing 1 and 2, no ray tracing at Quality). `quiver lab
 bench` writes no `bench.json` when it is cut short; the frame counts are in `aberrant.log` ("rendered", "presented").
 
+## Twenty minutes of play with path tracing, before 0.3.0 goes to the person: the plan (waits for the coordinator's word)
+
+The exact package, 3840x2160 HDR, path tracing 3 with Ray Reconstruction, DLSS Performance, half width per eye, no frame generation: what the person will play. Two launches, 45 minutes in
+all. `P=mods/resonant/lab/longrun`, `MOD=` the frozen mod folder for every command. `LONG=1 lab/rehearse` runs it against stand-ins, with a fault, a missing guard, the end time and a made-up Xid.
+
+**What runs on rayblaster by itself:** the guard with its end time (started before the game, after the upload), the launch, a monitor (every 3 s; at a fault it turns 3D and rays off
+and leaves `BAD`; without a guard it takes the instance down), and the parts. A lost connection stops nothing but menus: those need a look at a picture and a key from here.
+
+| Minute | What | Commands |
+|---|---|---|
+| before | upload, checked there; no game | `$P put` |
+| 0 | start as the person does: the package's own file (3D off), path tracing on in the game. A `cmp` of what the game runs with the package | `END='45 minutes' $P launch` |
+| 2 | into the save, a look before each key | `$P shot a`, `$P key Return` … |
+| 3 | without the option: flat, whole, and the message; then both options and 3D on, a minute of standing; eight stills for the grain question | `$P do first stills`, `$P follow` |
+| 5 | walking and turning; attacks, dodges, abilities | `$P do walk:240 turn:60 fight:60` |
+| 11 | a level load, to the place nearest to a fight or the open (an older entry of Load Game; look what there is) | `$P part load`, keys, `$P do open:180 fight:120` |
+| 17 | a new game: its opening has a scene of some minutes, with talk and close-ups, then play. Stop at any legal prompt | `$P part load`, keys, `$P do scene:300 walk:60` |
+| 24 | what a player changes with 3D on: the mod's options; path tracing off and on, DLSS sizes | `$P do options switch` |
+| 26 | the place with the fewest pairs a second so far (`samples.jsonl`): frame rates under the GPU lock | `$P do heavy` |
+| 30 | end of the first launch; are there 20 minutes of path tracing? else `do walk` until there are | `$P down`, `$P fetch one` |
+| 33 | **everything on from the first picture**, as it is the next day, and film grain off; the same save | `END='12 minutes' $P launch on`, keys, `$P do stand:60 stills walk:60` |
+| 40 | the end | `$P down`, `$P fetch two`; `pictures.py noise` on the stills of both |
+
+**It passes if**, in both launches: no `Xid` or `NVRM` line; 3D never stops or is refused; `second_alone` 0 and one scene build per pair; no picture more than a second late outside loads and
+changes of settings; memory under 29000 MiB and not growing from start to end of the first launch by more than a level explains; 20 minutes of path tracing in the first one; and the pictures,
+looked at: both halves whole, faces and hair the same in both, no trails in one eye only. The report prints the numbers and which parts are missing. A part without its content (no enemy, no open place in these
+saves) counts as **not covered**, whatever the table says.
+
+**Film grain:** if the noise fixed to the screen (`noise`: "AT SCREEN DEPTH") is gone in launch two, it was the grain: a matter of taste. If it stays, it is ours to explain.
+
+**Any fault:** `$P flat` or `$P down`, logs, tell the coordinator; no second launch after an Xid.
+
+### Putting 0.3.0 into the person's profile (only with their word)
+
+| Where | What | Can the profile preset it? |
+|---|---|---|
+| mod options | `stereo.ray_tracing` on, `stereo.half_width` on | yes. `stereo.mode` stays as they have it |
+| game, display settings | resolution 3840x2160 (theirs is 5120x1440 now, another display), DLSS Performance (theirs is Quality), **frame generation off (theirs is on)** | yes: the profile has its own copy of the game's settings folder, `renderer.ini` there (`m_iOutputResolution*`, `m_iRenderResolution*`, `m_eDLSSFGMode` 0). Untested by the lab in a real profile; the same four values are what the lab writes |
+| the same | path tracing 3, Ray Reconstruction, HDR | already so |
+| Quiver | *Play on*: the 3D display | theirs |
+
 ## Path tracing in both eyes: one launch (waits for a word of its own)
 
 The goal: path tracing with Ray Reconstruction in both eyes, half width per eye, DLSS Performance. **Rays in both eyes hung the card in Control**; the person knows
 that a hang can freeze the desktop, need a reboot and cost unsaved work, and has allowed these tests (2026-12-29). Each launch still waits for the coordinator's
-word. Prepared: one scene build per update and histories per eye (`rays.cpp`, raytracing.md sections 2 and 3), half width (`half.cpp`); neither has run in the game.
+word. (Since 0.3.0 the switch is the option `stereo.ray_tracing`, for all three kinds of rays; the script follows.) Prepared: one scene build per update and histories per eye (`rays.cpp`, raytracing.md sections 2 and 3), half width (`half.cpp`). **Run once: next section.**
 
 `P=mods/resonant/lab/rays3d MOD=(a build with src/half.cpp)`; 3840x2160 HDR, no frame generation, everything after the launch changed live (one eye: every such
 change went through in r15). `RAYS3D=1 lab/rehearse` runs all of it against stand-ins.
@@ -333,6 +374,25 @@ change went through in r15). `RAYS3D=1 lab/rehearse` runs all of it against stan
 `MINUTES=$(( ($(date -d 19:53 +%s) - $(date +%s)) / 60 ))`, so that the guard ends it in time by itself.
 
 To end it at once: `$P flat` (3D and rays off), or `$P down`.
+
+## Path tracing in both eyes: the first run (r16, 2026-12-29, 19:12 to 19:51): clean
+
+`mod-df30ae5` (dxgi.dll 5bbc03df5dd5), 3840x2160 HDR, half width per eye, DLSS Performance. **0 Xid or `NVRM` lines, 3D never stopped, no update without a pair, `second_alone` 0.** [M]
+
+| Step | Result |
+|---|---|
+| half width, no rays | 114 pairs a second, 79 at full width; HUD whole in both halves |
+| reflections, 30 s; the same place loaded again; 30 s | 88 pairs a second at most; clean |
+| all ray tracing with Ray Reconstruction, 30 s; **another place loaded**; 30 s | 63, there 50; clean |
+| path tracing with Ray Reconstruction, 60 s; another place loaded; 30 s | 69 and 67; clean |
+| `look` | after a turn both eyes calm down alike (2.19 and 2.20 s); flicker 0.367 % and 0.365 %; no ghost seen in either eye |
+| `perf` | 84.5 / 65.5 / 49.7 pairs a second at Ultra Performance / Performance / Quality (raytracing.md section 6) |
+| `hold 2` with some walking and turning | clean; memory 14.1 to 14.5 GB, 81 degrees |
+
+- Path tracing was on in both eyes for 16 minutes in all, mostly standing still. **Not covered:** ten minutes of play, a fight, a cutscene, an open place, full width with rays, frame generation.
+- **"AT SCREEN DEPTH"** from `noise` isn't path tracing: three pictures of the same place without rays have the same kind of noise fixed to the screen, and more of it (0.59 % against 0.23 % of fine
+  change, a part of it alike in both eyes). Film grain is on in these settings and would do that; not tried with it off.
+- The connection was lost for minutes at a time; the guard on rayblaster didn't need it. The upload of the build alone took three minutes: arm the guard's end after it (`session watch`).
 
 ## What rays cost one eye: the plan (one launch, about 25 minutes, waits for the GO)
 
@@ -716,14 +776,14 @@ What comes next is step 4, above.
 
 ## Path tracing in 3D with half width and 2x: the plan (waits for a word of its own)
 
-**Not run.** Three things together: rays for both eyes, half width, frame generation per eye. Only after each has passed on its own: the first two (above),
-then `lab/fg run` (next section). Nobody plays, no other lab instance is up, no other session uses the card: `launch` asks `rays3d clear` and refuses otherwise.
+**Not run.** Three things together: rays for both eyes, half width, frame generation per eye. Only after each has passed on its own: the first two have (r16,
+above), `lab/fg run` (next section) is still to do. Before 0.3.0: build `step3-fgpt-23e324c` with the scripts of c39b4c6 (its switch was `rays3d`). Nobody plays, no other lab instance is up, no other session uses the card: `launch` asks `rays3d clear` and refuses otherwise.
 It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`aberrant-fg-pt`) with the same guard (`lab/guard`): the first `Xid` or
 `NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
 
 ```sh
 PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED, 7 minutes
-export MOD=~/.cache/threshold/step3-fgpt-23e324c   # the build that passed the stand-in tests (dxgi.dll 7c9af7ad8005), read-only
+export MOD=~/.cache/threshold/step3-fgpt-8dc7e0a   # Aberrant 0.3.0 itself, the same file (dxgi.dll 8519b2b82efd), read-only
 mods/resonant/lab/fg-pt pre                # reads only; `launch` wants 22 GB of graphics memory free
 mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world, a look before each key
 mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 5 minutes
@@ -741,8 +801,8 @@ mods/resonant/lab/fg-pt down
 | switch | the size changes while pictures are generated | six times without a fault; memory doesn't grow from round to round |
 | menu, twod, stand | menus, 3D off and on, a minute | as for `lab/fg`, with the rays' counts still right |
 
-1920x1080 SDR first; if all of it is fine, `SIZE=3840x2160 HDR=1` as the person plays. By raytracing.md section 6 that would be 52 to 55 pairs, 103 to 109
-pictures a second (an estimate). By eye: is the HUD clean in generated pictures (it should be now, as wide as its half), noise, ghosts in one eye.
+1920x1080 SDR first; if all of it is fine, `SIZE=3840x2160 HDR=1` as the person plays. Without generated pictures that gave 65.5 pairs a second (r16,
+measured); with 2x about 55 pairs, 110 pictures (an estimate: one eye's 2.8 ms for 2x at full output, for two halves). By eye: is the HUD clean in generated pictures (it should be now, as wide as its half), noise, ghosts in one eye.
 If turning is "too fast to follow", `PAN_STEP=2`.
 
 ## Frame generation in 3D: plan of the first run

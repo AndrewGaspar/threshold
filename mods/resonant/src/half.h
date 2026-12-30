@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-// Half width per eye (stereo.half_width, off by default; not run in the game yet). In half side-by-side each eye's picture is
+// Half width per eye (stereo.half_width, off by default). In half side-by-side each eye's picture is
 // drawn at the full width and squeezed into half of the screen. With this it is made at half the width in the first place: the
 // engine's output and render sizes are halved, the back buffer isn't, and `end` draws each picture 1:1 into its half. The 3D
 // view needs nothing else, the engine takes its shape from the game's camera. Two things take it from the output's size:

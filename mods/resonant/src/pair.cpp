@@ -210,12 +210,16 @@ std::string refusal(const Frame& f, bool* refused) {
     std::lock_guard lk(g_why_mu);
     if (!g_trip.empty()) return g_trip;
   }
-  const RaysAllowed may = rays_allowed();
-  if (global<uint8_t>(kPathTracing) && !may.pt) return "path tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
-  if (global<uint8_t>(kRayTracing) && !may.rt) return "ray tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
-  if (global<uint8_t>(kSlFlags + 7) && !may.rr) return "Ray Reconstruction is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  const bool pt = global<uint8_t>(kPathTracing), rt = global<uint8_t>(kRayTracing), rr = global<uint8_t>(kSlFlags + 7);
+  if ((pt || rt || rr) && !rays_allowed()) {
+    std::string what = pt ? "path tracing" : rt ? "ray tracing" : "";
+    if (rr) what += what.empty() ? "Ray Reconstruction" : " with Ray Reconstruction";
+    what += " is on in the game's display settings: ";
+    return what + (rays_wanted() ? "the mod can't draw it for both eyes in this session (the lines before say why). For 3D, turn it off there"
+                                 : "for 3D, turn on \"Ray tracing in both eyes\" in the mod's options (ray_tracing = 1 in aberrant.ini), or turn it off there");
+  }
   // One instance for the whole engine (raytracing.md section 4).
-  if (global<uint8_t>(kNrd) && global<uint8_t>(kRayTracing)) return "the NRD denoiser is on: 3D doesn't work with it, use Ray Reconstruction or the other denoiser";
+  if (global<uint8_t>(kNrd) && rt) return "ray tracing uses the NRD denoiser: 3D doesn't work with that. Turn on Ray Reconstruction in the game's display settings";
   if (g_frame_gen)
     return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings" +
            (g_fg_reason.empty() ? "" : " (" + g_fg_reason + ")");
@@ -597,7 +601,6 @@ void pair_presented() {
 void pair_register() {
   effects_register();
   probe_register();
-  rays_register();
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
     if (id == "stereo.stage") {
       bool ok = v.size() == 1 && (v[0] == '0' || (v[0] >= 'a' && v[0] <= kLastStage));

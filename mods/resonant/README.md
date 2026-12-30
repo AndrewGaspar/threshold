@@ -1,14 +1,21 @@
 # Aberrant: stereoscopic 3D for CONTROL Resonant
 
-First test version (0.2.1), for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
+Test version 0.3.0, for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
 
 ## Before the first start
 
 In the game's display settings:
 
-- **DLSS on** as the upscaler, any quality. With FSR the picture is noisy in 3D.
-- **Off:** path tracing, ray tracing, Ray Reconstruction, frame generation. With any of them on you get the normal flat picture over the whole screen, and `aberrant.log` says which one it was.
-- **HDR** can stay on: in the lab it passed with 3D at 3840x2160 (a short run in a test setup, not on a real desktop). Turning it off isn't known to prevent the hang described next; start without it once if you want to be cautious.
+| Setting | For 3D |
+|---|---|
+| Resolution | the 3D display's own, such as 3840x2160: a rescaled picture spoils the two halves. Ultrawide sizes haven't been tried |
+| Upscaler | **DLSS**, any quality. With FSR the picture is noisy in 3D |
+| Frame generation | **off**, whichever kind |
+| Ray tracing, path tracing | off, or as you like with the mod's option *Ray tracing in both eyes* (next section) |
+| Ray Reconstruction | off without ray tracing, **on** with it |
+| HDR | can stay on: it passed in the lab at 3840x2160, not yet on a real desktop. Turning it off isn't known to prevent the hang described below; start without it once if you want to be cautious |
+
+If one of them stands in the way, you get the normal flat picture over the whole screen, and `aberrant.log` says which one and what to change.
 
 Depth of field, motion blur, film grain, lens distortion and vignette can stay as you like them.
 
@@ -21,6 +28,18 @@ hyprctl dispatch 'hl.dsp.window.tag({ tag = "+stereo-hsbs", window = "class:stea
 ```
 
 The same with `-stereo-hsbs` takes the tag off again. Do that when you turn 3D off, or the flat picture is treated as two halves.
+
+## Path tracing in 3D
+
+New in 0.3.0, and only tried on an RTX 5090 in the lab. Save your work elsewhere before the first time: it asks a lot more of the graphics card than 3D alone.
+
+1. On the mod's Options page turn on **Ray tracing in both eyes** and **Half width per eye**.
+2. In the game: path tracing on, Ray Reconstruction on, frame generation off, DLSS on **Performance**.
+3. Turn on 3D once you are in the game and the flat picture looks right.
+
+Measured in one corridor at 3840x2160 with HDR and half width per eye, in frames per second: DLSS Ultra Performance 84, **Performance 65**, Quality 50. Other places will differ. Ray tracing without path tracing was no faster there (50 to 63 with everything on and Ray Reconstruction).
+
+Without Ray Reconstruction the game may clean up ray tracing with a method (NRD) that 3D can't use; `aberrant.log` says so then.
 
 ## The first start: the game can hang the graphics card, with or without this mod
 
@@ -37,6 +56,8 @@ On at least one Linux desktop (Hyprland, NVIDIA) the game has hung the graphics 
 | Option | Default | |
 |---|---|---|
 | 3D mode | Off | Side by side = 3D |
+| Ray tracing in both eyes | Off | Off: no 3D while ray tracing, path tracing or Ray Reconstruction is on in the game. It doesn't change the game's settings |
+| Half width per eye | Off | Each eye is drawn at the width the display shows of it: about 1.4 times the frame rate in one test, a little less fine. Nothing changes with full side-by-side |
 | Output | Half side-by-side | Full is twice as wide, untested and not for X11; read at launch |
 | Eye separation | 32.5 mm | Per eye. Less = flatter and easier on the eyes |
 | Screen distance | 4 m | Nearer things come out of the screen, farther ones lie behind it |
@@ -47,12 +68,12 @@ The Development page is for testing; leave it as it is.
 
 ## Known limits
 
-- About half the frame rate of 2D. Measured in one corridor on an RTX 5090 at 3840x2160 (half side-by-side, DLSS Quality, no ray tracing): 113 frames per second in 2D, 57 in 3D.
-- No 3D with ray tracing, path tracing, Ray Reconstruction or frame generation.
+- About half the frame rate of 2D. Measured in one corridor on an RTX 5090 at 3840x2160 (half side-by-side, DLSS Quality, no ray tracing): 113 frames per second in 2D, 57 in 3D. *Half width per eye* wins a good part of that back.
+- No 3D with frame generation.
 - Tried at 1920x1080, 1280x720 and, briefly, 3840x2160; not on an ultrawide screen.
 - When a scene cuts to an extreme close-up, there can be too much depth for about a third of a second before the limit catches up.
 - Some effects may play too fast.
-- Conversations, videos in the world and long fights in 3D haven't been checked.
+- Conversations, videos in the world and long fights in 3D haven't been checked, least of all with path tracing.
 - Saves are the game's own; the mod doesn't touch them.
 
 `aberrant.log` in the game's folder says why there is no 3D, if there isn't.

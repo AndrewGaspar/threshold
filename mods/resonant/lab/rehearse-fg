@@ -81,8 +81,8 @@ elif a[0] == "call" and a[2] == "renderer":
     r = re.findall(r"render(\d+x\d+)", conf("renderer")) or ["1280x720"]
     print(json.dumps({"state": "ray tracing 1, path tracing %d, ray reconstruction 1, frame generation 0, render %s, output 1920x1080" % (fault != "no-pt", r[0])}))
 elif a[0] == "call":
-    text = open(ini).read(); half = "half_width = 1" in text; pt = "rays3d = pt,rr" in text
-    extra = {"rays": {"hooked": pt, "pt": pt, "rr": pt, "done": [s["rays"]] * 3, "skipped": [0 if fault == "twice" else s["rays"]] * 3, "second_alone": s["alone"]},
+    text = open(ini).read(); half = "half_width = 1" in text; pt = "ray_tracing = 1" in text
+    extra = {"rays": {"hooked": pt, "allowed": pt, "done": [s["rays"]] * 3, "skipped": [0 if fault == "twice" else s["rays"]] * 3, "second_alone": s["alone"]},
              "half": {"wanted": half, "on": half and fault != "full-width", "missed": s["missed"]}}
     st = [0, 2 if fault == "status" else 0]; two = conf("mode") == "sbs"
     print(json.dumps({"pair": {**extra, "pairs": s["pairs"], "stopped": False, "why": "", "probe": {"record": {"left": 0, "done": s["done"]}}, "fg": {
@@ -107,7 +107,7 @@ if [[ $rays ]]; then
   [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
   want 1 flat  # no guard
   SHOW=8 want 0 launch
-  is "$(sed -n 's/^\(frame_gen\|half_width\|mode\|pictures\|rays3d\) = //p' "$inst/install/aberrant.ini" | tr '\n' ' ')" "off 1 0 pt,rr 1 " "3D is off at launch, the switches for later are there"
+  is "$(sed -n 's/^\(frame_gen\|half_width\|mode\|pictures\|ray_tracing\) = //p' "$inst/install/aberrant.ini" | tr '\n' ' ')" "off 1 1 0 1 " "3D is off at launch, the switches for later are there"
   is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 True 3 0" "path tracing and RR on, FG and HDR off at launch"
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
   [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }

@@ -5,7 +5,7 @@
 # (AMD or Intel) GPU, so that nothing runs on the one the lab uses. Skipped without either.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../.." && pwd)
-dll=$root/build/resonant/mod/dxgi.dll
+dll=${DLL:-$root/build/resonant/mod/dxgi.dll}
 [[ -f $dll ]] || { echo "build first: scripts/build resonant" >&2; exit 2; }
 scratch=~/.cache/threshold/scratch; mkdir -p "$scratch"; t=$(mktemp -d -p "$scratch")  # not /tmp: that is memory
 export WINEPREFIX=$t/pfx WINEDEBUG=-all WINEDLLOVERRIDES="dxgi=n,b;mscoree,mshtml=" DISPLAY= WAYLAND_DISPLAY=
@@ -20,8 +20,8 @@ diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-
   <(awk -F'"' '/^\[option\./{o=$2} /^apply = "live"/{print o}' "$here/../dist/quiver-options.toml" | sort) &&
   echo "live options: as in the options page" || rc=1
 # Nothing that hasn't run in the game is offered: these keys stay out of what we ship.
-if grep -nE '^(frame_gen|half_width|rays3d|renderer)' "$here"/../dist/*; then rc=1; else echo "untested switches: not in the package"; fi
-for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays half fg-pt}; do
+if grep -nE '^(frame_gen|rays3d|renderer)' "$here"/../dist/*; then rc=1; else echo "untested switches: not in the package"; fi
+for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays rays-start half fg-pt}; do
   echo "== $how"
   (cd "$t" && timeout 120 wine ./fake_game.exe "$how" 2>/dev/null) || rc=1
   if [[ ${1:-} == -v && $how == main ]]; then cat "$t/aberrant.log"; else grep -E 'game build|engine:|stereo:|rays:' "$t/aberrant.log"; fi

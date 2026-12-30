@@ -302,7 +302,6 @@ void engine_register() {
   cfg_listen("stereo.", changed);
   cfg_listen("trace.", changed);
   cfg_listen("debug.renderer", changed);
-  cfg_listen("debug.rays3d", changed);
   trace_extra(trace_lines);
   lab_verb("stereo", verb_stereo);
 }
@@ -318,7 +317,7 @@ void engine_start() {
   // stereo.output is read at launch. The list matches dist/quiver-options.toml (test/run compares them).
   if (known_build())
     quiver_live({"stereo.mode", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes",
-                 "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
+                 "stereo.ray_tracing", "stereo.half_width", "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
   if (g_state == State::idle) TH_LOG("engine: nothing is on: no hooks installed");
 }
 
