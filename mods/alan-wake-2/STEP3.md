@@ -112,7 +112,7 @@ A cross-check: when a frame has no world render, the frame function (0x223b870, 
 | SSAO textures by frame number | Not by frame number: swapped once per render at `RI+0x438` (Per-eye state) |
 | Effect command lists emptied by the render | **Yes**, and lens flares and occlusion queries break too: last section |
 
-Also stepping twice, both in 0x223bf80: the free lists of the ray-tracing builder (0x227d790) and nine id pools (0x22f54e0, `RI+0x248` to `+0x280` and `+0xd8`). An id freed by this update could be reused one render early [inference].
+Also stepping twice, both in 0x223bf80: the free lists of the ray-tracing builder (0x227d790) and nine id pools (0x22f54e0, `RI+0x248` to `+0x280` and `+0xd8`). An id freed by this update could be reused one render early [inference]. With one scene build per pair this is harmless for the builder: [raytracing.md](raytracing.md).
 Mesh streaming (`RI+0x1e8`, 0x22dab10) doesn't start again while its jobs run. The last render also decides which picture the HUD is drawn on (`RI+0x448`, set in 0x223bf80): the right eye's.
 
 ## The unread parts of the render's tail: safe to run twice
@@ -185,7 +185,7 @@ The person playing Control reported two things in cutscenes. Both probably apply
    **Pass: 10 minutes and one area change with no hang or Xid**, and the eyes equal but for noise. Test streaming early: that is where Control failed.
 3. The owner objects, one at a time, each judged by the difference between the eyes at separation 0.
 4. Real separation, composition, HUD.
-5. Ray tracing with the scheme above (first with the `noclusters` option, if that works). Then path tracing with RR. Frame generation last.
+5. **Superseded by [raytracing.md](raytracing.md)**, which skips the second build whole instead. Was: Ray tracing with the scheme above (first with the `noclusters` option, if that works). Then path tracing with RR. Frame generation last.
 
 ## Corrections to the feasibility note
 
