@@ -503,6 +503,15 @@ pictures of the same place and the mod's counters for each; it runs on rayblaste
 As in the long run: guard with its end time first, monitor, 3D and rays off at a fault. An Xid or `NVRM` line takes the game down on rayblaster and leaves `CARD-FAULT`; `start` refuses after that. So does
 it while anybody plays, an instance is up or the card is in use. Every `start` waits for the coordinator's word. The way into the world and to the place is by hand, a look before each key.
 
+**After the hang of 2026-12-30 (raytracing.md, section 10): how `night` and `longrun` start since.** Precautions, not a diagnosis; rehearsal still to run, never run against the game.
+
+- 60 pictures a second at most, in the menus and in play, and that limit stands next to every result: `debug.max_fps` in the mod, live, put to 0 only while something is timed. 0.3.0 hasn't got it: there vkd3d's limit
+  (`VKD3D_FRAME_RATE=60`) holds for the whole launch, and nothing can be timed. The first menu's rate is measured; if it is over the limit, the instance goes down.
+- `rays3d clear` waits until no lab run on rayblaster, whoever's, has written a file for 2 minutes.
+- Few menus: `start` puts the wanted save where "Continue" looks (lab copy only), so the way in is `Return` four times, with no Load Game screen. Back to a place: the pause menu once, not a tour.
+- `key` takes a picture 1 s after each key (`menu-TIME-KEY.png`), so that the screen at a fault is known.
+- All kernel lines go into a file of ours at the start and the end (`kernel-TIME-start.log`, `-end.log`): rayblaster's journal goes back a few hours. A report says "no Xid since TIME", with the time of the first line there.
+
 | | Command | What | Minutes: part, with the way there and the fetching |
 |---|---|---|---|
 | before | `$P put` | three builds and the saves, checked there; no game | (3, outside the slot) |

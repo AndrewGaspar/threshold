@@ -62,6 +62,14 @@ launch() {
 }
 log() { S "cat \$(ls -td $R/lab/runs/r*/ | head -1)aberrant.log"; }
 kernel() { S "journalctl -k --since @$1 --no-pager | grep -E 'NVRM|Xid' | head -5"; }
+# All kernel lines there are, into a file of ours: the journal on rayblaster goes back a few hours only.
+keep_kernel() {  # NAME
+  local f k; f=$OUT/kernel-$(date +%m%d-%H%M%S)-$1.log
+  S "journalctl -k --no-pager -o short-iso" >"$f" || { echo "the kernel's lines couldn't be read"; return 1; }
+  [[ -z ${DRY:-} ]] || { rm -f "$f"; return 0; }
+  k=$(grep -E 'NVRM|Xid' "$f" | tail -5)
+  echo "${k:-no Xid or NVRM line since $(grep -m1 -oE '^[0-9]{4}-[^ ]+' "$f" || echo '?')}; kept: $f"
+}
 abort() { echo "ABORT $(date +%T): $*" | tee -a "$OUT/ABORT"; log >"$OUT/abort.log" 2>/dev/null; L down $I; exit 1; }
 MINE='grep -qa guard /proc/$(cat pid 2>/dev/null || echo none)/cmdline 2>/dev/null'  # there, in $G: the guard runs
 # The guard on rayblaster may have ended the run; without a guard nothing goes on.

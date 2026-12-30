@@ -89,6 +89,13 @@ clear)
   S "nvidia-smi --query-compute-apps=pid,used_memory,name --format=csv,noheader,nounits; nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits" >"$OUT/card.txt" || { echo "no answer: not clear"; exit 1; }
   awk -F', *' 'NF > 2 && $2 > 1500 {print "not clear: " substr($0, 1, 120); bad = 1} NF == 1 {free = $1} END {print free " MiB free"; exit bad || free < 22000}' "$OUT/card.txt" || exit 1
   k=$(kernel "$(($(date +%s) - 3600))"); [[ -z $k ]] || { echo "not clear, in the last hour: $k"; exit 1; }
+  # Not right after another start, whoever's: a run's files are written until its end. GAP=0: the rehearsals.
+  for ((n = 0; ${GAP:-120} > 0; n += 5)); do
+    x=$(S "find Games/quiver-lab/instances/*/lab/runs/ -maxdepth 2 -type f -newermt '-${GAP:-120} seconds' | head -1") || { echo "no answer: not clear"; exit 1; }
+    [[ -n $x ]] || break
+    ((n < 2 * ${GAP:-120})) || { echo "not clear, still being written: $x"; exit 1; }
+    ((n)) || echo "waiting until nothing has run for ${GAP:-120} s: $x"; sleep 5
+  done
   echo clear ;;
 launch)
   "$0" clear || exit 1; "$me/session" unwatch 2>/dev/null; mod=$OUT/mod-$(date +%m%d-%H%M%S); mkdir -p "$OUT"

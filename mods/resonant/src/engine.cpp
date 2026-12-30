@@ -311,6 +311,7 @@ void engine_register() {
   cfg_listen("stereo.", changed);
   cfg_listen("trace.", changed);
   cfg_listen("debug.renderer", changed);
+  cfg_listen("debug.max_fps", changed);
   trace_extra(trace_lines);
   lab_verb("stereo", verb_stereo);
 }

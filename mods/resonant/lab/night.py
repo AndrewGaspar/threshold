@@ -133,6 +133,8 @@ def hallway_costs():
     a = ["bench", lr.inst, "--gpu", "--frames", "--rounds", "3", "--settle", "4", "--window", "12", "--samples", "0", "--out", "costs"]
     for f in (0, 1, 2):
         a += ["--variant", f"feedback{f}=install:aberrant.ini:[stereo]feedback={f}"]
+    lr.put(feedback=2)  # so that the first variant changes something: `bench` waits for the mod's reload line
+    time.sleep(1)
     lr.say("costs " + ("measured" if lr.lab(*a, t=600) is not None else "FAILED"))
     lr.put(feedback=0)
 
@@ -173,8 +175,8 @@ def curtain():
         arm(name, kv, settle=8)
 
 
-PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-costs": hallway_costs,
-         "costs": lr.costs, "specks": specks, "forms": forms, "gap": gap, "curtain": curtain}
+PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-costs": lambda: lr.unlimited(hallway_costs),
+         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "forms": forms, "gap": gap, "curtain": curtain}
 
 
 def act():

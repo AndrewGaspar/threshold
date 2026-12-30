@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs on rayblaster, in ~/.cache/aberrant-long, beside the guard (lab/guard), so that a lost connection doesn't matter. lab/longrun starts it.
-  longrun.py launch INSTANCE        the game with the folder `run`; its last line says "launched: 0" if it went well
+  longrun.py launch INSTANCE [CAP]  the game with the folder `run`; its last line says "launched: 0" if it went well. CAP: it may not
+                                    present much faster than that in the first menu
   longrun.py monitor INSTANCE       every 3 s: pairs, stops, memory, temperature, with the part's name (samples.jsonl). At the first
                                     fault it turns 3D and rays off and leaves BAD; without a guard it takes the instance down
   longrun.py flat INSTANCE          3D and rays off, and look that they are; else the instance goes down
@@ -48,7 +49,7 @@ def put(**kv):
     kv = {k: str(v) for k, v in kv.items() if conf(k) != str(v)}
     if not kv:
         return True
-    lab("set", inst, *(f"install:aberrant.ini:[{'debug' if k in ('renderer', 'ui_dump') else 'stereo'}]{k}={v}" for k, v in kv.items()), "--wait")
+    lab("set", inst, *(f"install:aberrant.ini:[{'debug' if k in ('renderer', 'ui_dump', 'max_fps') else 'stereo'}]{k}={v}" for k, v in kv.items()), "--wait")
     ok = all(conf(k) == v for k, v in kv.items())
     say(f"set {kv}{'' if ok else ': NOT WRITTEN'}")
     nap(1)
@@ -158,7 +159,15 @@ def monitor():
 def launch():
     out = lab("launch", inst, "--mod", HERE + "/run", "--wait", "frame", "--timeout", "180", t=240)
     say(out or "")
-    print("launched:", 1 if out is None else 0, flush=True)
+    ok, cap = out is not None, int((sys.argv[3:] or [0])[0])
+    if ok:
+        a, t = state(), time.time()
+        time.sleep(3)
+        b = state()
+        rate = (b["presents"] - a["presents"]) / (time.time() - t) if a and b else None
+        print("menu:", "the mod doesn't answer" if rate is None else f"{rate:.0f} pictures a second", f"(limit {cap or 'none'})", flush=True)
+        ok = not cap or rate is not None and rate < 1.3 * cap
+    print("launched:", 0 if ok else 1, flush=True)
 
 
 # --- the parts -------------------------------------------------------------------------------------------------------
@@ -234,10 +243,26 @@ def fight():
 
 def debug_key():
     """The lab's switch for the game's settings isn't in the package's file; only this instance's copy gets it, after the launch."""
-    if "\nrenderer = " not in open(ini()).read():
-        with open(ini(), "a") as f:
-            f.write("\n[debug]\nrenderer = \n")
+    text = open(ini()).read()
+    if "\nrenderer = " not in text:
+        with open(ini() + ".new", "w") as f:
+            f.write(text.replace("\n[debug]\n", "\n[debug]\nrenderer = \n") if "\n[debug]\n" in text else text + "\n[debug]\nrenderer = \n")
+        os.replace(ini() + ".new", ini())
         nap(2)
+
+
+def unlimited(measure):
+    """The limit on pictures a second goes only while something is timed. vkd3d's can't go: then nothing is timed."""
+    if "VKD3D_FRAME_RATE" in (lab("show", inst) or ""):
+        return say("FAILED: not timed, this launch is limited by vkd3d")
+    cap = conf("max_fps")
+    if cap:
+        put(max_fps=0)
+    try:
+        measure()
+    finally:
+        if cap:
+            put(max_fps=cap)
 
 
 def pairs_go(what):
@@ -306,6 +331,8 @@ def costs():
     a = ["bench", inst, "--gpu", "--frames", "--rounds", "3", "--settle", "4", "--window", "15", "--samples", "0", "--out", "costs"]
     for n, m, e in (("e", 1, "e"), ("e-flat-hud", 0, "e"), ("f", 1, "f")):
         a += ["--variant", n + "=" + ";".join(f"install:aberrant.ini:[stereo]{k}={v}" for k, v in (("ui_markers", m), ("ui_reticle", m), ("stage", e)))]
+    put(ui_markers=0, ui_reticle=0, stage="f")  # `bench` waits for the mod's reload line, and there's none if the first variant changes nothing
+    time.sleep(1)
     out = lab(*a, t=600)
     say("costs " + ("measured" if out is not None else "FAILED"))
     put(ui_markers=1, ui_reticle=1, stage="e")
@@ -326,7 +353,7 @@ def act(parts):
             f.write(name)
         secs = float(secs or 60)
         say(f"part {name}")
-        {"first": first, "options": options, "switch": switch, "heavy": heavy, "costs": costs, "stills": stills,
+        {"first": first, "options": options, "switch": switch, "heavy": lambda: unlimited(heavy), "costs": lambda: unlimited(costs), "stills": stills,
          "stand": lambda: loop(secs, lambda: nap(2)), "scene": lambda: loop(secs, lambda: nap(1), 10),
          "walk": lambda: loop(secs, walk), "open": lambda: loop(secs, walk), "turn": lambda: loop(secs, turning), "fight": lambda: loop(secs, fight, 10)}[name]()
         with open("PART", "w") as f:
