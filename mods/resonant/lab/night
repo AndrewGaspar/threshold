@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# The comparisons that wait for the game, one command a part. LAB.md, "The evening's parts", has the plan, the order and the times.
+# Only after the coordinator's word, each `start`. Built on lab/longrun: the guard with its end time, the monitor (3D and rays off at a fault) and the
+# parts run on rayblaster; an Xid takes the game down there and leaves CARD-FAULT, and nothing here starts again after it. DRY=1 prints the lab commands.
+#   put                  before the slot, no game: builds, saves (lab copies) and scripts to rayblaster, checked there
+#   start new|old|hall   a launch: 0.3.1, 0.3.0, or 0.3.1 with the hallway; 3840x2160 HDR, path tracing, 3D on. Then into the world:
+#   shot N, key K        a look before each key
+#   PART [ARGS]          one part, its pictures and numbers fetched to build/lab/night/PART-TIME, and a verdict on the numbers:
+#                          basics look sinkhole sinkhole-more hallway [walk] hallway-costs costs specks Y H forms MODE KEY gap curtain
+#   flat, down           3D and rays off, now; the end, with the kernel's lines
+#   restore              the instance's own saves back (instance down)
+#   times                how long each part takes
+set -uo pipefail
+me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/night}
+. "$me/common.sh"
+T=.cache/aberrant-long
+B=${BUILDS:-$HOME/.cache/threshold/scratch/aberrant} V=${SAVES:-$HOME/.cache/threshold/saves/control-resonant}
+#                 the frozen mod folder; the save; settings on top of "everything on"; minutes for the guard, menus included
+declare -A MODS=([new]=mod-cf1a6d4 [old]=mod-8dc7e0a [hall]=mod-hallway-25b51fc) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway)
+declare -A HALF=([new]=0 [old]=1 [hall]=0) END_=([new]=30 [old]=15 [hall]=55)
+bad() { S "cd $T; cat BAD 2>/dev/null; exit 0"; }
+
+case ${1:-} in
+put)
+  for b in new old hall; do
+    m=$B/${MODS[$b]}; (cd "$m" && sha256sum dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml) >"$OUT/$b.sha256" || exit 1
+    tar -C "$m" -c dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml >"$OUT/put.tar"
+    S "mkdir -p $T/builds && rm -rf $T/builds/$b && mkdir $T/builds/$b && tar -x -C $T/builds/$b" <"$OUT/put.tar" && S "cd $T/builds/$b && sha256sum -c --quiet -" <"$OUT/$b.sha256" || exit 1
+    echo "$b: $(cut -c1-12 "$OUT/$b.sha256" | head -1) there"
+  done
+  for v in $(printf '%s\n' "${SAVE[@]}" | sort -u); do
+    tar -C "$V/$v" -c remote >"$OUT/put.tar" || exit 1
+    S "umask 077; mkdir -p $T/saves && rm -rf $T/saves/$v && mkdir $T/saves/$v && tar -x -C $T/saves/$v && ls $T/saves/$v/remote | wc -l" <"$OUT/put.tar" || exit 1
+  done; rm -f "$OUT/put.tar"
+  for f in longrun.py night.py; do S "cat >$T/$f" <"$me/$f" || exit 1; done ;;
+start)
+  b=${2:?new, old or hall}; [[ -n ${MODS[$b]:-} ]] || exit 2; v=${SAVE[$b]}
+  "$me/rays3d" clear || exit 1
+  [[ -n ${DRY:-} ]] || S "cd $T/builds/$b && sha256sum -c --quiet -" <"$OUT/$b.sha256" || { echo "rayblaster hasn't got this build: $0 put"; exit 1; }
+  # The instance is down (clear says so). Its own saves are kept once; each start gets fresh copies of the ones for it.
+  S "set -e; [ -d $T/saves/$v/remote ]; cd $R/lab/steam; [ -e remote.own ] || mv remote remote.own; rm -rf remote; cp -r ~/$T/saves/$v/remote remote; ls remote | wc -l
+     cd ~/$T; rm -rf mod arms.jsonl; cp -r builds/$b mod" || { echo "the save isn't in place: not started"; exit 1; }
+  for f in longrun.py night.py; do S "cat >$T/$f" <"$me/$f" || exit 1; done
+  echo "$b" >"$OUT/build"
+  MOD=$B/${MODS[$b]} END=${END:-${END_[$b]} minutes} EXTRA="stereo.half_width=${HALF[$b]} stereo.feedback=0 debug.renderer= debug.ui_dump=0" \
+    "$me/longrun" launch on || exit 1
+  echo "$b, the save $v, up to ${END:-${END_[$b]} minutes} from the start" ;;
+basics | look | sinkhole | sinkhole-more | hallway | hallway-costs | costs | specks | forms | gap | curtain)
+  p=$1; shift
+  case $p in hallway*) [[ $(cat "$OUT/build" 2>/dev/null) == hall ]] || { echo "$p needs: $0 start hall"; exit 1; } ;; specks) [[ $# == 2 ]] || exit 2 ;;
+    forms) [[ $# == 2 && $1 =~ ^(off|sbs)$ ]] || exit 2 ;; esac
+  ready; x=$(bad); [[ -z $x ]] || { echo "a fault is on record: $x"; exit 1; }
+  S "pgrep -f '[n]ight.py act $I' >/dev/null" && [[ -z ${DRY:-} ]] && { echo "a part is running"; exit 1; }
+  d=$OUT/$p-$(date +%H%M%S); mkdir -p "$d"
+  S "cd $T || exit 1; rm -rf costs arms.jsonl; mkdir -p shots.old && mv shots/* shots.old/ 2>/dev/null
+     QUICK=${QUICK:-1} setsid nohup python3 -I night.py act $I $p $* >night.log 2>&1 </dev/null &"
+  [[ -z ${DRY:-} ]] || exit 0
+  sleep 2; while S "pgrep -f '[n]ight.py act $I' >/dev/null" 2>/dev/null; do sleep 4; done
+  S "cd $T && for f in shots/*.png; do [ -e \$f ] && case \$f in *specks*) ;; *) magick \$f -quality 93 -sampling-factor 1x1 \${f%.png}.jpg && rm \$f ;; esac; done; exit 0"
+  for try in 1 2 3; do
+    "${SSH[@]}" "cd $T && tar -c night.log shots \$(ls -d arms.jsonl samples.jsonl BAD bad-state.json costs 2>/dev/null)" </dev/null | tar -x -C "$d" && [[ ${PIPESTATUS[0]} == 0 ]] && break; reach || exit 1; done
+  log >"$d/aberrant.log" 2>/dev/null; cat "$d/night.log"
+  python3 -I - "$d" <<'PY'; rc=$?
+import glob, json, os, statistics, sys
+d, bad = sys.argv[1], []
+rows = [json.loads(l) for l in open(d + "/arms.jsonl")] if os.path.exists(d + "/arms.jsonl") else []
+for r in rows:
+    s = r["state"]
+    if not s: bad.append(r["arm"] + ": the mod didn't answer"); continue
+    p, m, f = s["pair"], s["pair"].get("markers", {}), s["pair"].get("feedback", {})
+    odd = [x for x in (p["stopped"] and "3D stopped", r["set"].get("mode", "sbs") == "sbs" and p["why"] not in ("", "-") and "no 3D: " + p["why"],
+                       m.get("stopped") and "markers: " + m["stopped"], f.get("failed") and f"feedback: {f['why']}") if x]
+    bad += [f"{r['arm']}: {x}" for x in odd]
+    print(f"{r['arm']:14} pairs {p['pairs']}, half {p['half'].get('on')}", {k: m.get(k) for k in ("calls", "on_a_place", "hidden", "reticle_m")} if m else "",
+          {k: f.get(k) for k in ("mode", "textures", "mb", "hallway", "shifts")} if f else "")
+for f in glob.glob(d + "/costs/**/bench.json", recursive=True):
+    for r in json.load(open(f))["results"]: print(f"{r['label']}: {statistics.mean(r['samples']['frame_ms']):.2f} ms")
+if os.path.exists(d + "/BAD"): bad.append(open(d + "/BAD").read().strip())
+if "end: done" not in open(d + "/night.log").read(): bad.append("the part didn't come to its end")
+print("BAD: " + "\n     ".join(bad) if bad else "ok by the numbers: look at the pictures, " + d + "/shots"); sys.exit(bool(bad))
+PY
+  k=$(kernel "$(cat "$OUT/t0")"); [[ -z $k ]] || { echo "KERNEL: $k"; exit 1; }; ready; exit $rc ;;
+restore) "$me/rays3d" clear || exit 1; S "set -e; cd $R/lab/steam; [ -d remote.own ]; rm -rf remote; mv remote.own remote; rm -rf ~/$T/saves; ls remote | wc -l" ;;
+times) python3 -I "$me/night.py" times ;;
+flat | shot | key) exec "$me/longrun" "$@" ;;
+down) "$me/longrun" down; rc=$?; k=$(kernel "$(cat "$OUT/t0")"); echo "kernel lines since the launch: ${k:-none}"; [[ $rc == 0 && -z $k ]] ;;
+*) sed -n 2,17p "$0"; exit 2 ;;
+esac

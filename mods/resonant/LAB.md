@@ -494,6 +494,38 @@ What always differs is taken from a pair in 64 before, and listed once. It has s
 4. `perf-launch`, into the world, still, `perf`: 2D against 3D, 3840x2160 with HDR, the person's settings but for RT, PT, RR and frame
    generation; rayblaster's load before, during and after is kept beside it. Then `restore`.
 
+## The evening's parts (wait for a go)
+
+`P=mods/resonant/lab/night`: one command a part, for the three tables below, the hallway's (branch `wip/aberrant-hallway`) and the person's other reports. Each part is a list of settings with
+pictures of the same place and the mod's counters for each; it runs on rayblaster, comes back to `build/lab/night/PART-TIME`, and says what is wrong by the numbers. The pictures decide the rest;
+`offsets.py X0 Y0 X1 Y1 PICTURE` measures how far apart the eyes have a thing. `NIGHT=1 lab/rehearse` runs all of it against stand-ins: passed 2026-12-30, never run against the game.
+
+As in the long run: guard with its end time first, monitor, 3D and rays off at a fault. An Xid or `NVRM` line takes the game down on rayblaster and leaves `CARD-FAULT`; `start` refuses after that. So does
+it while anybody plays, an instance is up or the card is in use. Every `start` waits for the coordinator's word. The way into the world and to the place is by hand, a look before each key.
+
+| | Command | What | Minutes: part, with the way there and the fetching |
+|---|---|---|---|
+| before | `$P put` | three builds and the saves, checked there; no game | (3, outside the slot) |
+| 1 | `$P start new` | 0.3.1, 3840x2160 HDR, path tracing, full width, 3D on | 5 |
+| | `$P basics` | a waypoint in view: the HUD at its depth and flat, each way of showing what is hidden, 2D, half width | 2.1, 5 |
+| | `$P look`, up to four times | jump point, enemy, prompt or sign, dialog panel | 0.2, 1 each |
+| | `$P costs` | the price of the HUD and of stage f, GPU lock | 3, 4 |
+| | `$P sinkhole` | in the room: half width on, off, on. `$P sinkhole-more` only if the second picture is still there | 1.5, 4 |
+| 2 | `$P start old` | 0.3.0, half width on | 5 |
+| | `$P sinkhole` | the fault has to show here, or the room proves nothing | 1.5, 4 |
+| 3 | `$P start hall` | 0.3.1 with `stereo.feedback`, at 0 but where said | 5 |
+| | `$P hallway walk` | 2D; 0, 1, 2; eyes swapped, no separation, half width, no path tracing, no rays | 3.5, 5 |
+| | `$P hallway-costs` | frame time at 0, 1, 2, GPU lock | 2.6, 3 |
+| | `$P specks Y H` | first an angle that specks; Y H: the strip of the picture with the jacket; then hands off. `specks.py` on the strips | 9.4, 14 |
+| | `$P forms off KEY`, `$P forms sbs KEY` | the page open and looked at, KEY opens the item with the number | 0.5, 2 each |
+| | `$P gap` | stage e, f, e, f, 2D | 2.3, 5 |
+| | `$P curtain` | 3D and 2D, path tracing on and off, no rays | 1.6, 4 |
+| 4 | `lab/longrun` | the two launches of the section on twenty minutes of play | 45 |
+
+About 23, 10, 45 and 45 minutes: two hours, in four slots that can be on different evenings. `$P down` after each launch; `$P restore` at the end puts the instance's own saves back and removes ours from rayblaster.
+Not known: whether these saves come near the Gap, the curtain, an enemy or a jump point; a part without its content is left out and said so. Not in it: "Forms" without the mod, which is only needed if the number is sliced
+with `forms off` too.
+
 ## Half width: the effect graphs (waits for a go)
 
 What failed in play: in one room a second, wider copy of the scene lay over the picture, with half width only. The cause is known from the code (raytracing.md, "Effect graphs"), not yet seen.
