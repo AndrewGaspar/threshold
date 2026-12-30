@@ -159,13 +159,14 @@ apply = "live"
 [option."stereo.feedback"]
 type = "enum"
 label = "Pictures within pictures"
-help = "For effects that draw their own last picture into the next one: the endless hallway (checked in the game), and travel doors, trails and the Hiss (not checked yet). As in the game, each eye finds the other eye's picture there; the last choice also lets the hallway run on into the distance."
+help = "For effects that draw their own last picture into the next one, such as the endless hallway. The last choice is the right one; with the others, which are for comparing, the hallway has the wrong depth."
 values = [
   { value = "0", label = "As in the game: one for both eyes" },
   { value = "1", label = "One for each eye" },
   { value = "2", label = "One for each eye, and an endless hallway" },
 ]
 default = "2"
+level = "advanced"
 apply = "live"
 
 [option."stereo.effects_once"]
