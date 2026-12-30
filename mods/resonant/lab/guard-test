@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# The guard on rayblaster, without a game: does a card fault end our container there with the laptop gone, and nothing else?
+# The kernel's line is made up and only the guard under test reads it (a stand-in journalctl). Containers and processes are real and small,
+# without the network or the card. Quiver is a stand-in too. Every run has a new folder there. Prints the result; exit code 0 if it is right.
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); H=${H:-rayblaster}; T=.cache/aberrant-guard-test/$(date +%m%d-%H%M%S)
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$H")
+"${SSH[@]}" "mkdir -p $T/home/.local/bin && cat >$T/guard" <"$here/guard" || exit 1
+"${SSH[@]}" "cat >$T/run.sh; cd $T && { setsid nohup bash run.sh >result 2>&1 </dev/null & }" <<'R'
+T=$PWD REAL=$HOME b=$PWD/home/.local/bin n=lab-aberrant-guardtest
+runs=$T/home/Games/quiver-lab/instances/aberrant-guardtest/lab/runs/r1; mkdir -p "$runs"; echo 'a line of the mod' >"$runs/aberrant.log"
+echo "2026-01-01T00:00:00 rayblaster kernel: [UFW BLOCK] nothing to see" >"$T/kernel"
+cat >"$b/journalctl" <<J
+#!/bin/sh
+case " \$* " in *" -kf "*) exec tail -f -n0 $T/kernel ;; *) cat $T/kernel ;; esac
+J
+printf '#!/bin/sh\nHOME=%s exec /usr/bin/podman "$@"\n' "$REAL" >"$b/podman"
+cat >"$b/quiver" <<J
+#!/bin/sh
+echo "\$*" >>$T/calls
+case "\$*" in
+playing*) echo '{"connected":true,"playing":[]}' ;;
+"lab host"*) echo '{"host":{"gpu_users":[]}}' ;;
+"lab status"*) echo '{"state":{"run":{"id":1,"phase":"frame"}}}' ;;
+"lab down aberrant-guardtest") export HOME=$REAL; /usr/bin/podman rm -f -t0 $n-r1 >/dev/null 2>&1; ! /usr/bin/podman container exists $n-r1 ;;
+esac
+J
+chmod +x "$b"/*
+box() { podman run -d --rm --name "$1" --network none --memory 64m --entrypoint sh localhost/quiver-lab:3 -c 'sleep 91 & sleep 92 & exec sleep 93' >/dev/null; }
+g='' plain=''
+trap 'kill $g $plain 2>/dev/null; podman rm -f -t0 $n-r1 lab-other-guardtest-r1 ${n}2-r1 >/dev/null 2>&1' EXIT
+theirs=$(podman ps -q | sort | tr '\n' ' ')
+box $n-r1; box lab-other-guardtest-r1; box ${n}2-r1; sleep 94 & plain=$!
+alive() { grep -ls "$1" /proc/[0-9]*/cgroup 2>/dev/null | wc -l; }
+id() { podman inspect -f '{{.Id}}' "$1"; }
+ours=$(id $n-r1) other=$(id lab-other-guardtest-r1) second=$(id ${n}2-r1)
+o=$(alive "$other") s=$(alive "$second")
+echo "processes before: $(alive "$ours") ours, $o and $s in two other containers"
+[[ $(alive "$ours") -gt 2 && $o -gt 2 && $s -gt 2 ]] || { echo "FAIL: the containers didn't start"; echo done; exit; }
+HOME=$T/home python3 -I guard aberrant-guardtest 2 >log 2>&1 & g=$!
+sleep 8; [[ $(alive "$ours") -gt 2 ]] && kill -0 $g && echo "ok: an ordinary kernel line does nothing" || echo "FAIL: ended without a reason"
+t0=$(date +%s%N); echo "2026-01-01T00:00:01 rayblaster kernel: NVRM: Xid (PCI:0000:01:00): 109, made up by lab/guard-test" >>"$T/kernel"
+while [[ $(alive "$ours") -gt 0 && $(($(date +%s%N) - t0)) -lt 10000000000 ]]; do :; done
+echo "$([[ $(alive "$ours") == 0 ]] && echo ok || echo FAIL): ours all gone $((($(date +%s%N) - t0) / 1000000)) ms after the line"
+wait $g; echo "guard's exit code $?"
+kill -0 $plain && [[ $(alive "$other") == "$o" && $(alive "$second") == "$s" ]] && echo "ok: the other processes and containers live" || echo "FAIL: something else was hit"
+[[ $(podman ps -q | sort | grep -vE "^(${other:0:12}|${second:0:12})" | tr '\n' ' ') == "$theirs" ]] && echo "ok: what ran before still runs" || echo "FAIL: other containers changed"
+[[ -s CARD-FAULT && -s ABORT && -s $(echo fault/*/kernel.log) && -s $(echo fault/*/aberrant.log) ]] && echo "ok: fault noted, logs saved" || echo "FAIL: notes"
+echo "asked of quiver: $(grep -vE '^playing|^lab (host|status)' calls | tr '\n' ';')"; cat log; echo done
+R
+sleep "${AWAY:-30}"  # no connection meanwhile
+r=$("${SSH[@]}" "cat $T/result"); echo "$r"; [[ $r == *done ]] && ! grep -q FAIL <<<"$r"

@@ -296,26 +296,40 @@ ended it at 16:56:53, when the person started a game: the instance was down 5 s 
 round of 4x (Performance and Quality), and the whole third group (reflections only, all ray tracing without path tracing, path tracing 1 and 2, no ray tracing at Quality). `quiver lab
 bench` writes no `bench.json` when it is cut short; the frame counts are in `aberrant.log` ("rendered", "presented").
 
-## Rays for both eyes: the first launch (waits for a word of its own)
+## Path tracing in both eyes: one launch (waits for a word of its own)
 
-**This step hung the card in Control.** Only when the person isn't at the machine and has agreed to the risk; a hang can need a reboot. Prepared:
-one scene build per update and histories per eye (`rays.cpp`, raytracing.md sections 2 and 3), never run in the game.
+The goal: path tracing with Ray Reconstruction in both eyes, half width per eye, DLSS Performance. **Rays in both eyes hung the card in Control**; the person knows
+that a hang can freeze the desktop, need a reboot and cost unsaved work, and has allowed these tests (2026-12-29). Each launch still waits for the coordinator's
+word. Prepared: one scene build per update and histories per eye (`rays.cpp`, raytracing.md sections 2 and 3), half width (`half.cpp`); neither has run in the game.
 
-- The guard, on rayblaster itself, follows the kernel's log and kills everything in the instance's container at the first `Xid` or `NVRM` line,
-  within about 10 ms of the line, without asking Quiver; then it takes the instance down as before (kill path tried with stand-ins on the laptop). It can't undo a hang
-  that is already there.
-- 1920x1080, SDR, no frame generation, a quiet place, shortest steps first. After each step: `$P state` (`rays`: `skipped` equals `done` for update and
-  build, `second_alone` 0), pictures looked at, kernel log. Stop at anything odd.
+`P=mods/resonant/lab/rays3d MOD=(a build with src/half.cpp)`; 3840x2160 HDR, no frame generation, everything after the launch changed live (one eye: every such
+change went through in r15). `RAYS3D=1 lab/rehearse` runs all of it against stand-ins.
 
-| Step | `[debug]` | How long |
+| Step | What | How long |
 |---|---|---|
-| 1 | `rays3d = rt`, `renderer` = reflections only, 3D on after the world is loaded | 1 minute standing, 2 walking |
-| 2 | the same, two level loads with 3D on (compactions and frees come in bursts there: Control's crash came at level changes) | 5 minutes |
-| 3 | all ray tracing, in-house denoiser | 3 minutes, one load |
-| 4 | `rays3d = pt,rr`, the person's path tracing, DLSS Performance | 3 minutes, one load |
-| 5 | 3840x2160, `$P perf` with it | the frame rate of a pair against the estimate |
+| `$P clear` | nobody plays, no lab instance up, no lock and no big program on the card, 22 GB free, no kernel line in the last hour, no card fault on record | |
+| `$P launch` | does `clear` itself, then the game with 3D off; into the world, a look before each key | 2 min |
+| `$P half` | half width, no rays; look at HUD, bars, menus (table above). If it fails: noted, and everything below runs at full width | 4 min |
+| `$P refl`, load a level, `$P loaded refl` | gate: reflections only. One scene build for both eyes; loads bring compactions and frees in bursts, where Control crashed | 3 min |
+| `$P all`, load, `$P loaded all` | gate: all ray tracing with Ray Reconstruction (so without NRD, which 3D refuses), the second Ray Reconstruction viewport | 3 min |
+| `$P pt`, load, `$P loaded pt` | path tracing 3 with Ray Reconstruction. At full width `$P pt U` first if memory or time is short | 3 min |
+| `$P hold 10` | stays on; meanwhile walk, turn, a fight if there is one, two level loads or more, pause menu | 10 min |
+| `$P look` | standing still: does one eye calm down later after a turn (a wrong history)? does the noise stick to the screen? Then the pictures by eye | 2 min |
+| `$P perf` | pairs per second at Ultra Performance, Performance, Quality under the GPU lock, against the estimate (raytracing.md section 6); memory | 5 min |
+| `$P down` | log, kernel lines | |
 
-To end it at once: `rays3d =` (empty; a line that is taken out isn't noticed) or `mode = off`.
+- **Order.** A step starts only if all before it ran clean in this launch (`clean`). Settings change with 3D off; it goes on only when the game says that it took them.
+- **Checked in each step:** pairs go on, none refused or stopped, the scene built once per pair and left out once (`skipped` equals `done`, `second_alone` 0), no history restart,
+  memory under 29000 MiB, no kernel line, two views. Otherwise 3D and rays go off and the step fails.
+- **A gate's fault that path tracing doesn't share** isn't fixed first: tell the coordinator; `$P skip STEP WHY` only with their word.
+- **A card fault** (`Xid`, `NVRM`): the guard on rayblaster kills everything in our container within milliseconds of the line, saves the kernel's lines and the mod's log in
+  `fault/`, takes the instance down and leaves `CARD-FAULT`, which stops every later `$P launch`. No second launch, tell the coordinator at once. **Never** a reboot, a driver
+  reload or anything in the person's session by us. It can't undo a hang that is already there.
+- **`lab/guard-test`** tried the guard on rayblaster without a game (2026-12-29 17:58): a made-up line that only it could read, real containers. Ours was gone after 16 ms with the laptop
+  disconnected; two other containers, one of them with nearly the same name, a process outside, and what ran before were untouched; the logs were saved. Not shown by it: that a card in
+  real trouble lets go of a killed game.
+
+To end it at once: `$P flat` (3D and rays off), or `$P down`.
 
 ## What rays cost one eye: the plan (one launch, about 25 minutes, waits for the GO)
 

@@ -5,6 +5,7 @@
 # CUT=1: only the launch with the probe and the 4K frame rates.
 # RAYS=1: only the launch that measures ray tracing with 3D off.
 # EXACT=1: only the package's exact files, and what Quiver is told about the layout.
+# RAYS3D=1: only the launch with rays in both eyes: every gate, a fault in one, half width failing, and a made-up Xid that must end it all.
 # HDR=1: only the 3840x2160 launch, whole and with each fault its checks are there for.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
@@ -47,6 +48,10 @@ def half(p):
     on = conf("half_width") == "1" and not os.environ.get("NOTHALF"); n = load("half", 0)
     if on != n % 2: n += 1; json.dump(n, open(home + "/half", "w"))
     return {"on": on, "switches": n, "squeezed": p if n else 0, "textures": int(on), "missed": 0}
+def rays(p):
+    w = conf("renderer") if "rays3d" in open(ini).read() else ""
+    on = "direct2" in w or "reflections2" in w or "pt3" in w
+    return {"hooked": True, "done": [p] * 3, "skipped": [p] * 3, "second_alone": p if os.environ.get("ALONE") and on else 0, "given_back": 0, "count": p}
 def flat(): return not os.environ.get("UNREFUSED") and bool(re.search(r"^renderer = fg1", open(ini).read(), re.M))
 s = load("state", {"t": time.time(), "pairs": 0, "one": 0, "px": 0, "up": 1})
 now = time.time(); n = int((now - s["t"]) * 60) if conf("mode") == "sbs" else 0
@@ -73,6 +78,9 @@ elif a[0] == "show": print('sight on')
 elif a[0] == "bench":
     open(home + "/bench", "w").write(" ".join(a))
     names = [x.split("=")[0] for i, x in enumerate(a) if a[i - 1] == "--variant"]
+    if os.environ.get("RAYS3D"):
+        out = a[a.index("--out") + 1]; os.makedirs(out, exist_ok=True)
+        json.dump({"results": [{"label": n, "samples": {"frame_ms": [16.0] * 3, "frame_ms.p99": [19.0] * 3}} for n in names]}, open(out + "/bench.json", "w"))
     if "rays/bench" in a:
         size = lambda n: {"Q": 3.69, "B": 2.79, "P": 2.07, "U": .92}[n.split("-")[1]]
         ms = lambda n: (4 + 5 * size(n)) / (int(n[-2]) if n.endswith("x") else 1)
@@ -95,9 +103,9 @@ elif a[0] == "call" and a[2] == "renderer":
         f"ray reconstruction {w['rr']}, frame generation {w['fg']}, render {w['render']}, output {w['output']}"}))
 elif a[0] == "call":
     p = s["pairs"]; two = [p, p]; way = os.environ.get("DRAWN") or ("hdr" if load("edit", {}).get("display.hdr") == "on" else "gamma")
-    if os.environ.get("FULL"): print(json.dumps({"left_alone": 0, "pair": {"pairs": p, "stopped": False, "why": "", "single": 0, "undrawn": 0, "fences_held": p,
+    if os.environ.get("FULL"): print(json.dumps({"left_alone": 0, "late": 1, "late_ms": 400, "pair": {"pairs": p, "stopped": False, "why": "", "single": 0, "undrawn": 0, "fences_held": p,
         "longest_ms": [9, 9], "restarts": 0, "drawn": {k: 2 * p * (k == way) for k in ("gamma", "colour", "hdr")}, "display": {"applied": ""}, "videos_skipped": 0,
-        "half": half(p),
+        "half": half(p), "rays": rays(p),
         "flares": {"seen": two, "again": 0, "queries_drawn": two, "one_eye": 0}, "effects": {"lost": 0, "steps_held": 0, "steps_mixed": 0},
         "closeup": {"readings": p, "missed": 0, "missed_why": "", "signal_alive": True, "lag": 2, "near_m": 3.5, "signals_seen": 1, "limited": 0, "cuts": 0}}}))
     else: print(json.dumps({"presents": int(now * 60) % 100000, "late": int(now - 1e9) // 5 % 100, "late_ms": 750, "pair": {"pairs": s["pairs"], "flares": {"one_eye": s["one"]},
@@ -169,6 +177,22 @@ if [[ -n ${RAYS:-} ]]; then
   is "$(grep -c '^BAD pt-P-fg2x' "$OUT/rays/rays/state.txt") $(grep -o -- --variant "$t/bench" | wc -l)" "1 22" "what the game didn't take isn't measured"
   is "$(now renderer)" "" "the launch's settings again"
   sed -i 's/^mode = .*/mode = sbs/' "$inst/install/aberrant.ini"; want 1 rays
+  is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+if [[ -n ${RAYS3D:-} ]]; then
+  export FULL=1 MOD=$t/mod SETTLE=1; mkdir "$MOD"; cp "$here/../dist/aberrant.ini" "$MOD/"; P=$here/rays3d; f=$t/.cache/aberrant-guard/CARD-FAULT
+  : >"$t/kernel"; printf '#!/bin/sh\ncase " $* " in *" -kf "*) exec tail -f -n0 %s ;; *) cat %s ;; esac\n' "$t/kernel" "$t/kernel" >"$t/.local/bin/journalctl"; chmod +x "$t/.local/bin/journalctl"
+  trap 'kill $g $(cat "$t/game" "$t/.cache/aberrant-guard/pid" 2>/dev/null) 2>/dev/null; pkill -f "^tail -f -n0 $t/kernel"; rm -rf "$t"' EXIT
+  want 1 clear; touch "$t/down"; want 0 clear; FREE=9000 want 1 clear; echo old >"$f"; want 1 launch; [[ ! -f $t/game ]] && echo "ok: no launch after a card fault" || { echo FAIL; rc=1; }; : >"$f"
+  want 0 launch; is "$(now mode)$(now rays3d)" off "3D and rays are off"; want 1 refl; want 1 pt
+  want 0 half; is "$(cat "$OUT/width")" 1 "half width from here on"
+  ALONE=1 want 1 refl 5; is "$(now mode)$(now rays3d)" off "a fault turns 3D and rays off"; want 1 loaded refl
+  want 0 refl 5; want 1 all; want 0 loaded refl; want 0 all 5; want 1 pt; want 0 loaded all; want 0 pt
+  is "$(now rays3d) $(now half_width) $(now renderer)" "pt,rr 1 reflections0,transparent3,diffuse0,direct2,direct_denoise1,debris1,pt3,pt_denoise2,rr1,fg0,output3840x2160,render1920x1080" "path tracing at half width"
+  want 1 hold 1; want 0 loaded pt; want 0 look; want 0 perf; want 0 hold 1; NOTHALF=1 want 0 half; is "$(cat "$OUT/width") $(now half_width)" "0 0" "without half width it goes on at full width"
+  echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel"; sleep 6; [[ -f $t/down && -s $f ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }
+  want 1 pt; want 1 launch
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
   [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
 fi
