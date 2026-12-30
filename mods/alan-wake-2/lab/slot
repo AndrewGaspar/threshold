@@ -4,7 +4,9 @@
 #   slot create saves-ok        make the instance from the gold copy. The gold copy holds the person's
 #                               saves and the instance gets them too: only with the person's OK. Changes only what 3D needs in the game's
 #                               settings; PLAIN=1 also turns motion blur, grain, distortion, vignette and depth of field off
-#   slot up                     network, container, settings check, guard
+#   slot clear                  read only: may we start? Nobody plays, no other instance up, card not locked, memory free, no fault on
+#                               record or in the last hour's kernel lines, no lab run in the last 2 minutes (waits for that one)
+#   slot up                     clear, kernel lines saved, the person's video wallpaper paused, network, container, settings check, guard
 #   slot run0                   launch with everything off, screenshot, log
 #   slot key KEY                one key, then a screenshot (look at it before the next one)
 #   slot trace                  trace on (live), 15 s, call order, view, flags
@@ -22,7 +24,7 @@
 #   slot watch on|off           before run0: preload lab/fdwatch.c, which names who closed a descriptor
 #                               that Wine still used. slot fds prints what it found
 #   slot sync [ntsync]          which wait method the running game uses; with a name, fails if it's another one
-#   slot stop                   take the instance down, collect the log
+#   slot stop                   take the instance down, give the wallpaper back, collect the log and the kernel lines
 # run0 launches the frozen build in build/release/$RELEASE, never the last one built. MOD=DIR or MOD=none picks
 # another folder, or none. diag/bisect drives these for the freeze.
 # run0 turns fsync off on GE-Proton11-12, whose fsync closes wrong descriptors and freezes the game (LAB.md).
@@ -46,7 +48,7 @@ D3D_SHA=e93902bd04233670a19659f0e3dc0b5733084706aed2851fe883452ba8f875ae
 OUT=${OUT:-$PWD/build/slot}; mkdir -p "$OUT"
 RELEASE=${RELEASE:-1d7734f} BLACK_S=${BLACK_S:-60} HANG_S=${HANG_S:-120} CROP=${CROP:-}
 MOD=${MOD:-$PWD/build/release/$RELEASE}
-GD=.cache/threshold/guard-$I LIFE=${LIFE:-5400}  # the guard's folder there, below the home folder
+GAP=${GAP:-120} GD=.cache/threshold/guard-$I LIFE=${LIFE:-5400}  # the guard's folder there, below the home folder
 if [[ $HOST == local ]]; then   # the guard, on the lab machine
   M=(); PATH=$PATH:$HOME/.local/bin
   R() { (cd "$HOME"; nice -n19 bash -s -- "$@"); }
@@ -85,7 +87,40 @@ join_pair() { magick "$1" "$2" -crop "$4" +repage +append -strip "$3"; }
 setw() { local o; o=$(Q set $I "$@" --wait 2>&1) || grep -q 'no reload line' <<<"$o" || { echo "$o"; return 1; }; tail -1 <<<"$o"; }
 shot() { Q shot $I "$OUT/$1.png" --settle "${2:-2}" | tail -1; }
 
+# All kernel lines there are, into a file of ours: the journal there goes back a few hours only.
+keep_kernel() {
+  local f; f=$OUT/kernel-$(date +%m%d-%H%M%S)-$1.log
+  R <<<'journalctl -k --no-pager -o short-iso' >"$f" || { say "the kernel's lines couldn't be read"; return 1; }
+  say "kernel lines since $(head -1 "$f" | cut -d' ' -f1): $(grep -cE 'NVRM|Xid' "$f" || true) of NVRM or Xid; kept: $f"
+}
+# The person's video wallpaper: lab/wallpaper.py (Aberrant's) pauses it through mpv's socket there and gives it back there. `restore` any number of times.
+WP=.cache/threshold/wallpaper FAULT=.cache/threshold/CARD-FAULT
+wallpaper() {
+  [[ $1 != hold ]] || { R "$WP" <<<'mkdir -p "$1"'; put mods/alan-wake-2/lab/wallpaper.py "$WP/wallpaper.py"; }
+  R "$WP" "$1" "$((LIFE + 240))" <<'S'
+[[ -e $1/wallpaper.py ]] || exit 0
+cd "$1"; if [[ $2 == hold ]]; then python3 -I wallpaper.py hold "@$(( $(date +%s) + $3 ))"; else python3 -I wallpaper.py restore; fi
+S
+}
+
 case ${1:-} in
+clear)
+  idle
+  up=$(Q list) || { say "not clear: no list of instances"; exit 1; }
+  up=$(awk '$2 ~ /^[a-z0-9]+:./ && !/ down /{print $1}' <<<"$up"); [[ -z $up ]] || { say "not clear, up: "$up; exit 1; }
+  # VRAM: the game took 6.5 GB at 3840x2160 and less at 1920x1080 (launch P).
+  R "$FAULT" "${VRAM:-12000}" "${RAM:-8000}" <<'S' || { say "not clear"; exit 1; }
+f=$(cat "$1" .cache/aberrant*guard/CARD-FAULT 2>/dev/null); [[ -z $f ]] || { echo "a card fault is on record: $f"; exit 1; }
+v=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); m=$(free -m | awk '/^Mem/{print $7}'); echo "free: $v MiB on the card, $m MiB of memory"
+(( ${v:-0} >= $2 && ${m:-0} >= $3 )) || { echo "too little (needs $2 and $3)"; exit 1; }
+k=$(journalctl -k --since '-1 hour' --no-pager -o short-iso | grep -E 'NVRM|Xid' | tail -3); [[ -z $k ]] || { echo "in the last hour: $k"; exit 1; }
+S
+  j=$(Q host --json) && python3 -I -c 'import json,sys; g=json.load(sys.stdin).get("gpu_lock"); print("the card is locked:", g) if g else 0; sys.exit(bool(g))' <<<"$j" || { say "not clear"; exit 1; }
+  for ((n = 0; GAP > 0; n += 5)); do   # a run's files are written until its end
+    x=$(R "$GAP" <<<'find ~/Games/quiver-lab/instances/*/lab/runs/ -maxdepth 2 -type f -newermt "-$1 seconds" | head -1')
+    [[ -n $x ]] || break; (( n )) || say "a lab run ended less than $GAP s ago: waiting"; (( n < 2 * GAP )) || { say "not clear: $x is still written"; exit 1; }; sleep 5
+  done
+  say "clear" ;;
 check)
   p=$(playing); say "person's game: ${p:-none}"; Q host | head -1
   R <<S
@@ -118,20 +153,22 @@ S
     reload_pattern='config reloaded' log_file=run:overlap.log | tail -2
   say "created" ;;
 up)
-  idle; rm -f "$OUT/ABORT"; Q edit $I net=quiver-only | tail -1; Q up $I | tail -2
+  "$SELF" clear; rm -f "$OUT/ABORT"; keep_kernel start
+  trap 'wallpaper restore || true' EXIT; wallpaper hold || { say "the wallpaper isn't paused for certain: no launch"; exit 1; }
+  Q edit $I net=quiver-only | tail -1; Q up $I | tail -2
   Q show $I | grep -E '^(proton|width|height) |net=' | cut -c1-120
   R "$I" <<'S'
 grep -E 'PT|RT|FG|DLSSRR' ~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini | grep -vE ': (0|false),?$' && { echo "RAY TRACING SETTINGS ARE ON: stop"; exit 1; } || echo "RT, PT, FG, RR: off"
 S
   R <<<"date '+%F %T'" >"$OUT/up-since"
   R "$GD" <<<'mkdir -p "$1/mods/alan-wake-2/lab"; rm -rf "$1/out"; mkdir "$1/out"'
-  for f in slot freeze-watch stacks; do put mods/alan-wake-2/lab/$f "$GD/mods/alan-wake-2/lab/$f"; done
+  for f in slot freeze-watch stacks wallpaper.py; do put mods/alan-wake-2/lab/$f "$GD/mods/alan-wake-2/lab/$f"; done
   R "$GD" "$I" "$LIFE" "$PROTON" "$BLACK_S" "$HANG_S" <<'S'
 cd "$1"
 HOST=local INSTANCE=$2 LIFE=$3 PROTON=$4 BLACK_S=$5 HANG_S=$6 MOD=none OUT=$PWD/out setsid bash mods/alan-wake-2/lab/slot guard >out/guard.log 2>&1 </dev/null &
 echo $! >out/guard.pid
 S
-  sleep 2; live; say "up; guard on $HOST: $(X tail -1 "$GD/out/guard.log")" ;;
+  sleep 2; live; trap - EXIT; say "up; guard on $HOST: $(X tail -1 "$GD/out/guard.log")" ;;
 live) live; say "the guard is running, nothing seen" ;;
 guard)
   : >"$OUT/kernel.log"; : >"$OUT/gpu-faults.log"
@@ -139,8 +176,10 @@ guard)
   trap 'kill $j 2>/dev/null' EXIT
   say "watching"
   warn() { grep -qF "$1" "$OUT/WARN" 2>/dev/null || { echo "WARNING $(date +%T): $1" >>"$OUT/WARN"; say "WARNING: $1"; }; }
-  down() { echo "$1" >"$OUT/ABORT"; say "ABORT: $1"; Q kill $I || true; Q down $I || true; exit; }
-  fault() { grep -E 'NVRM|Xid' "$OUT/kernel.log" >"$OUT/gpu-faults.log" && down "kernel: $(head -1 "$OUT/gpu-faults.log")"
+  down() { echo "$1" >"$OUT/ABORT"; say "ABORT: $1"; Q kill $I || true; Q down $I || true; wallpaper restore || true; exit; }
+  fault() { grep -E 'NVRM|Xid' "$OUT/kernel.log" >"$OUT/gpu-faults.log" && {
+      echo "$(date '+%F %T') $I: $(head -1 "$OUT/gpu-faults.log")" >>"$HOME/$FAULT"   # no start after that until somebody takes the file away
+      journalctl -k --no-pager -o short-iso >"$OUT/kernel-fault.log" 2>/dev/null || true; down "kernel: $(head -1 "$OUT/gpu-faults.log")"; }
     [[ -e $OUT/looking ]] && grep -m1 'fault: 0x' "$(log)/overlap.log" >"$OUT/game-fault.log" 2>/dev/null && { sleep 2; cp "$(log)/overlap.log" "$OUT/"; down "$(cut -c1-120 "$OUT/game-fault.log")"; }; true; }
   # Later steps refuse from here on; the game stays up until the evidence is in or HANG_S is over.
   hang() {
@@ -298,6 +337,8 @@ rm -f "$1/out/looking"
 S
   cp "$(log)/overlap.log" "$OUT/" 2>/dev/null || true
   Q kill $I | tail -1 || true; Q down $I | tail -1 || true
+  wallpaper restore || say "LOOK: the wallpaper wasn't given back; its keeper there tries again at its end time"
+  keep_kernel end || true
   # Asked again from the journal itself: the guard's copy ends with the guard.
   if [[ -s $OUT/up-since ]]; then
     R "$(cat "$OUT/up-since")" >"$OUT/gpu-faults.log" <<<"journalctl -k --since \"\$1\" -o short-iso-precise --no-pager >/tmp/overlap-k.\$\$ && echo asked; grep -E 'NVRM|Xid' /tmp/overlap-k.\$\$; rm -f /tmp/overlap-k.\$\$; true" || true

@@ -18,7 +18,9 @@ cat >"$T/bin/quiver" <<'S'
 [[ $1 != --machine ]] || { [[ ! -e $T/nonet ]] || exit 1; shift 2; }; echo "$*" >>"$T/calls"
 case "$*" in
   "playing --json") [[ -e $T/noplay ]] && exit 1; cat "$T/playing";;
+  "lab host --json") echo '{"gpu_lock":null}';;
   "lab host") echo "GPU idle";;
+  "lab list") echo "overlap  epic:x  1920x1080@60   down  quiver-only  r1"; [[ ! -e $T/other ]] || echo "someone  epic:y  1920x1080@60   up  quiver-only  r2";;
   "lab show"*) echo 'proton = "GE-Proton-test"';;
   "lab shot"*) cp "$T/screen.png" "$4"; echo "$4";;
   "lab launch"*) "$T/fake" 1 60 >/dev/null 2>&1 & echo $! >"$T/game"; echo "{\"event\":\"process up (pid $!)\"}" >>"$HOME/Games/quiver-lab/instances/overlap/events.jsonl";;
@@ -30,12 +32,16 @@ case "$*" in
   "lab logs"*) echo "$T/rayblaster/log";;
 esac
 S
+cat >"$T/bin/nvidia-smi" <<'S'
+#!/bin/sh
+cat "$T/vram"
+S
 cat >"$T/bin/scp" <<'S'
 #!/usr/bin/env bash
 f() { [[ $1 == *:* ]] && echo "$HOME/${1#*:}" || echo "$1"; }
 while [[ $1 == -* ]]; do [[ $1 == -o ]] && shift; shift; done; mkdir -p "$(dirname "$(f "$2")")"; cp "$(f "$1")" "$(f "$2")"
 S
-chmod +x "$T"/bin/*; export T PATH=$T/bin:$PATH OUT=$T/out HOME=$T/home
+chmod +x "$T"/bin/*; export T PATH=$T/bin:$PATH OUT=$T/out HOME=$T/home GAP=0 RAM=0; echo 20000 >"$T/vram"
 mkdir -p "$HOME/Games/quiver-lab/instances/overlap" "$T/mod"; echo x >"$T/mod/dxgi.dll"
 mkdir -p "$T/rayblaster/log"; echo 'stereo.mode = left' >"$T/rayblaster/log/overlap.log"
 magick -size 200x100 gradient:gray20-white "$T/normal.png"; magick -size 200x100 xc:gray2 "$T/dark.png"
@@ -46,6 +52,7 @@ guard() { HOST=local OUT=$G HANG_S=5 BLACK_S=${BLACK_S:-3} timeout "$1" "$L/slot
 reset; guard 14; ok "a clean run goes on" '[[ ! -e $G/ABORT ]] && grep -q "lab shot" "$T/calls"'
 reset; (sleep 2; "$L/slot" tape t1 >"$T/tape.log" 2>&1; ok "tape: fetched, and removed there" 'grep -q "tape t1: ok 30" "$T/tape.log" && [[ -s $OUT/t1.txt && ! -e $HOME/Games/quiver-lab/instances/overlap/lab/runs/log/t1.raw ]]'
 echo "2026 rayblaster kernel: NVRM: Xid (PCI:0000:01:00): 109, test" >>"$T/journal") & guard 10
+ok "a fault is on record, and nothing starts any more" '[[ -s $HOME/.cache/threshold/CARD-FAULT ]] && ! "$L/slot" clear >"$T/l.log" 2>&1 && grep -q "fault is on record" "$T/l.log"'; rm -f "$HOME/.cache/threshold/CARD-FAULT"
 ok "an Xid stops at once and is kept" 'grep -q Xid "$G/ABORT" && grep -q "109, test" "$G/gpu-faults.log" && grep -q "lab down" "$T/calls" && ! ls -d "$G"/hang-* 2>/dev/null'
 reset; echo '{"playing":[{"name":"Some Game"}]}' >"$T/playing"; guard 10; ok "the person's game stops it" 'grep -q "Some Game" "$G/ABORT"'
 reset; touch "$T/noplay"; guard 25; ok "no answer about the person is a warning" '[[ ! -e $G/ABORT ]] && grep -q "tell whether" "$G/WARN"'
@@ -98,6 +105,11 @@ watch 1 60 14; ok "watch: a running game, found by its event" 'grep -q "vkd3d-sw
 watch 0 4 18; ok "watch: presents that stop" 'grep -q "^HANG.*nothing presented" "$T/w.log" && grep -q "stalled for 4 s" "$T/w.log"'
 watch 1 0 14; ok "watch: no picture at all" 'grep -q "^HANG.*no vkd3d-swapchain" "$T/w.log" && grep -q "fake" "$T/w.log"'
 
+reset; ok "clear: nothing in the way" '"$L/slot" clear >"$T/l.log" 2>&1'
+touch "$T/other"; ok "clear: not while another instance is up" '! "$L/slot" clear >"$T/l.log" 2>&1 && grep -q "up: someone" "$T/l.log"'; rm "$T/other"
+echo 900 >"$T/vram"; ok "clear: not without memory" '! "$L/slot" clear >"$T/l.log" 2>&1 && grep -q "too little" "$T/l.log"'; echo 20000 >"$T/vram"
+echo "NVRM: Xid 109" >"$T/journal"; ok "clear: not after a fault in the last hour" '! "$L/slot" clear >"$T/l.log" 2>&1 && grep -q "last hour" "$T/l.log"'; : >"$T/journal"
+echo '{"playing":[{"name":"Some Game"}]}' >"$T/playing"; ok "up: not while the person plays, and nothing is touched" '! "$L/slot" up >"$T/l.log" 2>&1 && ! grep -qE "lab (up|edit)" "$T/calls"'
 reset; echo old >"$HOME/Games/quiver-lab/instances/overlap/events.jsonl"; export MOD=$T/mod
 mkdir -p "$HOME/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2"
 echo '"m_eDLSSFGMode": 0,' >"$HOME/Games/quiver-lab/instances/overlap/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini"

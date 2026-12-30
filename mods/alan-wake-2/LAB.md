@@ -643,7 +643,22 @@ HDR pictures through our composition haven't been looked at in an HDR display.
 
 ### G. A black half at cuts, a fight, a close-up conversation
 
-One launch, 1080p60, instance `overlap-long`'s settings, 47cd913 (0.1.8: the fade's fix, the strip recorder, and the layout rule). Along the way: full-width menus and "stereo layout mono" in the log until the first scene, "hsbs" from then on, also in the pause menu; mode off and on again once: "mono", full width, "hsbs" (STEP3.md, stage e). The first row once with 3812be8 only if that costs under 8 minutes. 30 to 40 minutes. The order puts the surest first.
+Slot 2026-12-30, about 11:40, on the coordinator's go: 60 minutes, 13:30 at the latest. One launch, 1080p, instance `overlap-long`, 47cd913 (0.1.8). 60 pictures a second at most throughout (display 60, vertical sync, the game's limit 60).
+
+Carried over from Aberrant's runs (`mods/resonant/LAB.md`), in `lab/slot up`, `stop` and the guard since; tested with stand-ins only:
+- `slot clear` first: nobody plays, no other instance up, card not locked, 12 GB free on it and 8 GB of memory, no fault on record or in the last hour, no lab run in the last 2 minutes.
+- All kernel lines saved at start and end. An Xid leaves `CARD-FAULT` on rayblaster; no start after that.
+- The video wallpaper paused through its socket (`lab/wallpaper.py`, theirs), given back by `stop`, by the guard, or by its keeper 4 minutes after the time limit.
+- Into the world with Continue, a look before each key. The pause menu's Load only for the places Continue can't reach, each once.
+
+Order:
+1. `long start`, menus, 3D on at the main menu: picture full width and "mono" until the first scene, then "hsbs" (5 min).
+2. A real fade: record from the end of a load into play (pause menu, Load, the station save), then its change of place. One line to the coordinator (10 min).
+3. Fight with being hit and dying: another fade (15 min). 4. Conversation with its own cameras (15 min). 5. Mode off and on once: "mono", full width, "hsbs" (1 min; any time).
+
+**0.1.8 may be installed if**: no Xid, fault or stall with 3D on for at least 20 minutes; no frame with one half black in any recording; picture, log and layout agree at every change; HUD and menus in both halves. A fade that darkens one half only is a fail. Fight and conversation aren't conditions, 0.1.6 has the same code there, but a new fault in them is a fail. No fade met: say so; the fix is then checked by stand-in only.
+
+Dropped first if time is short: 2D for comparison, the video in the world, the conversation, then the fight. Not the fade nor the layout.
 
 | Part | Do | Pass |
 |---|---|---|
