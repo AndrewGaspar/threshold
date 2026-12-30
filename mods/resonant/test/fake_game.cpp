@@ -305,6 +305,16 @@ static void t_paint(void*, uint32_t w, uint32_t h) {
   ui_worst = std::max(ui_worst, std::exchange(ui_queue, 0));
 }
 
+// The effect graphs' sizes (0x1b252a0): the game's globals into the graphs' resource {render, post, output, .., changed}.
+static uint32_t graph[10];
+static int graph_changes;
+static void t_graph_sizes(void*, const uint8_t* enabled, void*, uint8_t* sizes) {
+  if (!*enabled) return;
+  sizes[0x24] = memcmp(sizes, base + 0x5cb6768, 0x18) != 0;
+  memcpy(sizes, base + 0x5cb6768, 0x18);
+  graph_changes += sizes[0x24];
+}
+
 // Frame generation as the game does it: the settings go into the renderer and two globals (0x30174f0), the
 // swapchain is made for them (0x3018de0: 0 plain, 1 DLSS, 2 FSR), and Streamline's switch follows in the frame.
 static uint32_t& fg_dlss = *reinterpret_cast<uint32_t*>(self_obj + 0x61c);
@@ -654,6 +664,9 @@ static void build_code() {
   fn(0x1d6d580, "48 89 5c 24 08 57 48 83 ec 40 65 48 8b 04 25 58 00 00 00 48 8b d9 8b 15 00 00 00 00 48 8b 3c d0", (void*)t_barrier_shader,
      "48 83 c4 40 5f 48 8b 5c 24 08 c3");
   for (uintptr_t r : {0x1d6d830, 0x1d6d580}) rel32(base + r + 24, scratch + 0x900);
+  fn(0x1b252a0, "48 89 5c 24 08 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 81 ec b0 02 00 00 c5 f8 29 b4 24 a0 02 00 00 4d 8b f8 4c 8b e9 "
+     "80 3a 00 0f 84 00 00 00 00", (void*)t_graph_sizes,
+     "c5 f8 28 b4 24 a0 02 00 00 48 81 c4 b0 02 00 00 41 5f 41 5e 41 5d 41 5c 5f 48 8b 5c 24 08 48 8b 74 24 18 c3");
   p = base + 0x353e010;
   put(p, "4c 8b 41 50 48 8b 02 49 89 80 48 08 00 00 c3");
   for (auto [r, bytes] : {std::pair{0x2ff6abd, "c5 f2 2a 0d 7b ba 17 03"}, {0x2ff6ce9, "c5 3a 2a 05 4f b8 17 03"}, {0x2ff3301, "c5 ca 2a 35 37 f2 17 03"}})
@@ -1505,10 +1518,20 @@ int main(int argc, char** argv) {
       }
       return ok;
     };
+    // The effect graphs, run by the game's side before the picture: their sizes, and how often they were started again.
+    uint32_t game_sizes[] = {1280, 720, 1280, 720, W, H};
+    auto graphs = [&](int updates, uint32_t rw, uint32_t ow, int changes, uint8_t enabled = 1) {
+      memcpy(base + 0x5cb6768, game_sizes, sizeof game_sizes);
+      graph_changes = 0;
+      for (int i = 0; i < updates; i++) game(0x1b252a0, nullptr, (void*)&enabled, nullptr, (void*)graph, nullptr, nullptr);
+      const uint32_t want[] = {rw, game_sizes[1], rw, game_sizes[3], ow, game_sizes[5]};
+      return !memcmp(graph, want, sizeof want) && graph_changes == changes && !memcmp(base + 0x5cb6768, game_sizes, sizeof game_sizes);
+    };
     write_ini((on + "0\n").c_str());
     CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
     Sleep(1500);
     frame(w), frame(w);
+    CHECK(graphs(3, 1280, W, 1));
     CHECK(calls.size() == 3 && is(0, W, 1280) && applied == 0 && base[0x353e3c0] == 0x48 && base[0x30174f0] == 0x48);  // off: untouched
     write_ini((on + "1\n").c_str()), Sleep(600);
     calls.clear(), frame(w);  // this update as before; the switch comes after its present
@@ -1517,6 +1540,8 @@ int main(int argc, char** argv) {
     CHECK(calls.size() == 6 && is(0, W / 2, 640) && halves(4, 5) && applied == 1 && u32(0x688) == 77);
     CHECK(ui_registered == 2);  // the pages are told of a new backdrop at the switch only: 2D's, then ours
     CHECK(calls[1].cut && !calls[4].cut && !calls[5].cut);
+    CHECK(graphs(3, 1280, W, 0, 0));  // not enabled: left alone
+    CHECK(graphs(5, 640, W / 2, 1) && graphs(5, 640, W / 2, 0));  // half as wide, told of it once
     CHECK(calls[4].ui_painted == calls[5].ui_painted && ui_taken.size() == 3 && !ui_faults);  // squeezed once for both
     CHECK(ui_node(1)->texture()->w == uint32_t(W) && *reinterpret_cast<int*>(ui_inner + 0x848) == W);
     calls.clear(), frame(menu), frame(menu);  // a menu between two pairs keeps it
@@ -1526,12 +1551,15 @@ int main(int argc, char** argv) {
     const uint32_t more[] = {1366, 768, 1366, 768, 911, 512};
     memcpy(block + 0xa4, more, sizeof more);
     game(0x30174f0, (void*)self_obj, (void*)block, 0);
+    game_sizes[0] = game_sizes[2] = 911, game_sizes[1] = game_sizes[3] = 512, game_sizes[4] = 1366, game_sizes[5] = 768;
+    CHECK(graphs(4, 456, 684, 1));
     calls.clear(), frame(w), frame(w);
     CHECK(calls[3].out[0] == 684 && calls[3].out[1] == 768 && calls[3].in[0] == 456 && calls[3].in[1] == 512 && calls[3].shape == 1368);
     CHECK(calls[3].ui_width == 684 && calls[3].ui_from == 1368 && ui_taken.size() == 3 && !ui_faults);
     CHECK(panel_shows(calls[3], 0.75) == 0.75);
     write_ini(off.c_str()), Sleep(600), applied = 0;
     frame(w), calls.clear(), frame(w);
+    CHECK(graphs(4, 911, 1366, 1) && graphs(2, 911, 1366, 0));
     CHECK(applied == 1 && calls.size() == 1 && calls[0].out[0] == 1366 && calls[0].in[0] == 911 && calls[0].shape == 1366);
     CHECK(calls[0].ui_width == 1366 && ui_taken.empty() && !ui_faults);
     write_ini((on + "1\n[debug]\nrenderer = render1920x1080,output1920x1080\n").c_str()), Sleep(600);  // both change the settings

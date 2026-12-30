@@ -165,6 +165,27 @@ run once in the game, 2026-12-29: 114 pairs a second against 79 at full width wi
   Cost: one copy of 1920x2160 texels per update, and one texture.
 - **Cinematic bars, lens effects.** Three instructions (`0x2ff6abd`, `0x2ff6ce9`, `0x2ff3301`) read the output's width to compare its shape with the camera's; with half of it the
   bars would be far too large. They read a number of ours instead, twice the width while it is halved. Done the first time it is switched on.
+- **Effect graphs** (the Hiss' haze, distortions, dissolves; anything built with the engine's GfxGraph): the second copy of the scene seen in play on 2026-12-29, twice as
+  wide, gone at once with half width off. The graphs are evaluated by the *game's* side, which has the sizes from its own globals (`0x5cb6768` render, `+8` post, `+0x10` output;
+  written by `0x1b44e70` and always full). Each update `0x1b252a0` copies them into the graphs' resource and at a difference sends what restarts the graphs; `0x1b23580` hands the
+  resource to the nodes `RenderResolution`, `OutputResolution`, `EngineTextureResolution`, `EngineDepthBufferResolution`, `EnginePassResolution`, and takes the view's jitter from it. So
+  a graph that asks for the resolution got twice the width of the textures it works on. Since 0.3.1 the mod hooks `0x1b252a0` and leaves half the width in the resource; the globals stay (the HUD
+  reads them). A switch goes through the game's own change of resolution, once. Stand-in case `half`; **the effect itself hasn't been seen right in the game yet** (LAB.md, "Half width: the effect graphs").
+
+**Every use of the sizes that half width replaces** (all references to the four globals of the renderer and the three of the game, followed one by one; static):
+
+| who reads a size | gets | state |
+|---|---|---|
+| renderer, output and render size (`0x6172540`, `0x6172548`, `0x6172558`; about 25 and 100 functions): G-buffer, shadows, ray traced effects, path tracing, ReSTIR, denoisers, reflections, transparents, refraction, fog and volumetric spot lights, depth of field, displacement, upscalers, NGX and Streamline | half | right: all written by `apply`, from the copy we halve; textures and shader constants come from the same numbers |
+| vector blur's kept buffers (`0x2f33f60`) | half | right: made again when the size changes. Its reach goes by the longer side, so it differs a little from full width: looks only |
+| bars, lens effects (3 instructions) | full, a number of ours | covered |
+| back buffer (`0x6172538`) and `end` | full | meant so |
+| the HUD's paint, its composite, its backdrop | full, squeezed or stretched by us | covered |
+| effect graphs (`0x1b252a0`) | half since 0.3.1 | **was the hole** |
+| the game's HUD code (24 readers of `0x5cb6778`), the page's variables (`0x29cd700`), options menu, Lua, telemetry | full | meant so: the HUD is laid out for the full width |
+| detail of view-dependent pictures (`0x1bdc7b0`) | full | harmless: at most one step finer than needed |
+| material debug view (`0x3148610`) | half | not in play |
+
 - **Not solved, to look at:** pixels are twice as wide as high on the screen, so blurs of a fixed size in pixels (bloom, depth of field, motion blur) may look
   stretched sideways, and so may film grain. Memory while both sizes exist is unknown.
 - **With frame generation per eye** the picture without HUD becomes as wide as its half of the back buffer, which is what Streamline asks for (feasibility.md section 15). A switch of the width while pictures are generated

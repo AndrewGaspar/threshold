@@ -64,6 +64,14 @@ constexpr Target kShapeReads[] = {
 };
 constexpr uintptr_t kShapeWidth = 0x62af980;  // u32, ours: the unused end of .data's last page
 
+// The effect graphs (the Hiss' haze, distortions, dissolves) are run by the game's side, which has the sizes from globals of its
+// own; the HUD reads those too, so they stay. Once per update this system copies them into the graphs' resource, and at a
+// difference it sends what restarts the graphs: (query, enabled, .., resource, ..).
+constexpr Target kGraphSizes{"effect graphs' sizes", 0x1b252a0,
+                             "48 89 5c 24 08 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 81 ec b0 02 00 00 c5 f8 29 b4 24 a0 02 00 "
+                             "00 4d 8b f8 4c 8b e9 80 3a 00 0f 84"};
+constexpr uintptr_t kGameSizes = 0x5cb6768;  // u32 width, height: render, post effects, output. The resource starts with the same.
+
 std::atomic<bool> g_hooked{false}, g_on{false};
 bool g_reads_ours = false;
 uint32_t g_full[4];  // output and render size as the game asked for them
@@ -85,6 +93,26 @@ void hk_apply(void* self, const void* settings, int force) {
   const uint32_t output = half_of(g_full[0]), render = half_of(g_full[2]);
   memcpy(block + kOutputAt, &output, 4), memcpy(block + kRenderAt, &render, 4);
   o_apply(self, block, force);
+}
+
+// --- the effect graphs ---------------------------------------------------------------------------------------------
+std::atomic<uint32_t> g_graph_width{0}, g_graph_restarts{0};
+void (*o_graph_sizes)(void*, const uint8_t*, void*, uint32_t*, void*, void*);
+void hk_graph_sizes(void* query, const uint8_t* enabled, void* p3, uint32_t* sizes, void* p5, void* p6) {
+  if (!*enabled) return o_graph_sizes(query, enabled, p3, sizes, p5, p6);
+  const bool on = g_on;
+  uint32_t game[6];
+  for (size_t i = 0; i < 6; i++) game[i] = global<uint32_t>(kGameSizes + 4 * i);
+  bool halved = true;
+  for (size_t i = 0; i < 6; i += 2) halved &= sizes[i] == half_of(game[i]) && sizes[i + 1] == game[i + 1];
+  // It must see a difference when the half width was switched, and otherwise only the game's own.
+  if (halved && on) memcpy(sizes, game, sizeof game);
+  else if (on) sizes[0] = 0;
+  if (halved != on) g_graph_restarts++;
+  o_graph_sizes(query, enabled, p3, sizes, p5, p6);
+  if (on)
+    for (size_t i = 0; i < 6; i += 2) sizes[i] = half_of(sizes[i]);
+  g_graph_width = sizes[0];
 }
 
 // --- the HUD ----------------------------------------------------------------------------------------------------
@@ -225,13 +253,14 @@ bool half_on() { return g_on; }
 
 bool half_install() {
   bool ok = true;
-  for (const Target* t : {&kApply, &kComposite, &kUiSize, &kUiBackdrop, &kTake, &kGiveBack, &kToTarget, &kToShader}) ok &= target_ok(*t);
+  for (const Target* t : {&kApply, &kComposite, &kUiSize, &kUiBackdrop, &kTake, &kGiveBack, &kToTarget, &kToShader, &kGraphSizes}) ok &= target_ok(*t);
   for (const Target& t : kShapeReads) ok &= target_ok(t);
   if (ok && global<uint32_t>(kShapeWidth)) {
     TH_LOG("half width: the place for our number is in use");
     ok = false;
   }
   return ok && target_hook(kApply, (void*)hk_apply, (void**)&o_apply) &&
+         target_hook(kGraphSizes, (void*)hk_graph_sizes, (void**)&o_graph_sizes) &&
          target_hook(kUiBackdrop, (void*)hk_backdrop, (void**)&o_backdrop) &&
          target_hook(kComposite, (void*)hk_composite, (void**)&o_composite) && (g_hooked = true);
 }
@@ -267,17 +296,17 @@ void half_undo(uint8_t* settings) {
 
 void half_trace(std::vector<std::string>& kv) {
   if (!g_hooked) return;
-  char b[200];
-  snprintf(b, sizeof b, "half=%s, switched %u times, HUD squeezed %u times, its backdrop drawn %u times, %u textures, missed %u", g_on ? "on" : "off", g_switches.load(),
-           g_squeezed.load(), g_backdrops.load(), g_textures.load(), g_unsqueezed.load());
+  char b[280];
+  snprintf(b, sizeof b, "half=%s, switched %u times, HUD squeezed %u times, its backdrop drawn %u times, %u textures, missed %u, effect graphs %u wide, restarted %u times", g_on ? "on" : "off", g_switches.load(),
+           g_squeezed.load(), g_backdrops.load(), g_textures.load(), g_unsqueezed.load(), g_graph_width.load(), g_graph_restarts.load());
   kv.push_back(b);
 }
 
 std::string half_json() {
-  char b[240];
-  snprintf(b, sizeof b, "{\"wanted\":%s,\"hooked\":%s,\"on\":%s,\"switches\":%u,\"squeezed\":%u,\"backdrops\":%u,\"textures\":%u,\"missed\":%u}",
+  char b[320];
+  snprintf(b, sizeof b, "{\"wanted\":%s,\"hooked\":%s,\"on\":%s,\"switches\":%u,\"squeezed\":%u,\"backdrops\":%u,\"textures\":%u,\"missed\":%u,\"graph_width\":%u,\"graph_restarts\":%u}",
            half_wanted() ? "true" : "false", g_hooked ? "true" : "false", g_on ? "true" : "false", g_switches.load(), g_squeezed.load(), g_backdrops.load(),
-           g_textures.load(), g_unsqueezed.load());
+           g_textures.load(), g_unsqueezed.load(), g_graph_width.load(), g_graph_restarts.load());
   return b;
 }
 
