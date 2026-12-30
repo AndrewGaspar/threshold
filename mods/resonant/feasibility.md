@@ -691,7 +691,7 @@ the old ones back after it. Views that a set brings itself (shadow cascades) are
 
 If 1 and 3 both clear the specks, this was the cause; 3 alone: the test has another fault; neither: the cause is elsewhere. **Not run in the game yet.** On the stand-in (`test/fake_cull.h`, case `culling`) the shader's arithmetic is done on numbers.
 
-**Open:** the terrain has the same fault, but its shader takes a matrix the processor makes (`0x31914e0`), so it isn't corrected. Pieces of ground missing beside a near object, in the first eye, would be this.
+**Open:** the terrain has the same fault, but its shader takes a matrix the processor makes (`0x31914e0`), so it isn't corrected. Pieces of ground missing beside a near object, in the first eye, would be this. A later fix.
 
 ## Not established
 

@@ -250,7 +250,7 @@ if [[ -n ${LONG:-} ]]; then
   wallpaper_on paused  # hidden just then: mpvpaper's own doing
   game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }
   in_min() { date -d "$1 minutes" +%H:%M:%S; }
-  touch "$t/down"; END=$(in_min 30) want 1 launch; want 0 put; want 1 launch; END=$(in_min -5) want 1 launch
+  touch "$t/down"; END=$(in_min 30) want 1 launch; BUILDS=$t MOD=nothing want 1 put; BUILDS=$t MOD=mod want 0 put; is "$(cat "$T/mod/dxgi.dll")" dll "a build by its name"; want 1 launch; END=$(in_min -5) want 1 launch
   echo other >"$inst/install/dxgi.dll"; END=$(in_min 30) want 1 launch; [[ -f $t/game ]] && game_off; touch "$t/down"
   cp "$MOD/dxgi.dll" "$inst/install/"; END=$(in_min 30) want 0 launch; is "$(diff "$MOD/aberrant.ini" "$inst/install/aberrant.ini" | grep '^[<>]' | tr -d '\n') $(now mode)" "> > [debug]> max_fps = 60 off" "the package's own file and the limit, 3D off"
   grep -q '"m_iRenderResolutionX": 1920' "$lab" && grep -q '"m_ePTQuality": 3' "$lab" && grep -q '"m_eDLSSFGMode": 0' "$lab" || { echo "FAIL: the lab's settings"; rc=1; }
@@ -297,8 +297,9 @@ if [[ -n ${NIGHT:-} ]]; then
   is "$(now half_width) $(now ui_hidden) $(now ui_fade) $(now mode)" "0 front 60 sbs" "as it was after the parts"
   want 0 down; game_off; wall playing "back at the end"; is "$(now max_fps)" 60 "the limit is back after costs"; begin mod-8dc7e0a old user-1229-sinkhole; is "$(now half_width) $(cat "$st/remote/slot-0_auto-6-header")" "1 wanted" "half width from the start"; grep -q '"env.VKD3D_FRAME_RATE": "60"' "$t/edit" || { echo "FAIL: 0.3.0 has no limit"; rc=1; }; want 0 sinkhole; want 1 costs; want 0 down; game_off
   begin mod-e735509 hall user-1229-hallway; want 0 hallway walk; is "$(now feedback) $(now separation) $(now swap_eyes) $(now renderer)|" "2 32.5 0 |" "as it was"; want 0 hallway-motion; is "$(now feedback)" 2 "and after moving"
-  want 0 hallway-costs; want 0 specks 900 600; is "$(now culling) $(now convergence) $(now mode)" "1 4 sbs" "the test for what is hidden as it was"; want 0 forms off Return; want 0 gap; want 0 curtain
+  want 0 hallway-costs; want 0 specks 900 600; want 0 gaps; is "$(now culling) $(now convergence) $(now mode)" "1 4 sbs" "the test for what is hidden as it was"; want 0 forms off Return; want 0 gap; want 0 curtain
   touch "$t/alone"; want 1 gap; is "$(now mode)$(now ray_tracing)" off0 "a fault turns 3D and rays off"; want 1 curtain; rm "$t/alone"; want 0 down; game_off
+  python3 -I "$here/culling.py" selftest || rc=1
   want 2 save nothing; want 0 save new; is "$(cat "$st/remote/slot") $(cat "$st/remote/slot-0_auto-6-header") $(cat "$st/remote.own/slot")" "user-1229-sinkhole wanted own" "a save for the long run, without a launch"; [[ ! -f $t/game ]] || { echo "FAIL: launched"; rc=1; }
   want 0 restore; is "$(cat "$st/remote/slot")" own "the instance's own saves are back"; want 0 put
   cp "$BUILDS/mod-e735509/dxgi.dll" "$inst/install/"; NOCAP=1 want 1 start new; [[ -f $t/down ]] && echo "ok: down, the limit doesn't hold" || { echo "FAIL: goes on without the limit"; rc=1; }; game_off; wall playing "back after a launch that failed"

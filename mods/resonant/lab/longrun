@@ -2,7 +2,7 @@
 # Twenty minutes of play with path tracing in both eyes, with the exact package, before the person gets it. LAB.md has the plan.
 # Only after the coordinator's word, each launch. Everything that must not depend on the laptop's connection runs on rayblaster: the guard with
 # its end time, the launch, the monitor that turns 3D and rays off at a fault, and the parts (lab/longrun.py). Only menus need a look and a key from here.
-#   MOD=(the frozen mod folder) for every command; DRY=1 prints the lab commands
+#   MOD=(the frozen mod folder, or its name among the frozen builds) for every command; DRY=1 prints the lab commands
 #   put                         the package and the scripts to rayblaster, checked there; no game (do it before the slot: the upload is the slow part)
 #   END='45 minutes' launch      as the person starts: the package's own settings file, 3D off; their game settings with path tracing, DLSS Performance
 #   END='12 minutes' launch on   everything on from the first picture (the options and 3D), film grain off
@@ -19,6 +19,7 @@ set -uo pipefail
 me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/longrun}
 . "$me/common.sh"
+[[ $MOD == */* ]] || export MOD=${BUILDS:-$HOME/.cache/threshold/scratch/aberrant}/$MOD
 T=.cache/aberrant-long
 Q="export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER QUICK=${QUICK:-1}; quiver lab"
 sums() { (cd "$MOD" && sha256sum dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml); }
@@ -26,7 +27,7 @@ bad() { S "cd $T; cat BAD 2>/dev/null"; }
 
 case ${1:-} in
 put)
-  sums >"$OUT/package.sha256" || exit 1
+  echo "the build $MOD"; sums >"$OUT/package.sha256" || exit 1
   tar -C "$MOD" -c dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml >"$OUT/package.tar"
   S "mkdir -p $T && rm -rf $T/mod && mkdir $T/mod && tar -x -C $T/mod" <"$OUT/package.tar" && S "cat >$T/longrun.py" <"$me/longrun.py" || exit 1
   S "cd $T/mod && sha256sum -c -" <"$OUT/package.sha256" ;;

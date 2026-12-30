@@ -547,14 +547,14 @@ with `forms off` too.
 
 `$P start hall` (`P=mods/resonant/lab/night`): 0.3.2 with the save in the hallway, 3840x2160 HDR, path tracing, DLSS Performance, full width, 60 pictures a second at most, the package's own `aberrant.ini`. The other room, with the prompt, comes in the launch
 after it: `$P save new`, then `EXTRA='debug.culling=1 debug.renderer= debug.ui_dump=0' lab/longrun launch`, rows 3, 5 and 6 there once
-3D is on. Those three lines are all that file has beside the package's own and the limit. A look before each key.
+3D is on. `MOD=` takes a build by its name: the combined one with frame generation if that has passed, else 0.3.2 alone. Those three lines, in the lab's copy only, are all that file has beside the package's own and the limit. A look before each key.
 
 | | What | Right | Wrong means |
 |---|---|---|---|
 | 1 | log: no line `culling: not on this build`; in `stereo`: `culling.hooked` 1, 1, 1 and `meshes` rising by two a pair, `strange` 0 | so | the fix isn't on: the rest of 2 says nothing |
-| 2 | `$P specks Y H` at an angle that specks with `debug.culling` 0 (find that first; no specks there, no test) | `as-game` specks in the left half, both times; `corrected`, `no-test`, `corrected-left` clean in both; `corrected-near` clean where `as-game-near` has many | only `no-test` clean: the test has a second fault, 3 is a way out that costs time; none clean: the cause is another |
+| 2 | `$P specks Y H` at an angle that specks with `debug.culling` 0 (find that first; no specks there, no test): 30 pictures each at 0, 1, 3, 2, and 10 more at 0 and 1. `lab/culling.py specks DIR X0 Y0 X1 Y1`, and by eye | `game` specks in the left half, both times; `corrected` and `none` clean in both | only `none` clean: the test has a second fault, 3 is a way out that costs time; none clean: the cause is another |
 | 3 | the same in the other room, `as-game` and `corrected` only | as 2 | |
-| 4 | shadows, smoke, ground beside near objects, `culling` 1 against 0, in both halves | no difference but the specks | something else is culled wrongly now: 0, and it stays off |
+| 4 | `$P gaps` where much stands behind much: whole pictures at 3 (nothing is taken away), 1, 2, 0, 3 again, still and turning. `lab/culling.py DIR`, then its `MARKED-*.png` and the turning ones by eye: things, shadows, smoke, ground beside near objects | `corrected` and `particles` no more than `none-again`, in both eyes; no flicker | whole things gone or flickering: a value that does that doesn't go to anybody |
 | 5 | `$P look` at a prompt with an icon; `offsets.py` on words and icon | the same offset, whole in both halves; in the dump five draws of kind 18, `looked at`, `1 instances of 4` | `NOT looked at`, or other instances: our reading of the second vertex buffer is wrong; then the icon is where it was, on the screen |
 | 6 | the gauge at the top right and the sign at the lower right | on the screen, as in 0.3.1 | outlines are taken for a marker's |
 | 7 | `$P hallway-motion`: turning and walking with pictures all the time, `feedback` 2, then 0 | copies at one depth in every picture, no strip at the side, no doubled edge | |

@@ -159,18 +159,26 @@ def hallway_costs():
 
 def specks():
     """args: Y H, the strip of the picture that has the jacket in both halves. Nobody touches anything meanwhile. The test for what is hidden: as the
-    game has it (specks in the first eye), corrected, corrected for particles too, none; feasibility.md section 19 says what each outcome means."""
+    game has it (specks in the first eye), corrected, none, corrected for particles too; feasibility.md section 19 says what each outcome means."""
     y, h = int(args[0]), int(args[1])
 
-    def strip():
-        for i in range(10):
-            if lr.ended():
-                return
-            lr.lab("shot", lr.inst, f"shots/{open('PART').read()}-{i:02}.png", "--settle", "0", "--crop", f"3840x{h}+0+{y}")
-    for name, kv in (("as-game", {"culling": 0}), ("corrected", {"culling": 1}), ("no-test", {"culling": 3}), ("particles-too", {"culling": 2}),
-                     ("as-game-again", {"culling": 0}), ("corrected-again", {"culling": 1}), ("corrected-near", {"culling": 1, "convergence": 2}),
-                     ("as-game-near", {"culling": 0, "convergence": 2}), ("corrected-left", {"culling": 1, "mode": "left"}), ("2d", {"mode": "off"})):
-        arm(name, kv, settle=4, pictures=0, then=strip)
+    def strip(n):
+        def go():
+            for i in range(n):
+                if lr.ended():
+                    return
+                lr.lab("shot", lr.inst, f"shots/{open('PART').read()}-{i:02}.png", "--settle", "0", "--crop", f"3840x{h}+0+{y}")
+        return go
+    for name, kv, n in (("game", {"culling": 0}, 30), ("corrected", {"culling": 1}, 30), ("none", {"culling": 3}, 30), ("particles", {"culling": 2}, 30),
+                        ("game-again", {"culling": 0}, 10), ("corrected-again", {"culling": 1}, 10)):
+        arm(name, kv, settle=4, pictures=0, then=strip(n))
+
+
+def gaps():
+    """Whether a corrected test takes away what it should not: whole pictures of the same view, standing still, then turning there and back.
+    Without the test (none) nothing is taken away, so that is what the others are held against (lab/culling.py)."""
+    for name, kv in (("none", {"culling": 3}), ("corrected", {"culling": 1}), ("particles", {"culling": 2}), ("game", {"culling": 0}), ("none-again", {"culling": 3})):
+        arm(name, kv, settle=4, pictures=8, then=None if name == "none-again" else lambda: [during(lr.mouse(d, 0, 200)) for d in (400, -400)])
 
 
 def forms():
@@ -195,7 +203,7 @@ def curtain():
 
 
 PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
-         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "forms": forms, "gap": gap, "curtain": curtain}
+         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain}
 
 
 def act():
