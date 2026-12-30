@@ -5,7 +5,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch
 if [[ -z ${PART:-} ]]; then
-  parts=(run faults factors) said=$(mktemp -d -p ~/.cache/threshold/scratch) pids=() rc=0
+  parts=(run faults factors); [[ ${PT:-} ]] && parts+=(play) said=$(mktemp -d -p ~/.cache/threshold/scratch) pids=() rc=0
   trap 'kill "${pids[@]}" 2>/dev/null; wait; rm -rf "$said"' EXIT; trap 'exit 1' TERM INT
   for p in "${parts[@]}"; do PART=$p "$0" >"$said/$p" 2>&1 & pids+=($!); done
   for i in "${!parts[@]}"; do
@@ -47,17 +47,18 @@ if a[0] == "--machine": a = a[2:]
 if a[0] == "playing": print('{"connected":true,"playing":[]}'); sys.exit()
 a = a[1:]
 f = home + "/state"; s = json.load(open(f)) if os.path.exists(f) else {"t": time.time(), "pairs": 0, "menu": 0, "sent": {"own": 0, "packed": 0, "pair": 0}, "shown": 0, "pan": 0, "done": ""}
-conf = lambda k: re.search(rf"^{k} = ?(.*)", open(ini).read(), re.M)[1]
+conf = lambda k: (re.search(rf"^{k} = ?(.*)", open(ini).read(), re.M) or ("", ""))[1]
+by_hand = open(home + "/by-hand").read().strip() if os.path.exists(home + "/by-hand") else "0"  # chosen in the game's menu (lab/fg-menu)
 now = time.time()
 if os.path.exists(ini):
     s.setdefault("factors", [0] * 6); s.setdefault("changes", 0); s.setdefault("rays", 0); s.setdefault("missed", 0); s.setdefault("alone", 0)
-    k = int((now - s["t"]) * (200 if fault == "unlimited" else 60)); fg = (re.findall(r"\d+", conf("renderer")) or ["0"])[0]; fg = int(fg)
-    two = conf("mode") == "sbs" and not s["menu"]
+    k = int((now - s["t"]) * (200 if fault == "unlimited" else 60)); fg = (re.findall(r"\d+", conf("renderer")) or [by_hand])[0]; fg = int(fg)
+    two = conf("mode") == "sbs" and not s["menu"] and not (fg and conf("frame_gen") == "0")
     if two:
         s["pairs"] += k; s["rays"] += k * (2 if fault == "twice" else 1); s["alone"] += k * (fault == "alone"); s["missed"] += k * (fault == "hud")
-    if fg: s["sent"]["own" if conf("mode") == "off" else "packed" if s["menu"] else "pair"] += k; s["shown"] += k * (fg + 1) * (not s["menu"])
+    if fg: s["sent"]["own" if conf("mode") == "off" or conf("frame_gen") == "0" else "packed" if s["menu"] else "pair"] += k; s["shown"] += k * (fg + 1) * (not s["menu"])
     if fg and two:  # 60 pairs a second on a 240 Hz display
-        aims = [float(x) or 240 for x in conf("fg_target").split("/")] if fg == 6 else []
+        aims = [float(x) or 240 for x in (conf("fg_target") or "0").split("/")] if fg == 6 else []
         by = [max(1, min(6, round(x / 60))) for x in aims] or [fg + (conf("only_generated") != "1")]
         if fault == "stuck" and fg == 6: by = [1]
         if fault == "steady" and len(by) == 2: by = by[:1] * 2
@@ -103,6 +104,8 @@ elif a[0] == "set":
             s["done"] = name
     open(ini, "w").write(text)
 elif a[0] == "bench":
+    if any("dynamic=" in x for x in a):
+        out = a[a.index("--out") + 1]; os.makedirs(out); json.dump({"results": [{"samples": {"fps": [225.0], "fps.low1": [195.0], "frame_ms.p50": [4.43], "frame_ms.p99": [4.9]}}]}, open(out + "/bench.json", "w")); sys.exit()
     if not all("[debug]max_fps=0;" in x for x in a if "=install:" in x): sys.exit("Error: timed with the limit on")
     open(run + "aberrant.log", "a").write('[1.0 1] renderer: "fg1,pt3,render960x540" for 15.0 s: 750 rendered (50.0/s), 1500 presented (100.0/s)\n')
 elif a[0] == "call" and a[2] == "renderer":
@@ -134,6 +137,17 @@ is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
 finish() { [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc; }
 again() { "$P" full >"$t/again" 2>&1 </dev/null && "$P" half >>"$t/again" 2>&1 </dev/null || { echo "FAIL: 3D doesn't come back after a fault"; tail -5 "$t/again"; rc=1; }; }
 why() { grep -q "$1" "$t/said" && echo "ok: for that reason" || { echo "FAIL: not \"$1\""; cat "$t/said"; rc=1; }; }
+if [[ $PART == play ]]; then  # lab/fg-menu: frame generation chosen by hand in the game's menu, the option off and on, the second start
+  P=$here/fg-menu; cp "$here/../dist/quiver-mod.toml" "$MOD/"; V=$t/.cache/threshold/saves/control-resonant/user-1229-sinkhole; mkdir -p "$V"; echo sinkhole >"$V/slot-0_auto-4-header"
+  RAM=99999999 want 1 launch; why "too little memory"; [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
+  want 0 launch; is "$(sed -n 's/^\(frame_gen\|half_width\|mode\|max_fps\|ray_tracing\|pictures\|renderer\) = //p' "$inst/install/aberrant.ini" | tr '\n' ' ')" "sbs 1 1 1 60 " "the person's choices, the limit, nothing else"
+  is "$(cat "$inst/lab/steam/remote/slot-0_auto-6-header")" sinkhole "Continue takes the sinkhole"
+  want 0 now 0; want 0 key Escape; echo 6 >"$t/by-hand"; want 0 now menu; want 0 key Escape; want 0 now 3; grep -q LOOK "$OUT/result.txt" && { echo "FAIL: not as wanted"; cat "$OUT/result.txt"; rc=1; }
+  want 0 option; SHOTS=2 ROUNDS=1 want 0 stops key; want 0 saved; grep -q "NOT saved" "$OUT/result.txt" || { echo "FAIL: it says saved"; rc=1; }
+  sed -i 's/"m_eDLSSFGMode": 0/"m_eDLSSFGMode": 6/' "$inst/prefix/$at/renderer.ini"; want 0 down; want 0 launch again
+  is "$(grep -o '"m_eDLSSFGMode": 6' "$inst/prefix/$at/renderer.ini" | wc -l)" 1 "the second start keeps the game's settings"; LAPS=1 want 0 pace
+  is "$(sed -n 's/^max_fps = //p' "$inst/install/aberrant.ini")" 60 "the limit is back"; want 0 down; is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"; finish
+fi
 # The parts with faults start from a game in the world and the recording that the checks compare with.
 [[ $PART == run ]] || { want 0 launch; [[ -z $rays ]] || again; want 0 control; }
 [[ $PART != run ]] || wallpaper_on playing

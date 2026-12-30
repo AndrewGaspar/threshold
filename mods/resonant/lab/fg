@@ -144,7 +144,7 @@ begin() { ready; now_ok; room; say "== $*, $(date +%T), at most $CAP pairs a sec
 # After the hang of 2026-12-30 (raytracing.md, section 10): what every launch does first, and what ends it.
 before_launch() {  # the guard's minutes. From here to the end of `launch` every way out gives the wallpaper back; after that `down`, the guard or its keeper does
   MINUTES=${MINUTES:-$1}
-  mkdir -p "$OUT"; INSTANCE=aberrant GUARD_DIR=.cache/aberrant-guard "$me/rays3d" clear || exit 1  # asked as `aberrant`, which exists
+  mkdir -p "$OUT"; memory_free_ok || exit 1; INSTANCE=aberrant GUARD_DIR=.cache/aberrant-guard "$me/rays3d" clear || exit 1  # asked as `aberrant`, which exists
   keep_kernel start || exit 1
   trap 'wallpaper restore' EXIT; wallpaper pause "$((MINUTES + 5)) minutes" || exit 1  # the guard starts some minutes after this
 }

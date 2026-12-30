@@ -55,6 +55,14 @@ print(" ".join(u)); sys.exit(0 if u else 3)' <<<"$j"; rc=$?
   ((rc != 3)) || return 1
   ((rc == 0)) || echo "can't tell whether the person plays: not going on"
 }
+# Main memory on rayblaster. A run of 31 minutes with path tracing took 7.7 GB at most (systemd's peak of the container, 2026-12-30), plus 1.5 GB.
+# quiverd grows with time: its part is shown. It is never restarted from here.
+memory_free_ok() {
+  [[ -z ${DRY:-} ]] || return 0
+  local a q; read -r a q < <(S "echo \$(free -m | awk '/^Mem/{print \$7}') \$(awk '/RssAnon/{print int(\$2 / 1024)}' /proc/\$(pgrep -x quiverd | head -1)/status)" 2>/dev/null)
+  echo "memory on $H: ${a:-?} MiB available, wanted ${RAM:-9400}; quiverd ${q:-?} MiB"
+  [[ ${a:-} =~ ^[0-9]+$ ]] && ((a >= ${RAM:-9400})) || { echo "too little memory, no launch: tell the coordinator"; return 1; }
+}
 # launch OUR game; if the connection drops meanwhile, rayblaster says whether it runs.
 launch() {
   local rc; L launch $I "$@"; rc=$?; ((rc == 75)) || return $rc
