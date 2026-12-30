@@ -3,7 +3,7 @@
 # Only after the coordinator's word, each `start`. Built on lab/longrun: the guard with its end time, the monitor (3D and rays off at a fault) and the
 # parts run on rayblaster; an Xid takes the game down there and leaves CARD-FAULT, and nothing here starts again after it. DRY=1 prints the lab commands.
 #   put [BUILD ...]      before the slot, no game: builds, saves (lab copies) and scripts to rayblaster, checked there; with names: those builds and the
-#                        scripts only. At most RATE MB a second (5), nice: others may be measuring there
+#                        scripts only, and with `saves` among them the saves. At most RATE MB a second (5), nice: others may be measuring there
 #   start new|old|hall|hiss   a launch: 0.3.2, 0.3.0, 0.3.2 with the save in the endless hallway, or the build with debug.hiss_mask; 3840x2160 HDR, path tracing, 3D on. Then into the world:
 #                        "Continue" is the save for it: no Load Game menu. 60 pictures a second at most but in the timing parts (0.3.0: all through)
 #   save new|old|hall    only that save put in place, no launch: for lab/longrun, which starts with what is there (instance down)
@@ -48,9 +48,9 @@ place() {  # BUILD's save where the game's "Continue" looks: a fresh lab copy. T
 
 case ${1:-} in
 put)
-  only=("${@:2}")
-  for b in "${only[@]:-new old hall}"; do [[ $b == *' '* || -n ${MODS[$b]:-} ]] || exit 2; done
-  for b in ${only[@]:-new old hall}; do
+  only=(); saves=; (($# > 1)) || { only=(new old hall); saves=1; }
+  for b in "${@:2}"; do if [[ $b == saves ]]; then saves=1; elif [[ -n ${MODS[$b]:-} ]]; then only+=("$b"); else exit 2; fi; done
+  for b in "${only[@]}"; do
     m=$B/${MODS[$b]}; (cd "$m" && sha256sum dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml) >"$OUT/$b.sha256" || exit 1
     tar -C "$m" -c dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml >"$OUT/put.tar"
     send "mkdir -p $T/builds && rm -rf $T/builds/$b && mkdir $T/builds/$b && nice tar -x -C $T/builds/$b" && S "cd $T/builds/$b && nice -n 19 sha256sum -c --quiet -" <"$OUT/$b.sha256" || exit 1
@@ -58,7 +58,7 @@ put)
   done
   # Whole save folders have `remote`. One with some slots only goes on top of the whole one: nothing the game expects is missing then.
   w=$V/${SAVE[hall]}/remote; trap 'rm -f "$OUT/put.tar"' EXIT
-  [[ ${#only[@]} != 0 ]] || for v in $(printf '%s\n' "${SAVE[@]}" | sort -u); do
+  [[ -z $saves ]] || for v in $(printf '%s\n' "${SAVE[@]}" | sort -u); do
     tar -C "$w" -c . >"$OUT/put.tar" && send "umask 077; mkdir -p $T/saves && rm -rf $T/saves/$v && mkdir -p $T/saves/$v/remote && tar -x -C $T/saves/$v/remote" || exit 1
     [[ $V/$v/remote == "$w" ]] || { tar -C "$V/$v" -c . >"$OUT/put.tar" && send "tar -x -C $T/saves/$v/remote" || exit 1; }
     have=$([[ -d $V/$v/remote ]] && cd "$V/$v/remote" || cd "$V/$v"; find . -type f -exec sha256sum {} + | sort)

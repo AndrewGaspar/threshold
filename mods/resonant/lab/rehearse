@@ -302,7 +302,8 @@ if [[ -n ${NIGHT:-} ]]; then
   is "$(now mode)$(now ray_tracing)" off0 "a fault turns 3D and rays off"; want 1 curtain; rm "$t/alone"; want 0 down; game_off
   python3 -I "$here/culling.py" selftest || rc=1
   want 2 save nothing; want 0 save new; is "$(cat "$st/remote/slot") $(cat "$st/remote/slot-0_auto-6-header") $(cat "$st/remote.own/slot")" "user-1229-sinkhole wanted own" "a save for the long run, without a launch"; [[ ! -f $t/game ]] || { echo "FAIL: launched"; rc=1; }
-  want 0 restore; is "$(cat "$st/remote/slot")" own "the instance's own saves are back"; want 0 put
+  want 0 restore; is "$(cat "$st/remote/slot")" own "the instance's own saves are back"; is "$(ls -d "$T/saves" 2>/dev/null | wc -l)" 0 "the copies are gone"
+  want 2 put nothing; want 0 put new; want 1 start new; is "$([[ -f $t/game ]] && echo up)" "" "no launch without the save for it"; want 0 put saves; is "$(ls "$T/saves" | wc -l)" 2 "the saves alone"
   cp "$BUILDS/mod-3026cf2/dxgi.dll" "$inst/install/"; NOCAP=1 want 1 start new; [[ -f $t/down ]] && echo "ok: down, the limit doesn't hold" || { echo "FAIL: goes on without the limit"; rc=1; }; game_off; wall playing "back after a launch that failed"
   begin mod-3026cf2 new user-1229-sinkhole; (sleep 4; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel") & QUICK=1 want 1 sinkhole
   [[ -f $t/down && -s $g_/CARD-FAULT ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }; game_off; wall playing "back by the guard after the fault"; want 1 start new; [[ ! -f $t/game ]] && echo "ok: no second launch" || { echo FAIL; rc=1; }
