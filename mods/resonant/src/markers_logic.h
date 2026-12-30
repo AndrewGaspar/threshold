@@ -216,7 +216,8 @@ inline const Anchor& newest(const std::vector<Anchor>& anchors, size_t i) {
   return *best;
 }
 
-// Pieces that lie near an anchor by chance: they stay where they are while the anchor moves on.
+// Pieces that lie near an anchor by chance: they stay where they are while the anchor moves on, for longer than the page may be late. `a` is the
+// place as seen last (`newest`): the nearest of its older ones changes by itself when the camera stops, with the piece already at rest.
 class Stills {
  public:
   bool still(const Piece& p, const Anchor& a, uint64_t pair) {
@@ -226,16 +227,18 @@ class Stills {
     for (Seen& s : seen_)
       if (s.key == key) {
         s.last = pair;
-        s.still |= std::hypot(a.x - s.x, a.y - s.y) > 0.002;
+        if (std::hypot(a.x - s.x, a.y - s.y) <= 0.002) s.off = 0;
+        else if (!s.off) s.off = pair;
+        s.still |= s.off && pair - s.off >= 6;
         return s.still;
       }
-    if (seen_.size() < 256) seen_.push_back({key, pair, a.x, a.y, false});
+    if (seen_.size() < 256) seen_.push_back({key, pair, 0, a.x, a.y, false});
     return false;
   }
 
  private:
   struct Seen {
-    uint64_t key, last;
+    uint64_t key, last, off;  // off: since when the anchor is elsewhere
     float x, y;
     bool still;
   };

@@ -115,6 +115,24 @@ int main() {
   bool still = false;
   for (int i = 0; i < 10; i++) m.x += 0.001f, still = s.still(around(0.43, 0.42, 0.05, 0.02), m, 10 + uint64_t(i));
   CHECK(still && !s.still(around(m.x + 0.01, 0.42, 0.05, 0.02), m, 21));
+  // The page is late: the place goes on for four pairs, then its part comes along. And the camera stops: the part is there already, and the place's
+  // older versions, some of them nearer to the part, go one by one.
+  still = false;
+  double part = m.x - 0.03;
+  for (int i = 0; i < 30; i++) {
+    m.x += i < 20 ? 0.004f : 0, part += i >= 4 && i < 24 ? 0.004 : 0;
+    still |= s.still(around(part, 0.42, 0.01, 0.02), m, 40 + uint64_t(i));
+  }
+  CHECK(!still);
+  std::vector<Anchor> late;
+  for (int i = 0; i < 4; i++) late.push_back({{1, 2, 3}, 0.5f + 0.004f * float(i), 0.4f, 7, uint64_t(80 + i)});
+  for (uint64_t now = 84; now < 100; now++) {
+    std::erase_if(late, [&](const Anchor& o) { return o.pair + 4 < now; });
+    late.push_back({{1, 2, 3}, 0.512f, 0.4f, 7, now});
+    const Piece key = around(0.48, 0.4, 0.016, 0.028);
+    const int i = match(key, late, -1, &exact);
+    CHECK(i >= 0 && !exact && !s.still(key, newest(late, size_t(i)), now));
+  }
   // A rectangle that cuts goes along with what is under it.
   auto is = [](Span s, double a, double b) { return s.x0 == a && s.x1 == b; };
   CHECK(is(cut_for(100, 150, 3840, -6.2, -6.2, false), 93, 144) && is(cut_for(100, 150, 3840, 6.2, 6.2, false), 106, 157));
