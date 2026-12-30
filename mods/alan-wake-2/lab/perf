@@ -105,6 +105,7 @@ run)
   X cat "$there/out/bench.json" >"$OUT/bench.json"; "$S" live
   # The GPU lock doesn't keep the processor free: another session's work halved 3D once (LAB.md, r6).
   X python3 -I "$BIG" report "$there/others" "$there" | tee "$OUT/others.txt" || true
+  "$S" wallpaper | tee -a "$OUT/others.txt" || true
   # A picture that doesn't come (launch P: 90 s without an answer) doesn't cost the result.
   sleep "${NAP:-5}"; Q shot "$INSTANCE" "$OUT/after.png" --settle 0 >/dev/null && echo "before and after, 0 = the same picture: $(magick "$OUT/before.png" "$OUT/after.png" -resize 640x -metric RMSE -compare -format '%[distortion]' info: 2>/dev/null)" || echo "no second picture: take one by hand"
   r=0; "$SELF" report || r=$?; ! grep -q ^TOUCHED "$OUT/others.txt" || { echo "DON'T USE: other work in a round"; r=1; }; exit $r ;;
@@ -115,6 +116,7 @@ cache)
   bench "$there" "$INSTANCE" "$n" none cache AlanWake2.exe
   echo "[$(date +%T)] measuring, $n rounds, in $there"; finish "$there" $((n * 24 + 60)); X cat "$there/bench.log"
   X "cd $there; python3 -I ~/$BIG report others all-* big-*" | tee "$OUT/others-cache.txt" || true
+  "$S" wallpaper | tee -a "$OUT/others-cache.txt" || true
   X "cd $there; for d in all-* big-*; do echo \"\$d \$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[\"results\"]))' \$d/out/bench.json)\"; done" >"$OUT/cache.txt"
   python3 -I - "$OUT/cache.txt" <<'PY'
 import json, sys
@@ -141,7 +143,7 @@ export PATH=$PATH:$HOME/.local/bin QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=
 for m in off:2d sbs:3d; do quiver lab set $1 "install:overlap.ini:[stereo]mode=${m%:*}" >/dev/null; sleep $4
   quiver lab call $1 profile $2 profile-${m#*:}-$3; sleep $(($2 + 1)); for i in $(seq 20); do s=$(quiver lab call $1 profile); case $s in *busy*) sleep 1;; *) break;; esac; done; echo "$m $s"; done
 S
-  for m in 2d 3d; do X "cat \$(ls -t Games/quiver-lab/instances/$INSTANCE/lab/runs/*/profile-$m-$tag.txt | head -1)" >"$OUT/profile-$m.txt"; head -14 "$OUT/profile-$m.txt"; done ;;
+  for m in 2d 3d; do X "cat \$(ls -t Games/quiver-lab/instances/$INSTANCE/lab/runs/*/profile-$m-$tag.txt | head -1)" >"$OUT/profile-$m.txt"; head -14 "$OUT/profile-$m.txt"; done; "$S" wallpaper | tee "$OUT/profile-wallpaper.txt" || true ;;
 threads)
   "$S" live
   R "$INSTANCE" <<'S'
