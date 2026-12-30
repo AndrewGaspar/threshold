@@ -5,7 +5,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch
 if [[ -z ${PART:-} ]]; then
-  parts=(run faults factors); [[ ${PT:-} ]] && parts+=(play) said=$(mktemp -d -p ~/.cache/threshold/scratch) pids=() rc=0
+  parts=(run faults factors) said=$(mktemp -d -p ~/.cache/threshold/scratch) pids=() rc=0; [[ -z ${PT:-} ]] || parts+=(play)
   trap 'kill "${pids[@]}" 2>/dev/null; wait; rm -rf "$said"' EXIT; trap 'exit 1' TERM INT
   for p in "${parts[@]}"; do PART=$p "$0" >"$said/$p" 2>&1 & pids+=($!); done
   for i in "${!parts[@]}"; do
