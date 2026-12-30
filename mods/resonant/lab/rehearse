@@ -7,6 +7,7 @@
 # EXACT=1: only the package's exact files, and what Quiver is told about the layout.
 # RAYS3D=1: only the launch with rays in both eyes: every gate, a fault in one, half width failing, and a made-up Xid that must end it all.
 # LONG=1: only the longer run with the exact package (lab/longrun): both launches, a fault in the middle, no guard, the end time, a made-up Xid.
+# NIGHT=1: only the evening's parts (lab/night): every part, the wrong build, a fault, the saves put back, a made-up Xid.
 # HDR=1: only the 3840x2160 launch, whole and with each fault its checks are there for.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
@@ -80,7 +81,7 @@ elif a[0] == "show": print('sight on')
 elif a[0] == "bench":
     open(home + "/bench", "a").write(" ".join(a) + "\n")
     names = [x.split("=")[0] for i, x in enumerate(a) if a[i - 1] == "--variant"]
-    if os.environ.get("RAYS3D") or os.environ.get("LONG"):
+    if os.environ.get("RAYS3D") or os.environ.get("LONG") or os.environ.get("NIGHT"):
         out = a[a.index("--out") + 1]; os.makedirs(out, exist_ok=True)
         json.dump({"results": [{"label": n, "samples": {"frame_ms": [16.0] * 3, "frame_ms.p99": [19.0] * 3}} for n in names]}, open(out + "/bench.json", "w"))
     out = a[a.index("--out") + 1]
@@ -225,6 +226,30 @@ if [[ -n ${LONG:-} ]]; then
   END='30 minutes' want 0 launch on; touch "$t/stuck"; want 0 flat; is "$([[ -f $t/down ]] && echo down)" down "3D that doesn't go off ends the game"; rm "$t/stuck"; want 0 down; game_off
   END='30 minutes' want 0 launch on; want 0 do walk:400; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel"; sleep 6; [[ -f $t/down && -s $g_/CARD-FAULT ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }
   want 1 follow; want 1 fetch xid; game_off; END=$(in_min 30) want 1 launch
+  is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+if [[ -n ${NIGHT:-} ]]; then
+  export FULL=1 QUICK=.03 BUILDS=$t/builds SAVES=$t/saves; P=$here/night; T=$t/.cache/aberrant-long; g_=$t/.cache/aberrant-guard; st=$inst/lab/steam
+  for m in mod-cf1a6d4 mod-8dc7e0a mod-hallway-25b51fc; do mkdir -p "$BUILDS/$m"; cp "$here"/../dist/* "$BUILDS/$m/"; echo "$m" >"$BUILDS/$m/dxgi.dll"; done
+  for v in user-1229-sinkhole user-1229-hallway; do mkdir -p "$SAVES/$v/remote"; echo "$v" >"$SAVES/$v/remote/slot"; done; mkdir -p "$st/remote"; echo own >"$st/remote/slot"
+  : >"$t/kernel"; printf '#!/bin/sh\ncase " $* " in *" -kf "*) exec tail -f -n0 %s ;; *) cat %s ;; esac\n' "$t/kernel" "$t/kernel" >"$t/.local/bin/journalctl"; chmod +x "$t/.local/bin/journalctl"
+  trap 'kill $g $(cat "$t/game" "$g_/pid" 2>/dev/null) 2>/dev/null; pkill -f "^tail -f -n0 $t/kernel"; pkill -f "(longrun|night).py .* aberrant( |$)"; rm -rf "$t"' EXIT
+  game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }
+  begin() { cp "$BUILDS/$1/dxgi.dll" "$inst/install/"; want 0 start "$2"; is "$(cat "$st/remote/slot")" "$3" "the save for it"; }
+  want 1 start new; [[ ! -f $t/game ]] && echo "ok: not while an instance is up" || { echo FAIL; rc=1; }
+  touch "$t/down"; want 1 start new; is "$(cat "$st/remote/slot")" own "no build there: the saves are untouched"; want 0 put
+  begin mod-cf1a6d4 new user-1229-sinkhole; is "$(now mode) $(now ray_tracing) $(now half_width) $(now feedback) $(now ui_dump) $(now renderer)|" "sbs 1 0 0 0 |" "everything on, full width, the lab's switches there"
+  want 0 key w; want 1 hallway; want 2 forms sbs; want 2 specks 5; want 0 basics; want 0 look; want 0 sinkhole; want 0 costs
+  is "$(ls -d "$OUT"/basics-*/shots/*basics-fade-front*.jpg | wc -l) $(grep -c '"arm"' "$OUT"/sinkhole-*/arms.jsonl)" "2 4" "pictures and numbers fetched"
+  is "$(now half_width) $(now ui_hidden) $(now ui_fade) $(now mode)" "0 front 60 sbs" "as it was after the parts"
+  want 0 down; game_off; begin mod-8dc7e0a old user-1229-sinkhole; is "$(now half_width)" 1 "half width from the start"; want 0 sinkhole; want 0 down; game_off
+  begin mod-hallway-25b51fc hall user-1229-hallway; want 0 hallway walk; is "$(now feedback) $(now separation) $(now swap_eyes) $(now renderer)|" "0 32.5 0 |" "as it was"
+  want 0 hallway-costs; want 0 specks 900 600; want 0 forms off Return; want 0 gap; want 0 curtain
+  touch "$t/alone"; want 1 gap; is "$(now mode)$(now ray_tracing)" off0 "a fault turns 3D and rays off"; want 1 curtain; rm "$t/alone"; want 0 down; game_off
+  want 0 restore; is "$(cat "$st/remote/slot")" own "the instance's own saves are back"; want 0 put
+  begin mod-cf1a6d4 new user-1229-sinkhole; (sleep 4; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel") & QUICK=1 want 1 sinkhole
+  [[ -f $t/down && -s $g_/CARD-FAULT ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }; game_off; want 1 start new; [[ ! -f $t/game ]] && echo "ok: no second launch" || { echo FAIL; rc=1; }
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
   [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
 fi
