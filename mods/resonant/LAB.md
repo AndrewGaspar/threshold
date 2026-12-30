@@ -714,13 +714,14 @@ What comes next is step 4, above.
 ## Path tracing in 3D with half width and 2x: the plan (waits for a word of its own)
 
 **Not run.** Three things together: rays for both eyes, half width, frame generation per eye. Only after each has passed on its own: the first two (above),
-then `lab/fg run` (next section). `lab/fg-pt` does it, on an instance of its own (`aberrant-fg-pt`) with the same guard (`lab/guard`): the first `Xid` or
+then `lab/fg run` (next section). Nobody plays, no other lab instance is up, no other session uses the card: `launch` asks `rays3d clear` and refuses otherwise.
+It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`aberrant-fg-pt`) with the same guard (`lab/guard`): the first `Xid` or
 `NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
 
 ```sh
 PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED, 7 minutes
 export MOD=~/.cache/threshold/step3-fgpt-23e324c   # the build that passed the stand-in tests (dxgi.dll 7c9af7ad8005), read-only
-mods/resonant/lab/fg-pt pre                # 14 GB of graphics memory free (20 GB at 3840x2160)
+mods/resonant/lab/fg-pt pre                # reads only; `launch` wants 22 GB of graphics memory free
 mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world, a look before each key
 mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 5 minutes
 mods/resonant/lab/fg-pt hold walk 120      # then hold load 60, hold cutscene 60

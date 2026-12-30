@@ -18,7 +18,7 @@ cat >"$t/.local/bin/ssh" <<'S'
 #!/usr/bin/env bash
 while [[ $1 == -* ]]; do shift 2; done; shift; cd "$HOME"; exec bash -c "$*"
 S
-printf '#!/bin/sh\ncase "$*" in *memory.free*) echo "${FREE:-24000}" ;; *) echo "9000 MiB, 32607 MiB" ;; esac\n' >"$t/.local/bin/nvidia-smi"
+printf '#!/bin/sh\ncase "$*" in *memory.free*) echo "${FREE:-24000}" ;; *compute-apps*) echo "4242, ${BIG:-300}, a program" ;; *memory.used*nounits*) echo "${USED:-9000}" ;; *) echo "9000 MiB, 32607 MiB" ;; esac\n' >"$t/.local/bin/nvidia-smi"
 printf '#!/bin/sh\n[ -z "$XID" ] || echo "kernel: NVRM: Xid (PCI): 109"\n' >"$t/.local/bin/journalctl"
 cat >"$t/.local/bin/quiver" <<'Q'
 #!/usr/bin/env python3
@@ -42,11 +42,13 @@ if os.path.exists(ini):
         s["pairs"] += k; s["rays"] += k * (2 if fault == "twice" else 1); s["alone"] += k * (fault == "alone"); s["missed"] += k * (fault == "hud")
     if fg: s["sent"]["own" if conf("mode") == "off" else "packed" if s["menu"] else "pair"] += k; s["shown"] += k * (fg + 1) * (not s["menu"])
 s["t"] = now
-if a[0] == "list": print("%s  steam:3669870  1920x1080@60  %s  quiver-only" % (os.environ["NAME"], "down" if os.path.exists(home + "/down") else "up"))
+if a[0] == "list":
+    if os.environ["NAME"] != "aberrant-fg": print("aberrant  steam:3669870  1920x1080@60  %s  quiver-only" % ("up" if fault == "lab" else "down"))
+    print("%s  steam:3669870  1920x1080@60  %s  quiver-only" % (os.environ["NAME"], "down" if os.path.exists(home + "/down") else "up"))
 elif a[0] == "down": open(home + "/down", "w")
 elif a[0] == "up": os.path.exists(home + "/down") and os.remove(home + "/down")
 elif a[0] == "status": print('{"state":{"run":{"phase":"frame","id":1}}}')
-elif a[0] == "host": print('{"host":{"gpu_users":%s}}' % ('[{"owner":"host","program":"Their.exe"}]' if fault == "plays" else "[]"))
+elif a[0] == "host": print('{"gpu_lock":%s,"host":{"gpu_users":%s}}' % ('{"owner":"somebody"}' if fault == "locked" else "null", '[{"owner":"host","program":"Their.exe"}]' if fault == "plays" else "[]"))
 elif a[0] == "key": s["menu"] ^= a[2] == "Escape"
 elif a[0] == "mouse": s["pan"] = now
 elif a[0] == "launch":
@@ -96,6 +98,8 @@ if [[ $rays ]]; then
   want 0 pre
   FREE=9000 want 1 pre; FREE=9000 want 1 launch; FAULT=plays want 1 launch; SIZE=3840x2160 FREE=16000 want 1 launch
   XID=1 want 1 launch
+  for f in lab locked; do FAULT=$f want 1 launch; done
+  BIG=6000 want 1 launch; grep -q "not clear: 4242, 6000" "$t/said" && echo "ok: for that reason" || { echo FAIL; rc=1; }
   mkdir -p "$t/.cache/aberrant-guard"; echo "an older fault" >"$t/.cache/aberrant-guard/CARD-FAULT"; want 1 launch; rm "$t/.cache/aberrant-guard/CARD-FAULT"
   [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
   want 1 flat  # no guard
@@ -109,6 +113,7 @@ if [[ $rays ]]; then
   want 0 hold load 2
   again() { "$P" full >"$t/again" 2>&1 </dev/null && "$P" half >>"$t/again" 2>&1 </dev/null || { echo "FAIL: 3D doesn't come back after a fault"; tail -5 "$t/again"; rc=1; }; }
   why() { grep -q "$1" "$t/said" && echo "ok: for that reason" || { echo "FAIL: not \"$1\""; cat "$t/said"; rc=1; }; }
+  USED=30000 want 1 on 1; why "30000 MiB in use"; again
   FAULT=no-pt want 1 flat
   is "$(sed -n 's/^mode = //p' "$inst/install/aberrant.ini")" off "after a fault 3D is off"
   again

@@ -4,7 +4,7 @@
 #   lab/fg run                             frame generation per eye without rays
 #   session half; lab/rays3d              half width, and path tracing for two eyes, each on its own
 # passed: here only their combination is new. The guard is lab/guard, as everywhere: the first Xid or NVRM line kills the game and leaves
-# CARD-FAULT on rayblaster; nothing launches again while one is there, of whichever run.
+# CARD-FAULT on rayblaster. Nobody else may be on the card (rays3d clear); nothing launches again while one is there, of whichever run.
 #   pre            read-only: nobody plays, free graphics memory, no recent Xid, which DLL
 #   launch         the game path traced, 3D OFF, SIZE (default 1920x1080; later 3840x2160), HDR=1 for the person's HDR
 #   shot NAME      a screenshot        key K    one key, after looking at a screenshot
@@ -26,6 +26,7 @@ export INSTANCE=${INSTANCE:-aberrant-fg-pt} OUT=${OUT:-$(cd "$me/../../.." && pw
 W1=${SIZE%x*} H1=${SIZE#*x}; [[ $SIZE =~ ^[0-9]+x[0-9]+$ ]] || { echo "SIZE=WIDTHxHEIGHT"; exit 2; }
 # The person's path tracing and Ray Reconstruction (as in rays.py), DLSS Performance; the mod halves both widths itself.
 export PT=",reflections0,transparent3,diffuse0,direct2,direct_denoise1,debris1,pt3,pt_denoise2,rr1,render$((W1 / 2))x$((H1 / 2))"
+export MOST=${MOST:-29000}  # MiB in use on the card, desktop included, at which a step ends (as in rays3d)
 export NEED=${NEED:-$((W1 > 2560 ? 20000 : 14000))}  # MiB; one eye at 3840x2160 with 2x took 14.0 GB of the card's 32
 
 case ${1:-} in
@@ -35,6 +36,8 @@ esac
 case ${1:-} in
 launch)
   person_plays && exit 1
+  # The card is ours alone: no lab instance up (this one too: `down` first), nobody's lock or big program. Asked as `aberrant`, which exists.
+  mkdir -p "$OUT"; INSTANCE=aberrant GUARD_DIR=.cache/aberrant-guard "$me/rays3d" clear || exit 1
   # Any run's card fault, not only this instance's: somebody has to deal with it first (lab/guard).
   f=$(S "cat .cache/aberrant*guard/CARD-FAULT 2>/dev/null; exit 0") || { echo "no answer: not started"; exit 1; }
   [[ -z $f ]] || { echo "a card fault is on record, no launch: $f"; exit 1; }

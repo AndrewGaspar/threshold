@@ -32,7 +32,7 @@ look() { L shot $I "$OUT/$1.png" --settle 0 >/dev/null || echo "no screenshot $1
 # What Streamline says over two seconds. MODE: the DLSS-G mode wanted for a pair (0 off, 1 on, 3 dynamic), or -: the game's own picture.
 viewports() {
   [[ -z ${DRY:-} ]] || return 0
-  state >"$OUT/a.json"; sleep 2; state >"$OUT/b.json"
+  room; state >"$OUT/a.json"; sleep 2; state >"$OUT/b.json"
   python3 -I - "$OUT/a.json" "$OUT/b.json" "$1" "${2:-}" "$PT" <<'PY' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
 import json, sys
 a, b = (json.load(open(f))["pair"] for f in sys.argv[1:3])
@@ -94,7 +94,12 @@ both_ways() {  # NAME N: still, and turning there and back
   record "$1-pan" pan "$2"; local rc=$?
   L mouse $I -"$PAN" 0 --steps $((PAN / PAN_STEP)) >/dev/null; return $rc
 }
-begin() { ready; now_ok; say "== $*, $(date +%T), graphics memory $(memory)"; }
+room() {  # with path tracing: stop before the card is full
+  [[ -n $PT && -z ${DRY:-} ]] || return 0
+  local m; m=$(S nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null)
+  ((${m:-99999} < MOST)) || bad "graphics memory: ${m:-unknown} MiB in use, the limit is $MOST"
+}
+begin() { ready; now_ok; room; say "== $*, $(date +%T), graphics memory $(memory)"; }
 
 [[ ${1:-} != functions ]] || return 0  # lab/fg-pt
 case ${1:-} in

@@ -488,6 +488,7 @@ Streamline's DLSS-G takes several viewports that write into one back buffer: NVI
 keeps data per viewport and evaluates all at the present. Its text "supports just one viewport" belongs to creating a second swapchain.
 - The pair already gives each render its own viewport, 1 and 2, for DLSS, so the game's constants and tags go to the eye's own.
 - `render_once` exchanges the five copies around the second render: each eye has a set. When the game lets go of its set, the other is freed too.
+  At another size nothing needs freeing: the game's own copying (`0x1d9e340`, `0x1d9e580`) compares the size with the copy that is there and makes it anew [S].
 - After the game's tags, the mod tags the eye's half of the back buffer (type 53, no resource, only the rectangle).
 - The game keeps Streamline's functions in two pointers (`0x5ed7938` state, `0x5ed7940` options). The mod puts its own there: viewport 2 gets the same options
   in the same present. An update without a pair but in halves (a menu) switches both off and keeps their memory. With the game's own picture
