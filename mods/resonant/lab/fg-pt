@@ -55,7 +55,7 @@ launch)
   free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) || { echo "only ${free:-?} MiB free, wanted $NEED"; exit 1; }
   [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
   rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
-  sed -i 's/^mode = .*/mode = off\nframe_gen = 1/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 0/' "$OUT/mod/aberrant.ini"
+  sed -i '/^frame_gen = /d; s/^mode = .*/mode = off\nframe_gen = 1/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 0/' "$OUT/mod/aberrant.ini"
   printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nrows = \nonly_generated = 0\nfg_target = 0\nmax_fps = %s\n' "$CAP" >>"$OUT/mod/aberrant.ini"
   [[ $(grep -cxE 'mode = off|frame_gen = 1|half_width = 0|ray_tracing = 1|pictures = 1' "$OUT/mod/aberrant.ini") == 5 ]] || { echo "the config isn't as wanted"; exit 1; }
   "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null

@@ -158,7 +158,7 @@ if [[ $rays && $PART == run ]]; then
   want 0 view
   SHOW=200 want 0 run
   is "$(ls "$OUT"/full-width/rows-control-still.bin "$OUT"/rows-control-still.bin | wc -l) $(ls "$OUT"/rows-small-fg6-*.bin | wc -l) $(grep -c "^== perf, \(full\|half\) width" "$OUT/result.txt")" "2 0 2" "both widths, each with its own recordings and its speed"
-  is "$(ls "$OUT"/full-width/rows-hall-fg[0136]-{still,walk}.bin | wc -l) $(grep -c 'copy 3, .* light: offset -4[12]' "$OUT/result.txt") $(grep -c '^rows = $' "$inst/install/aberrant.ini")" "8 16 1" "the hallway: eight recordings, copy 3's depth in each, the rows as before"
+  is "$(ls "$OUT"/full-width/rows-hall-fg[0136]-{still,walk}.bin | wc -l) $(grep -c 'copy 3, .* light, .* s: offset -4[12]' "$OUT/result.txt") $(grep -c '^rows = $' "$inst/install/aberrant.ini")" "8 16 1" "the hallway: eight recordings, copy 3's depth in each, the rows as before"
   is "$(cat "$t/turned")" -250 "the view is where the run began"
   grep -A3 "small bright" "$OUT/result.txt" | grep -q "missing left -" && { echo "FAIL: nothing counted"; rc=1; }
   want 0 perf
