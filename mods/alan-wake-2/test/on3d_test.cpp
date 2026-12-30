@@ -12,6 +12,7 @@
 #include <map>
 #include <algorithm>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -159,7 +160,15 @@ static uint64_t g_end(void* r) {  // 0x2239730
   if (var<int>(0x377f2c8) && var<Copy*>(kHudless) && var<Copy*>(kTagged)) memcpy(var<Copy*>(kTagged)->d3d->what, var<Copy*>(kHudless)->d3d->what, 8);
   return ends++, 0;
 }
-static uint64_t g_present(void*) { return set_options(), 0; }
+static std::function<void(IDXGISwapChain*, uint64_t)> on_present;  // the mod's, below Streamline
+static int depth_reads = 0;
+static uint64_t g_present(void*) {
+  set_options();
+  auto reach = [] { if (on_present) on_present(reinterpret_cast<IDXGISwapChain*>(0x10), 0); };
+  if (sl[1].mode) for (int i = 0; i < 2; i++) std::thread(reach).join();  // Streamline's own thread, the generated picture too
+  else reach();
+  return 0;
+}
 static void g_store(void*) { stores++; }
 static uint64_t (*world)(void*, void*, void*, void*) = g_world;
 static void (*apply)(void*, const uint8_t*, uint32_t) = g_apply;
@@ -239,7 +248,8 @@ bool install(uintptr_t r, void* d, void** o) {
 }
 void closeup_prepare() {}
 double closeup_separation(const th::stereo_common::Options& o, const void*, bool, bool*) { return o.separation_mm; }
-void closeup_present(IDXGISwapChain*) {}
+static DWORD renderer;
+void closeup_present(IDXGISwapChain* sc) { depth_reads++; if (!sc || GetCurrentThreadId() != renderer) printf("FAIL: the game's memory is read on another thread\n"), fails++; }
 std::string closeup_status() { return {}; }
 bool picture_prepare() { return true; }
 bool picture_prepare_wide() { return true; }
@@ -292,7 +302,7 @@ void hook_batch_end() {}
 void hypr_set_window_tag(const std::string& t) { told += "tag[" + t + "] "; }
 int hypr_display_stereo_now() { return 0; }
 void quiver_stereo_layout(const char* l) { told += std::string(l) + "@" + std::to_string(worlds) + " "; }  // and after how many world renders
-void present_on(PresentFn) {}
+void present_on(PresentFn f) { on_present = f; }
 void present_log_faults() {}
 void present_set_width_scale(unsigned) {}
 unsigned present_width_scale(IDXGISwapChain*) { return 1; }
@@ -314,6 +324,7 @@ static bool half(uint32_t v) {
 
 int main(int argc, char**) {
   setvbuf(stdout, nullptr, _IONBF, 0);
+  overlap::renderer = GetCurrentThreadId();
   image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x3c00000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
   camera();
   var<uint8_t>(0x377f29e) = 1;  // DLSS is there
@@ -429,6 +440,7 @@ int main(int argc, char**) {
     updates(1);
     CHECK(generated());
   }
+  depth_reads = 0, updates(5); CHECK(depth_reads == 5);
   fg.dlss_fg = 3, with(fg);
   CHECK(both() && generated() && sl[2].frames == 3);
   // A menu: no generated pictures, the memory stays; and back.

@@ -359,9 +359,22 @@ uint64_t end_hook(void* ri) {
   return r;
 }
 
+// The swapchain of the last present that reached us. With frame generation Streamline makes those, also the rendered
+// pictures', on a thread of its own while the game goes on. What reads the game's memory waits for the game's present.
+std::atomic<IDXGISwapChain*> g_last_sc{nullptr};
+std::atomic<DWORD> g_presenting{0};  // the renderer's thread, during its present
+
+uint64_t engine_present(void* obj) {
+  g_presenting = GetCurrentThreadId();
+  const uint64_t r = o_present(obj);
+  g_presenting = 0;
+  if (IDXGISwapChain* sc = g_last_sc) closeup_present(sc);  // does nothing if it was called during the present
+  return r;
+}
+
 uint64_t present_hook(void* obj) {
   ProfPart part(Part::present);
-  if (!trace_active()) return o_present(obj);
+  if (!trace_active()) return engine_present(obj);
   void* impl = obj ? field<void*>(obj, 0) : nullptr;
   void* sc = impl ? field<void*>(impl, 8) : nullptr;
   {
@@ -373,7 +386,7 @@ uint64_t present_hook(void* obj) {
     }
   }
   trace_enter('P');
-  uint64_t r = o_present(obj);
+  uint64_t r = engine_present(obj);
   trace_leave('P');
   trace_update_end();
   return r;
@@ -548,7 +561,8 @@ void features_register() {
   });
   present_on([](IDXGISwapChain* sc, uint64_t) {
     if (overlap::g_layout == Output::sbs) overlap::g_wide = present_width_scale(sc) == 2;
-    overlap::closeup_present(sc);
+    overlap::g_last_sc = sc;
+    if (overlap::g_presenting == GetCurrentThreadId()) overlap::closeup_present(sc);
     if (!trace_active()) return;
     trace_mark('D');
     std::lock_guard lk(overlap::g_mu);
