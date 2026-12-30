@@ -22,7 +22,7 @@ CONF=$R/prefix/drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant/rend
 # A folder with some slots only goes on top of the whole one, as in lab/night.
 whole_save() {
   local v=$HOME/.cache/threshold/saves/control-resonant; [[ -n $SAVE && ! -d $v/$SAVE/remote ]] || return 0
-  (umask 077; rm -rf "$OUT/saves"; mkdir -p "$OUT/saves/$SAVE/remote" && cp "$v/user-1229-hallway/remote/"* "$v/$SAVE/"slot-* "$OUT/saves/$SAVE/remote/") && export SAVES=$OUT/saves
+  (umask 077; rm -rf "$OUT/saves"; mkdir -p "$OUT/saves/$SAVE/remote" && cp "$v/user-1229-hallway/remote/"* "$OUT/saves/$SAVE/remote/" && cp "$v/$SAVE/"slot-* "$OUT/saves/$SAVE/remote/") && export SAVES=$OUT/saves
 }
 saved() { S "grep -E 'FGMode|FGTarget|PTQuality|DLSSRR|(Output|Render)Resolution|VSync' $CONF" | tr -d '\t\n'; echo; }
 mark() { [[ -n ${DRY:-} ]] || log | wc -l >"$OUT/mark"; }
@@ -66,7 +66,7 @@ pace)
   for how in stand move; do
     [[ $how == stand ]] || for ((k = 0; k < ${LAPS:-7}; k++)); do
       L mouse $I 500 0 --steps 60; L key $I w --hold 900; L mouse $I -500 0 --steps 60; L key $I s --hold 900; done >/dev/null 2>&1 &
-    L bench $I --gpu --frames --rounds 1 --settle 3 --window "$([[ $how == move ]] && echo 30 || echo 10)" --samples 0 --out "$OUT/pace-$how" --variant 'dynamic=install:aberrant.ini:[debug]max_fps=0' || say "  the bench failed ($how)"
+    L bench $I --gpu --frames --rounds 1 --settle 3 --window "$([[ $how == move ]] && echo "${WINDOW:-30}" || echo 10)" --samples 0 --out "$OUT/pace-$how" --variant 'dynamic=install:aberrant.ini:[debug]max_fps=0' || say "  the bench failed ($how)"
     wait
   done
   conf '[debug]max_fps=0' && CAP=1000 viewports 3; conf "[debug]max_fps=$CAP" || bad "the limit isn't back"

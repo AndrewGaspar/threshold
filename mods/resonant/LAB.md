@@ -1203,3 +1203,18 @@ where Streamline presents its generated ones too (seen 2026-12-30: all of them a
 the rows of the next 240, and `lab/pictures_fg.py` checks: as many pictures per pair as asked for; standing still, each half shows its own eye, and the
 left half the left eye (against the recording without frame generation); turning, both halves move from picture to picture, alike. A half
 whose generated pictures are copies, the other eye or black fails; `pictures_fg.py selftest` makes each of these faults.
+
+### 0.4.1 in the game (30 December, 09:14 to 09:30, `lab/fg-menu`)
+
+Instance `aberrant-fg-pt`, two starts of the frozen package (dxgi.dll c32ef8425762), 3840x2160 at 240 Hz (virtual display), HDR, path tracing, V-Sync off, at most 60 pairs a second except in the last row. Live, from the mod's log, the lab's counters and pictures looked at; no Xid.
+
+| What | Result |
+| --- | --- |
+| Dynamic chosen by hand in the game's Graphics page, in 3D | The menu stays whole in both halves and nothing is generated in it. One pause of 1.2 s on the way back into the world, then both eyes in mode 3, all at 4x, 58 pairs and 232 pictures a second. |
+| Saved | `"m_eDLSSFGMode": 6` right after leaving the menu and after quitting through the game's own Exit. |
+| `frame_gen` 0 and 1 while playing, three times | 0: the game's flat picture with its own generation, the log says why there is no 3D and what to do. 1: 3D with generation again. No pause of 300 ms or more. |
+| Prompt key after the camera stops (3c5e88a) | At the case's depth in all 28 pictures with the key (8 stops, walks of 500 and 1100 ms, the first picture within about a second, then every 1.4 s). `offsets.py`: -16.1 to -17.5 in the 17 measured. 0.4.0's code had shown the fault in one picture, so this makes it unlikely, not impossible. |
+| Second start with dynamic saved | "still starting it" once at 8.7 s, 3D by itself at 25.3 s (the logos before that are flat), then Continue into the world with mode 3 in both eyes. |
+| No limit, under the GPU lock (intervals between presents, generated ones included) | Standing 10 s: 232 and 235 fps, 1 % low 186 and 191, p99 5.1 and 4.9 ms. Walking and turning, 30 s and 120 s: 229 and 229 fps, 1 % low 170 and 174, p99 5.5 and 5.3 ms. No pause of 300 ms or more. |
+
+Not covered: the mod's page in Quiver (the lab changes aberrant.ini), V-Sync on, a real display, other rooms.
