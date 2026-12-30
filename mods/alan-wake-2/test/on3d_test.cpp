@@ -589,7 +589,7 @@ int main(int argc, char**) {
   mixed = 0, updates(5); CHECK(!mixed && hists == 8);
   for (uintptr_t mode : {0x38a493e, 0x38a494a, 0x3792c90})
     var<uint8_t>(mode) = 1, refused(pt, "no 3D: path tracing is on, in a mode that keeps", "path tracing 1 (setting 1)"), var<uint8_t>(mode) = 0;
-  config("stereo.ray_tracing", "0"), with(pt); CHECK(both());
+  config("stereo.ray_tracing", "0"), with(pt), mixed = 0, updates(5); CHECK(worlds == 30 && !mixed && hists == 8 && scene_fault.empty());
   refused(rt, "no 3D: ray tracing is on: turn it off", "ray tracing 1");
   config("stereo.path_tracing", "0"), config("stereo.ray_tracing", "1");
   config("stereo.ray_tracing", "0"), refused(rt, "no 3D: ray tracing is on: turn it off", "ray tracing 1");
