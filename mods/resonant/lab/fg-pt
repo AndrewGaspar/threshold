@@ -37,8 +37,8 @@ esac
 case ${1:-} in
 launch)
   person_plays && exit 1
-  # The card is ours alone: no lab instance up (this one too: `down` first), nobody's lock or big program. Asked as `aberrant`, which exists.
-  mkdir -p "$OUT"; INSTANCE=aberrant GUARD_DIR=.cache/aberrant-guard "$me/rays3d" clear || exit 1
+  # The card is ours alone: no lab instance up (this one too: `down` first), nobody's lock or big program.
+  before_launch
   # Any run's card fault, not only this instance's: somebody has to deal with it first (lab/guard).
   f=$(S "cat .cache/aberrant*guard/CARD-FAULT 2>/dev/null; exit 0") || { echo "no answer: not started"; exit 1; }
   [[ -z $f ]] || { echo "a card fault is on record, no launch: $f"; exit 1; }
@@ -47,18 +47,14 @@ launch)
   [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
   rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
   sed -i 's/^mode = .*/mode = off\nframe_gen = 1/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 0/' "$OUT/mod/aberrant.ini"
-  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\nfg_target = 0\n' >>"$OUT/mod/aberrant.ini"
+  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\nfg_target = 0\nmax_fps = %s\n' "$CAP" >>"$OUT/mod/aberrant.ini"
   [[ $(grep -cxE 'mode = off|frame_gen = 1|half_width = 0|ray_tracing = 1|pictures = 1' "$OUT/mod/aberrant.ini") == 5 ]] || { echo "the config isn't as wanted"; exit 1; }
   "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null
   "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
   L down $I; "$me/session" settings "$SIZE" ${HDR:+hdr} rays || exit 1
   L edit $I "display=$SIZE@240" "display.hdr=$([[ -n $HDR ]] && echo on || echo off)" sight=on && "$me/step3" make || exit 1  # sight: for perf
-  "$me/step3" watch "${MINUTES:-40}" && "$me/step3" saves || exit 1
-  ready; person_plays && exit 1
-  launch --mod "$OUT/mod" --wait frame --timeout 180 || { log | tail -30; exit 1; }
-  sync_ok || abort "not on ntsync"
-  L shot $I "$OUT/launch.png" --settle 2; log | grep -aE 'swapchain|game build|engine:'
-  echo "3D is off. Into the world, a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
+  start_game "${MINUTES:-40}"
+  echo "3D is off. Into the world with Continue (Return only, not the Load Game screen), a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
 flat)
   begin "3D off, path traced"; conf '[stereo]mode=off' "[debug]renderer=fg0$PT" || bad "the config wasn't read"; sleep 5; look flat
   [[ -z ${DRY:-} ]] || { L call $I renderer; exit 0; }
@@ -89,13 +85,13 @@ run)
   say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png. Frame generation is still on" ;;
 perf)
   begin perf; conf '[debug]fg_target=0' '[stereo]mode=sbs' '[stereo]half_width=1' "[debug]renderer=fg1$PT"; sleep 3; viewports 1 1 || bad perf
-  v="install:aberrant.ini:[debug]pictures=0;install:aberrant.ini:[debug]renderer"  # reading every picture back costs time
+  v="install:aberrant.ini:[debug]pictures=0;install:aberrant.ini:[debug]max_fps=0;install:aberrant.ini:[debug]renderer"  # reading every picture back costs time; the only part without the limit
   [[ -n ${DRY:-} ]] || from=$(log | wc -l)
   L bench $I --gpu --frames --power --rounds "${ROUNDS:-3}" --settle 5 --window 10 --samples 0 --out "$OUT/perf" \
     --variant "pt=$v=fg0$PT" --variant "pt-2x=$v=fg1$PT" \
     --variant "pt-3x=$v=fg2$PT" --variant "pt-4x=$v=fg3$PT" --variant "pt-dynamic=$v=fg6$PT"; rc=$?
-  conf '[debug]pictures=1' "[debug]renderer=fg0$PT"; sleep 2; now_ok; [[ -z ${DRY:-} ]] || exit $rc
-  say "  $SIZE${HDR:+ HDR}, DLSS Performance, half width per eye, under the GPU lock, 5 s of settling included:"
+  conf "[debug]max_fps=$CAP" '[debug]pictures=1' "[debug]renderer=fg0$PT" || bad "the limit isn't back"; sleep 2; now_ok; [[ -z ${DRY:-} ]] || exit $rc
+  say "  $SIZE${HDR:+ HDR}, DLSS Performance, half width per eye, no limit on the rate, under the GPU lock, 5 s of settling included:"
   log | tail -n +$((from + 1)) | grep -aoE 'renderer: "fg[0-9].* for .*' | sed -E 's/"(fg[0-9])[^"]*"/\1/; s/^/  /' | tee -a "$OUT/result.txt"; exit $rc ;;
 *) sed -n 2,22p "$0"; exit 2 ;;
 esac

@@ -115,6 +115,13 @@ int main() {
   bool still = false;
   for (int i = 0; i < 10; i++) m.x += 0.001f, still = s.still(around(0.43, 0.42, 0.05, 0.02), m, 10 + uint64_t(i));
   CHECK(still && !s.still(around(m.x + 0.01, 0.42, 0.05, 0.02), m, 21));
+  // A rectangle that cuts goes along with what is under it.
+  auto is = [](Span s, double a, double b) { return s.x0 == a && s.x1 == b; };
+  CHECK(is(cut_for(100, 150, 3840, -6.2, -6.2, false), 93, 144) && is(cut_for(100, 150, 3840, 6.2, 6.2, false), 106, 157));
+  CHECK(is(cut_for(100, 150, 3840, -6.2, -6.2, true), 93, 150) && is(cut_for(100, 150, 3840, 6.2, 6.2, true), 100, 157));  // something under it stays
+  CHECK(is(cut_for(100, 150, 3840, -6.2, 3, false), 93, 153));   // two depths
+  CHECK(is(cut_for(0, 3840, 3840, 6.2, 6.2, false), 0, 3840));   // the whole target
+  CHECK(is(cut_for(2, 3838, 3840, -6.2, 6.2, false), 0, 3840));  // never past it
   puts(fails ? "FAILED" : "PASSED");
   return fails != 0;
 }

@@ -19,12 +19,13 @@ stop() { kill $(cat "$t/game" "$t/.cache/$name-guard/pid" 2>/dev/null) 2>/dev/nu
 trap 'stop; rm -rf "$t"' EXIT
 rays=${PT:+1}; unset PT; name=aberrant-fg${rays:+-pt}
 export NAME=$name
-export HOME=$t FAKE=$t LAB=$here MOD=$t/mod OUT=$t/out PATIENCE=5 COUNT=96
-unset INSTANCE GUARD_DIR DRY
+export HOME=$t FAKE=$t LAB=$here MOD=$t/mod OUT=$t/out PATIENCE=5 COUNT=96 GAP=0  # GAP: no two minutes between launches here
+unset INSTANCE GUARD_DIR DRY SLOT CAP SETTLE
 at=drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant; inst=$t/Games/quiver-lab/instances/$name
 theirs=$t/.local/share/Steam/steamapps/compatdata/3669870/pfx/$at
 mkdir -p "$t"/.local/bin "$inst"/{lab/runs/r1,install} "$inst/prefix/$at" "$theirs" "$MOD" "$OUT" "$t/.local/share/Steam/userdata/1/3669870/remote"
 cp "$here/../dist/aberrant.ini" "$MOD/"; touch "$MOD/dxgi.dll" "$t/down" "$t/.local/share/Steam/userdata/1/3669870/remote/save"
+(cd "$t/.local/share/Steam/userdata/1/3669870/remote" && echo "x auto-6 y" >preferences_savegame && echo last >slot-0_auto-6-header && echo wanted >slot-0_auto-4-header)
 echo '{"m_eDLSSFGMode": 6, "m_DLSSRR": true, "m_ePTQuality": 3, "m_eHdrQuality": 1}' >"$theirs/renderer.ini"; sum=$(sha256sum <"$theirs/renderer.ini")
 cat >"$t/.local/bin/ssh" <<'S'
 #!/usr/bin/env bash
@@ -49,7 +50,7 @@ conf = lambda k: re.search(rf"^{k} = ?(.*)", open(ini).read(), re.M)[1]
 now = time.time()
 if os.path.exists(ini):
     s.setdefault("factors", [0] * 6); s.setdefault("changes", 0); s.setdefault("rays", 0); s.setdefault("missed", 0); s.setdefault("alone", 0)
-    k = int((now - s["t"]) * 60); fg = (re.findall(r"\d+", conf("renderer")) or ["0"])[0]; fg = int(fg)
+    k = int((now - s["t"]) * (200 if fault == "unlimited" else 60)); fg = (re.findall(r"\d+", conf("renderer")) or ["0"])[0]; fg = int(fg)
     two = conf("mode") == "sbs" and not s["menu"]
     if two:
         s["pairs"] += k; s["rays"] += k * (2 if fault == "twice" else 1); s["alone"] += k * (fault == "alone"); s["missed"] += k * (fault == "hud")
@@ -98,6 +99,7 @@ elif a[0] == "set":
             s["done"] = name
     open(ini, "w").write(text)
 elif a[0] == "bench":
+    if not all("[debug]max_fps=0;" in x for x in a if "=install:" in x): sys.exit("Error: timed with the limit on")
     open(run + "aberrant.log", "a").write('[1.0 1] renderer: "fg1,pt3,render960x540" for 15.0 s: 750 rendered (50.0/s), 1500 presented (100.0/s)\n')
 elif a[0] == "call" and a[2] == "renderer":
     r = re.findall(r"render(\d+x\d+)", conf("renderer")) or ["1280x720"]
@@ -107,7 +109,7 @@ elif a[0] == "call":
     extra = {"rays": {"hooked": pt, "allowed": pt, "done": [s["rays"]] * 3, "skipped": [0 if fault == "twice" else s["rays"]] * 3, "second_alone": s["alone"]},
              "half": {"wanted": half, "on": half and fault != "full-width", "missed": s["missed"]}}
     st = [0, 2 if fault == "status" else 0]; two = conf("mode") == "sbs"
-    print(json.dumps({"pair": {**extra, "pairs": s["pairs"], "stopped": False, "why": "", "probe": {"record": {"left": 0, "done": s["done"]}}, "fg": {
+    print(json.dumps({"presents": int(now * (205 if fault == "unlimited" else 58)), "pair": {**extra, "pairs": s["pairs"], "stopped": False, "why": "", "probe": {"record": {"left": 0, "done": s["done"]}}, "fg": {
         "wanted": True, "hooked": True, "running": bool(fg) and two, "refused": fault == "refused", "mode": 0 if not fg or s["menu"] and fault != "menu" else 3 if fg == 6 else 1, "frames": min(max(fg, 1), 5), "most": 5,
         "viewports": 4, "status": st, "results": [0, 0], "presented": [s["shown"], 0 if fault == "one" else s["shown"]], "sent": s["sent"], "tag_errors": 0, "released": 0,
         "now": 1, "factors": s["factors"], "changes": s["changes"], "target": 0, "dynamic": fault != "no-dynamic"}}}))
@@ -141,6 +143,7 @@ if [[ $rays && $PART == run ]]; then
   [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
   SHOW=200 want 0 run
   want 0 perf
+is "$(sed -n 's/^max_fps = //p' "$inst/install/aberrant.ini")" 60 "the limit is back after perf"
   grep -q '50.0/s), 1500 presented' "$OUT/result.txt" && echo "ok: perf notes the rates" || { echo "FAIL: no rates"; rc=1; }
   want 0 hold load 2
   want 0 down
@@ -187,12 +190,19 @@ fi
 want 0 pre
 FREE=5000 want 1 pre; FREE=5000 want 1 launch; FAULT=plays want 1 launch; [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
 want 1 on 1  # no guard
-FAULT=hooks want 1 launch; stop
-SHOW=8 want 0 launch
+FAULT=hooks want 1 launch; stop; [[ -f $t/down ]] && echo "ok: taken down again" || { echo "FAIL: still up"; rc=1; }
+FAULT=unlimited want 1 launch; stop; why "at the limit"; [[ -f $t/down ]] && echo "ok: taken down again" || { echo "FAIL: still up"; rc=1; }
+SLOT=auto-9 want 1 launch; why "isn't in place"
+SLOT=auto-4 SHOW=8 want 0 launch
+is "$(cat "$inst/lab/steam/remote/slot-0_auto-6-header")" wanted "Continue takes the save asked for"
+is "$(cat "$t/.local/share/Steam/userdata/1/3669870/remote/slot-0_auto-6-header")" last "the person's own saves are as they were"
+is "$(sed -n 's/^max_fps = //p' "$inst/install/aberrant.ini")" 60 "the limit is there from the start"
+want 0 key Return; ls "$OUT"/menu-*-Return.png >/dev/null && echo "ok: a picture after the key" || { echo "FAIL: no picture"; rc=1; }
+FAULT=unlimited want 1 control; why "isn't kept"
 is "$(sed -n 's/^frame_gen = //p;s/^mode = //p;s/^pictures = //p' "$inst/install/aberrant.ini" | tr '\n' ' ')" "sbs 1 1 " "the switch, 3D and the picture reading are on"
 is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 False 0 0" "FG, RR, path tracing and HDR off at launch"
 is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
-is "$(ls "$inst/lab/steam/remote")" save "a copy of the saves"
+is "$(ls "$inst/lab/steam/remote" | wc -l)" 4 "a copy of the saves"
 [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
 SHOW=150 want 0 run
 want 0 hold load 2

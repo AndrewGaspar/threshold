@@ -2,8 +2,11 @@
 # Frame generation in 3D (stereo.frame_gen, src/fg.h) on rayblaster, on an instance of its own. DRY=1 prints the lab commands.
 # Only after the coordinator's word. Ray tracing, path tracing and Ray Reconstruction off; 1920x1080, SDR, half side-by-side.
 #   pre            read-only: nobody plays, free graphics memory, no recent Xid, which DLL
-#   launch         the instance, its settings, saves, the guard, the game with 3D and the switch on, the game's own FG still off
-#   shot NAME      a screenshot        key K    one key, after looking at a screenshot
+#   launch         the instance, its settings, saves, the guard, the game with 3D and the switch on, the game's own FG still off. Only when
+#                  `rays3d clear` says so (nothing else up, 2 minutes since the last run), with the wallpaper paused and the kernel's lines kept
+#   shot NAME      a screenshot        key K    one key, after looking at a screenshot; takes the next picture itself (menu-TIME-K.png)
+# Into the world with "Continue", never through the Load Game screen: Return only. SLOT=auto-4 on launch puts that save where Continue looks (lab copy).
+# CAP=60: at most that many rendered pictures (pairs) a second, menus included, all the time but in fg-pt's perf. Generated ones come on top.
 #   run            in the world, standing still, nothing moving near: all of the steps below in order; stops at the first bad one
 #     control      3D without frame generation: what the checks say when nothing is generated
 #     on N         N generated pictures per rendered one (1 first; 2 and 3 after everything else): both viewports' state, the
@@ -22,7 +25,8 @@ set -uo pipefail
 me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 export INSTANCE=${INSTANCE:-aberrant-fg} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/fg} GUARD_DIR=${GUARD_DIR:-.cache/aberrant-fg-guard}
 . "$me/common.sh"
-PAN=${PAN:-2400} PAN_STEP=${PAN_STEP:-4} PT=${PT:-} COUNT=${COUNT:-240} NEED=${NEED:-12000} HZ=${HZ:-240} FG=${FG:-1}
+PAN=${PAN:-2400} PAN_STEP=${PAN_STEP:-4} PT=${PT:-} COUNT=${COUNT:-240} NEED=${NEED:-12000} HZ=${HZ:-240} FG=${FG:-1} CAP=${CAP:-60}
+[[ $CAP =~ ^[1-9][0-9]*$ ]] || { echo "CAP: a rate above 0"; exit 2; }
 state() { L call $I stereo 2>/dev/null; }
 now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
 bad() { echo "BAD: $*" | tee -a "$OUT/result.txt"; log >"$OUT/bad.log"
@@ -40,7 +44,7 @@ look() { L shot $I "$OUT/$1.png" --settle 0 >/dev/null || echo "no screenshot $1
 viewports() {
   [[ -z ${DRY:-} ]] || return 0
   room; state >"$OUT/a.json"; sleep 2; state >"$OUT/b.json"
-  python3 -I - "$OUT/a.json" "$OUT/b.json" "$1" "${2:-}" "$PT" "${ONLY:-}" "$HZ" "$OUT/rate" <<'PY' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
+  python3 -I - "$OUT/a.json" "$OUT/b.json" "$1" "${2:-}" "$PT" "${ONLY:-}" "$HZ" "$OUT/rate" "$CAP" <<'PY' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
 import json, os, sys
 a, b = (json.load(open(f))["pair"] for f in sys.argv[1:3])
 f, g, want, n, bad = a["fg"], b["fg"], sys.argv[3], sys.argv[4], []
@@ -57,6 +61,7 @@ print(f"  {rate:.0f} pairs per second, {rate * mean:.0f} pictures; pairs by fact
       (f"; aim {g['target'] or 'the display'}, dynamic mode {'supported' if g['dynamic'] else 'NOT supported'}" if g["mode"] == 3 else ""))
 m = b.get("markers", {})
 if m.get("stopped"): print(f"  (the markers went back to the screen: {m['stopped']}; not frame generation's)")
+if rate > 1.5 * float(sys.argv[9]): bad.append(f"the limit of {sys.argv[9]} a second isn't kept")
 if b["stopped"]: bad.append("3D stopped itself")
 if g["refused"]: bad.append("Streamline refused it for two eyes")
 if g["tag_errors"]: bad.append(f"{g['tag_errors']} tags refused")
@@ -127,7 +132,39 @@ room() {  # with path tracing: stop before the card is full
 # What FG asks for, for viewports and for the picture checks.
 asked() { [[ $FG == 6 ]] && echo 3 || echo "1 $FG"; }
 each() { [[ $FG == 6 ]] && echo any || echo "$FG"; }
-begin() { ready; now_ok; room; say "== $*, $(date +%T), graphics memory $(memory)"; }
+begin() { ready; now_ok; room; say "== $*, $(date +%T), at most $CAP pairs a second, graphics memory $(memory)"; }
+# After the hang of 2026-12-30 (raytracing.md, section 10): what every launch does first, and what ends it.
+before_launch() {
+  mkdir -p "$OUT"; INSTANCE=aberrant GUARD_DIR=.cache/aberrant-guard "$me/rays3d" clear || exit 1  # asked as `aberrant`, which exists
+  declare -F wallpaper >/dev/null || { echo "lab/common.sh can't pause the wallpaper yet: not started"; exit 1; }
+  keep_kernel start || exit 1
+}
+continue_from() {  # SLOT, in the lab's copy of the saves, goes where the game's "Continue" looks; as in lab/night
+  [[ -n ${SLOT:-} ]] || return 0
+  [[ $SLOT =~ ^(auto|key)-[0-9]+$ ]] || { echo "SLOT: auto-N or key-N"; return 1; }
+  S "set -e; cd $R/lab/steam/remote; last=\$(grep -aoE 'auto-[0-9]+|key-[0-9]+|return' preferences_savegame | head -1); [ -n \"\$last\" ]; [ -e slot-0_$SLOT-header ]
+     [ \"\$last\" = $SLOT ] || for f in slot-0_$SLOT-*; do cp \"\$f\" slot-0_\$last-\${f#slot-0_$SLOT-}; done" || { echo "the save $SLOT isn't in place: not started"; return 1; }
+}
+unlaunch() { echo "$*"; "$me/step3" down; wallpaper restore; keep_kernel failed; exit 1; }  # a launch that came to nothing leaves nothing up
+menu_rate() {  # the first menu ran at over 200 a second without a limit
+  [[ -z ${DRY:-} ]] || return 0
+  state >"$OUT/a.json"; sleep 3; state >"$OUT/b.json"
+  python3 -I - "$OUT/a.json" "$OUT/b.json" "$CAP" <<'PY'
+import json, os, sys
+a, b = (json.load(open(f))["presents"] for f in sys.argv[1:3])
+rate = (b - a) / max(os.path.getmtime(sys.argv[2]) - os.path.getmtime(sys.argv[1]), .1)
+print(f"menu: {rate:.0f} pictures a second (limit {sys.argv[3]})"); sys.exit(rate > 1.5 * float(sys.argv[3]))
+PY
+}
+start_game() {  # after the settings: guard, saves, wallpaper, the game
+  "$me/step3" watch "$1" && "$me/step3" saves && continue_from || unlaunch "not started"
+  ready; person_plays && unlaunch "not started: the person plays"
+  wallpaper pause || unlaunch "the wallpaper isn't paused: not started"
+  launch --mod "$OUT/mod" --wait frame --timeout 180 || { log | tail -30; unlaunch "the game didn't start"; }
+  sync_ok || unlaunch "not on ntsync"
+  menu_rate || unlaunch "the menu isn't at the limit"
+  L shot $I "$OUT/launch.png" --settle 2; log | grep -aE 'swapchain|game build|engine:'
+}
 
 [[ ${1:-} != functions ]] || return 0  # lab/fg-pt
 case ${1:-} in
@@ -137,25 +174,24 @@ pre)
   [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) ;;
 launch)
   person_plays && exit 1
+  before_launch
   free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) || { echo "only ${free:-?} MiB free"; exit 1; }
   [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
   rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
   sed -i 's/^mode = .*/mode = sbs\nframe_gen = 1/' "$OUT/mod/aberrant.ini"
-  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\nfg_target = 0\n' >>"$OUT/mod/aberrant.ini"
+  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\nfg_target = 0\nmax_fps = %s\n' "$CAP" >>"$OUT/mod/aberrant.ini"
   [[ $(grep -cxE 'mode = sbs|frame_gen = 1|pictures = 1' "$OUT/mod/aberrant.ini") == 3 ]] || { echo "the config isn't as wanted"; exit 1; }
   "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null
   "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
   L down $I; "$me/session" settings || exit 1
   L edit $I display=1920x1080@240 display.hdr=off sight=off && "$me/step3" make || exit 1
-  "$me/step3" watch "${MINUTES:-35}" && "$me/step3" saves || exit 1
-  ready; person_plays && exit 1
-  launch --mod "$OUT/mod" --wait frame --timeout 180 || { log | tail -30; exit 1; }
-  sync_ok || abort "not on ntsync"
-  L shot $I "$OUT/launch.png" --settle 2; log | grep -aE 'swapchain|game build|engine:'
-  [[ -n ${DRY:-} ]] || log | grep 'frame generation for both eyes available' >/dev/null || { echo "BAD: its hooks aren't in"; exit 1; }
-  echo "into the world, a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
+  start_game "${MINUTES:-35}"
+  [[ -n ${DRY:-} ]] || log | grep 'frame generation for both eyes available' >/dev/null || unlaunch "BAD: its hooks aren't in"
+  echo "into the world with Continue (Return only, not the Load Game screen), a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
 shot) ready; L shot $I "$OUT/${2:?name}.png" --settle 1 ;;
-key) ready; L key $I "${2:?key}" ;;
+key)
+  ready; L key $I "${2:?key}" || exit; f=$OUT/menu-$(date +%H%M%S)-${2//[^A-Za-z0-9]/_}.png
+  L shot $I "$f" --settle "${SETTLE:-1}" >/dev/null && echo "$f" || { echo "no picture after the key: look before the next one"; ready; exit 1; } ;;
 control)
   begin control; conf "[debug]renderer=fg0$PT" '[debug]only_generated=0' '[stereo]mode=sbs'; sleep 3
   viewports 0 && look control && both_ways control 0 || bad "without frame generation: the checks don't fit this place, or 3D is wrong here" ;;
@@ -201,6 +237,6 @@ hold)
   log | tail -n +$((from + 1)) >"$OUT/hold-$n.log"; grep -aE 'frame generation:|stereo:|picture: .*BLACK' "$OUT/hold-$n.log" | tail -20
   ! grep -qaE 'refused it|(LEFT|RIGHT) BLACK after' "$OUT/hold-$n.log" || bad "$n: see above"; say "  $n ok" ;;
 down)
-  "$me/step3" down ;;
-*) sed -n 2,24p "$0"; exit 2 ;;
+  "$me/step3" down; rc=$?; wallpaper restore || { echo "the wallpaper isn't back"; rc=1; }; keep_kernel end || rc=1; exit $rc ;;
+*) sed -n 2,28p "$0"; exit 2 ;;
 esac

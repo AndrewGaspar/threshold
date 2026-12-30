@@ -494,6 +494,47 @@ What always differs is taken from a pair in 64 before, and listed once. It has s
 4. `perf-launch`, into the world, still, `perf`: 2D against 3D, 3840x2160 with HDR, the person's settings but for RT, PT, RR and frame
    generation; rayblaster's load before, during and after is kept beside it. Then `restore`.
 
+## The evening's parts (wait for a go)
+
+`P=mods/resonant/lab/night`: one command a part, for the three tables below, the hallway's (branch `wip/aberrant-hallway`) and the person's other reports. Each part is a list of settings with
+pictures of the same place and the mod's counters for each; it runs on rayblaster, comes back to `build/lab/night/PART-TIME`, and says what is wrong by the numbers. The pictures decide the rest;
+`offsets.py X0 Y0 X1 Y1 PICTURE` measures how far apart the eyes have a thing. `NIGHT=1 lab/rehearse` runs all of it against stand-ins: passed 2026-12-30, never run against the game.
+
+As in the long run: guard with its end time first, monitor, 3D and rays off at a fault. An Xid or `NVRM` line takes the game down on rayblaster and leaves `CARD-FAULT`; `start` refuses after that. So does
+it while anybody plays, an instance is up or the card is in use. Every `start` waits for the coordinator's word. The way into the world and to the place is by hand, a look before each key.
+
+**After the hang of 2026-12-30 (raytracing.md, section 10): how `night` and `longrun` start since.** Precautions, not a diagnosis; rehearsal still to run, never run against the game.
+
+- 60 pictures a second at most, in the menus and in play, and that limit stands next to every result: `debug.max_fps` in the mod, live, put to 0 only while something is timed. 0.3.0 hasn't got it: there vkd3d's limit
+  (`VKD3D_FRAME_RATE=60`) holds for the whole launch, and nothing can be timed. The first menu's rate is measured; if it is over the limit, the instance goes down.
+- `rays3d clear` waits until no lab run on rayblaster, whoever's, has written a file for 2 minutes.
+- Few menus: `start` puts the wanted save where "Continue" looks (lab copy only), so the way in is `Return` four times, with no Load Game screen. Back to a place: the pause menu once, not a tour.
+- `key` takes a picture 1 s after each key (`menu-TIME-KEY.png`), so that the screen at a fault is known.
+- All kernel lines go into a file of ours at the start and the end (`kernel-TIME-start.log`, `-end.log`): rayblaster's journal goes back a few hours. A report says "no Xid since TIME", with the time of the first line there.
+
+| | Command | What | Minutes: part, with the way there and the fetching |
+|---|---|---|---|
+| before | `$P put` | three builds and the saves, checked there; no game | (3, outside the slot) |
+| 1 | `$P start new` | 0.3.1, 3840x2160 HDR, path tracing, full width, 3D on | 5 |
+| | `$P basics` | a waypoint in view: the HUD at its depth and flat, each way of showing what is hidden, 2D, half width | 2.1, 5 |
+| | `$P look`, up to four times | jump point, enemy, prompt or sign, dialog panel | 0.2, 1 each |
+| | `$P costs` | the price of the HUD and of stage f, GPU lock | 3, 4 |
+| | `$P sinkhole` | in the room: half width on, off, on. `$P sinkhole-more` only if the second picture is still there | 1.5, 4 |
+| 2 | `$P start old` | 0.3.0, half width on | 5 |
+| | `$P sinkhole` | the fault has to show here, or the room proves nothing | 1.5, 4 |
+| 3 | `$P start hall` | 0.3.1 with `stereo.feedback`, at 0 but where said | 5 |
+| | `$P hallway walk` | 2D; 0, 1, 2; eyes swapped, no separation, half width, no path tracing, no rays | 3.5, 5 |
+| | `$P hallway-costs` | frame time at 0, 1, 2, GPU lock | 2.6, 3 |
+| | `$P specks Y H` | first an angle that specks; Y H: the strip of the picture with the jacket; then hands off. `specks.py` on the strips | 9.4, 14 |
+| | `$P forms off KEY`, `$P forms sbs KEY` | the page open and looked at, KEY opens the item with the number | 0.5, 2 each |
+| | `$P gap` | stage e, f, e, f, 2D | 2.3, 5 |
+| | `$P curtain` | 3D and 2D, path tracing on and off, no rays | 1.6, 4 |
+| 4 | `lab/longrun` | the two launches of the section on twenty minutes of play | 45 |
+
+About 23, 10, 45 and 45 minutes: two hours, in four slots that can be on different evenings. `$P down` after each launch; `$P restore` at the end puts the instance's own saves back and removes ours from rayblaster.
+Not known: whether these saves come near the Gap, the curtain, an enemy or a jump point; a part without its content is left out and said so. Not in it: "Forms" without the mod, which is only needed if the number is sliced
+with `forms off` too.
+
 ## Half width: the effect graphs (waits for a go)
 
 What failed in play: in one room a second, wider copy of the scene lay over the picture, with half width only. The cause is known from the code (raytracing.md, "Effect graphs"), not yet seen.
@@ -542,6 +583,23 @@ Then, for the person's other reports:
   | sbs, `separation` 0 | left half only: the first render, whatever it sees; both or none: the place | |
   | sbs, `stage` d, f; then Ray Reconstruction off; path tracing off (`debug.renderer`) | gone with one of them | which pass |
 - **Light on the curtain**: 2D and 3D, path tracing on and off. Ours only if 2D with path tracing doesn't have it.
+
+## Results: markers and half width (2026-12-30, 00:39:34 to 00:59:04, one launch, build 547ba17047eb = 0.3.1 of cf1a6d4)
+
+3840x2160 with HDR, path tracing and Ray Reconstruction, DLSS Performance, stage e. No limit on the frame rate. No crash or `NVRM` line. The next launch (0.3.0) ended with a hung card in the menu: raytracing.md, section 10.
+
+| Part | Result | How |
+|---|---|---|
+| waypoint | **at its object**: -24.7 texels of 3840 between the eyes, the object -23.8; 0 with the setting off | measured |
+| interaction prompt | key and ring at the object. **Fault:** the ring cut off at one side by about 6 texels | measured |
+| prompt with words | words at their depth. **Fault:** the icon beside them stayed on the screen; **fault:** slivers of the last letter behind the words while the camera turns, mostly in the right eye | by eye |
+| reticle | -25.8, the wall -25.5, at 11.5 m; comes forward over near things | measured |
+| `ui_hidden` fade, fade_front | shown without a fault, but nothing was hidden at the time | |
+| the room of the wide second picture, half width on and off twice, at two places | whole each time, pause menus too. 0.3.0 wasn't seen failing there, so this is no proof | by eye |
+| cost, GPU lock, 3 rounds of 12 s | stage e 19.60 ms (51.0 pairs a second), with the HUD flat 19.19: **0.4 ms**. Stage f 50.97 a second: no difference | measured |
+| not covered | health bars, jump points, a marker behind a wall, dialog panel, the Gap, the curtain, "Forms", specks on the jacket, the hallway | |
+
+The three faults have fixes with stand-in cases (feasibility.md, section 17, "new"); they haven't run in the game. In the next launch: the same prompt with words, still and turning; the ring; `$P look` for its dump.
 
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 
@@ -837,13 +895,13 @@ It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`ab
 `NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
 
 ```sh
-PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED for 0.3.0; to be repeated with 0.3.1
-export MOD=~/.cache/threshold/step3-fgpt-cd69b75   # 0.3.1 with this branch's frame generation (dxgi.dll 2e25c9f11857), read-only
+PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED for 0.3.0; to be repeated with 0.3.1 and the precautions below
+export MOD=~/.cache/threshold/step3-fgpt-…     # to be built: 0.3.1 as released with this branch's frame generation
 mods/resonant/lab/fg-pt pre                # reads only; `launch` wants 22 GB of graphics memory free
-mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world, a look before each key
+mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world with Continue (`key Return` only), a look before each key
 mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 15 minutes; UPTO=2x: only the first part
 mods/resonant/lab/fg-pt hold walk 120      # then hold load 60, hold cutscene 60
-mods/resonant/lab/fg-pt perf               # camera still; takes the GPU lock
+mods/resonant/lab/fg-pt perf               # camera still; takes the GPU lock; the only part without the limit of 60
 mods/resonant/lab/fg-pt down
 ```
 
@@ -874,14 +932,24 @@ each factor. Fewer pairs means more delay between hand and picture: worth the pe
 once as it should go and once with each fault. Ray tracing, path tracing and Ray Reconstruction off, 1920x1080, SDR, half side-by-side.
 
 ```sh
-mods/resonant/lab/rehearse-fg          # PASSED
-export MOD=~/.cache/threshold/step3-fgpt-cd69b75   # dxgi.dll 2e25c9f11857, read-only (step3-fgpt-3d05648, with 0.3.0, runs with the same scripts). step2-fg-bfc2632 goes with the scripts of 76cf3c4 only
-mods/resonant/lab/fg pre               # nobody plays, 12 GB of graphics memory free
-mods/resonant/lab/fg launch            # then into the world, a look before each key
+mods/resonant/lab/rehearse-fg          # PASSED for cd69b75; to be repeated with the precautions
+export MOD=~/.cache/threshold/step3-fgpt-…   # to be built, the same as for `lab/fg-pt`. Older builds haven't got the limit: `launch` takes the game down again
+mods/resonant/lab/fg pre               # nobody plays; `launch` wants 22 GB of graphics memory free, as `rays3d clear` does
+mods/resonant/lab/fg launch            # then into the world with Continue (`key Return` only), a look before each key
 mods/resonant/lab/fg run               # stand still where nothing moves near
 mods/resonant/lab/fg hold load 60      # while loading a checkpoint; hold walk 60; hold cutscene 60
-mods/resonant/lab/fg down
+mods/resonant/lab/fg down              # after every end, a bad one too: it puts the wallpaper back
 ```
+
+**Precautions since the hang of 2026-12-30** (raytracing.md, section 10; the same as for `night` and `longrun`, above; not a diagnosis). Written, not rehearsed yet. They hold for `lab/fg-pt` too.
+
+- At most 60 pairs a second (`debug.max_fps`, `CAP`), from the first menu on; only `perf` lifts it, under the GPU lock. The game's pictures are limited, not the generated ones: 2x presents 120 a second,
+  4x 240. The menu's rate is measured after the start, the pairs' at every check; over 1.5 times the limit ends the launch or the step. So every rate from `run` is a rate at the limit, not a speed.
+- `launch` asks `rays3d clear`: nothing else up, no Xid in the last hour, no lab run on rayblaster for 2 minutes. It keeps the kernel's lines at the start and at the end (`kernel-TIME-….log`).
+- The video wallpaper is paused before the game starts and put back by `down`. The code is `lab/night`'s, shared in `lab/common.sh`; until it is there, `launch` refuses.
+- Into the world with "Continue", not through the Load Game screen: it takes the save played last, or the one named with `SLOT=auto-4 … launch` (only in the lab's copy). `hold load` is a reload from the pause menu; if that goes
+  through the Load Game screen, leave it out. `run` opens the pause menu twice, which `menu` is there to check.
+- `key` takes a picture 1 s after each key. A launch that comes to nothing (no hooks, no limit, not on ntsync) takes the instance down itself.
 
 | Step | Question | Done when |
 |---|---|---|

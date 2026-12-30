@@ -22,7 +22,7 @@ diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-
   <(awk -F'"' '/^\[option\./{o=$2} /^apply = "live"/{print o}' "$here/../dist/quiver-options.toml" | sort) &&
   echo "live options: as in the options page" || rc=1
 # Nothing that hasn't run in the game is offered: these keys stay out of what we ship.
-if grep -nE '^(frame_gen|rays3d|renderer)' "$here"/../dist/*; then rc=1; else echo "untested switches: not in the package"; fi
+if grep -nE '^(frame_gen|rays3d|renderer|max_fps)' "$here"/../dist/*; then rc=1; else echo "untested switches: not in the package"; fi
 for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays rays-start half fg-pt markers}; do
   echo "== $how"
   (cd "$t" && timeout 120 wine ./fake_game.exe "$how" 2>/dev/null) || rc=1

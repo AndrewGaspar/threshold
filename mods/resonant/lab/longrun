@@ -6,7 +6,9 @@
 #   put                         the package and the scripts to rayblaster, checked there; no game (do it before the slot: the upload is the slow part)
 #   END='45 minutes' launch      as the person starts: the package's own settings file, 3D off; their game settings with path tracing, DLSS Performance
 #   END='12 minutes' launch on   everything on from the first picture (the options and 3D), film grain off
-#   shot N, key K               into the world and through menus: a look before each key
+#                               The mod's limit of 60 pictures a second is added to that file (CAP=0: not; VKCAP=60: vkd3d's instead, for a build
+#                               without it, and then for the whole launch). Only the timing parts lift it. An uncapped menu ran at over 200
+#   shot N, key K               into the world and through menus: a look before each key; `key` takes the next picture itself (shots `menu-TIME-K.png`)
 #   part NAME                   what goes on now, for the table: load, menu, scene
 #   do PART[:SECONDS] ...       parts on rayblaster, one after the other (list in lab/longrun.py); the first one is always `first`, or `stand` after `launch on`
 #   follow                      until those are done; can be cut off and called again
@@ -32,14 +34,17 @@ launch)
   how=${2:-off}; [[ $how == on || $how == off ]] || exit 2
   "$me/rays3d" clear || exit 1; : "${END:?when the guard ends it, for date -d: 21:05, or 45 minutes from now as \"45 minutes\"}"
   [[ -n ${DRY:-} ]] || { sums >"$OUT/package.sha256" && S "cd $T/mod && sha256sum -c --quiet -" <"$OUT/package.sha256"; } || { echo "rayblaster hasn't got this package: $0 put"; exit 1; }
+  keep_kernel start || exit 1
   "$me/session" unwatch 2>/dev/null; rm -f "$OUT/ABORT" "$OUT/stalls"; date +%s >"$OUT/t0"
   "$me/session" settings 3840x2160 hdr rays half $([[ $how == off ]] || echo nograin) || exit 1
   # 3D off is the package's own file. On: the same file with the person's three choices.
   S "cd $T || exit 1; pkill -f '[l]ongrun.py .*$I'; rm -rf STOP BAD PART samples.jsonl bad-state.json shots perf costs monitor.log parts.log launch.log run
      cp -r mod run; [ $how = off ] || sed -i 's/^mode = .*/mode = sbs/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 1/' run/aberrant.ini
+     [ ${CAP:-60} = 0 ] || grep -q '^max_fps' run/aberrant.ini || printf '\\n[debug]\\nmax_fps = ${CAP:-60}\\n' >>run/aberrant.ini
+     [ -z '${EXTRA:-}' ] || python3 -I night.py ini run/aberrant.ini ${EXTRA:-} || exit 1  # lab/night's
      echo menu >PART; grep -E '^(mode|ray_tracing|half_width|output) =' run/aberrant.ini" || exit 1
   S "$Q edit $I net=quiver-only proton=$PROTON mod_dir=\$HOME/$T/run display=3840x2160@240 display.hdr=on sight=on log_file=run:aberrant.log \
-       'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= &&
+       'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= env.VKD3D_FRAME_RATE=${VKCAP:-} &&
      quiver lab up $I && quiver lab exec $I -- test -w /dev/ntsync" || { echo "the instance isn't ready"; L down $I; exit 1; }
   # The guard first, with its end as a time of day: nothing after this needs us.
   S "mkdir -p $G && cat >$G/guard" <"$me/guard" || exit 1
@@ -48,14 +53,14 @@ launch)
   ready; p=$(person_plays) && { echo "the person started something: $p"; "$0" down; exit 1; }
   # A launch isn't sent twice: a second one would find launch.log.
   S "cd $T || exit 1; [ -e launch.log ] && exit 0
-     setsid nohup python3 -I longrun.py launch $I >launch.log 2>&1 </dev/null &
+     setsid nohup python3 -I longrun.py launch $I $((${VKCAP:-0} ? ${VKCAP:-0} : ${CAP:-60})) >launch.log 2>&1 </dev/null &
      setsid nohup python3 -I longrun.py monitor $I >monitor.log 2>&1 </dev/null &"
-  [[ -n ${DRY:-} ]] || for ((n = 0; n < 70; n++)); do sleep 3; x=$(S "grep '^launched' $T/launch.log" 2>/dev/null) && break; done
+  [[ -n ${DRY:-} ]] || for ((n = 0; n < 70; n++)); do sleep 3; x=$(S "grep '^launched: ' $T/launch.log" 2>/dev/null) && break; done
   [[ -n ${DRY:-} || ${x:-} == 'launched: 0' ]] || { S "tail -20 $T/launch.log"; "$0" down; exit 1; }
   sync_ok || abort "not on ntsync"
   [[ -n ${DRY:-} ]] || for f in dxgi.dll aberrant.ini; do
     x=$(S "cmp $T/run/$f $R/install/$f && sha256sum <$T/run/$f") || abort "$f in the game isn't the one given"; echo "$f: ${x:0:12}, the file given"; done
-  log | grep -aE 'swapchain|game build|engine:|rays:'
+  log | grep -aE 'swapchain|game build|engine:|rays:'; S "grep '^menu: ' $T/launch.log"
   echo "into the world, a look before each key, then: $0 do $([[ $how == on ]] && echo stand:60 stills || echo first stills)" ;;
 part) ready; S "echo '${2:?name}' >$T/PART" ;;
 do)
@@ -68,14 +73,17 @@ follow)
   S "cd $T; sed -n '/^== /h;//!H;\${x;p}' parts.log; tail -1 samples.jsonl; cat ~/$G/ABORT 2>/dev/null; exit 0"; x=$(bad); [[ -z $x ]] || { echo "BAD: $x"; exit 1; }; ready ;;
 flat)
   S "cd $T && touch STOP; QUICK=${QUICK:-1} python3 -I longrun.py flat $I" ;;
-down) S "touch $T/STOP; sleep 1; pkill -f '[l]ongrun.py .*$I'; exit 0"; "$me/session" down ;;
+down) S "touch $T/STOP; sleep 1; pkill -f '[l]ongrun.py .*$I'; exit 0"; "$me/session" down; rc=$?; keep_kernel end; exit $rc ;;
 fetch)
   d=$OUT/${2:?name}; [[ ! -e $d ]] || { echo "$d is there already"; exit 1; }; mkdir -p "$d"
   S "cd $T && for f in shots/*.png; do case \$f in *stills*) ;; *) magick \"\$f\" -resize 50% -quality 88 \"\${f%.png}.jpg\" && rm \"\$f\" ;; esac; done; exit 0"
   [[ -n ${DRY:-} ]] || for try in 1 2 3; do
     "${SSH[@]}" "cd $T && tar -c samples.jsonl *.log run/aberrant.ini shots \$(ls -d BAD bad-state.json perf costs 2>/dev/null)" </dev/null | tar -x -C "$d" && [[ ${PIPESTATUS[0]} == 0 ]] && break; reach || exit 1; done
-  log >"$d/aberrant.log"; k=$(kernel "$(cat "$OUT/t0")"); echo "kernel lines since the launch: ${k:-none}"
+  log >"$d/aberrant.log"; k=$(kernel "$(cat "$OUT/t0")"); echo "kernel: ${k:-no Xid or NVRM line since $(date -d "@$(cat "$OUT/t0")" +%T)}"
   python3 -I "$me/longrun.py" report "$d" | tee "$d/report.txt"; [[ ${PIPESTATUS[0]} == 0 && -z $k ]] ;;
-shot | key) exec "$me/session" "$@" ;;
+shot) exec "$me/session" "$@" ;;
+key)
+  "$me/session" "$@" || exit; f=$OUT/menu-$(date +%H%M%S)-${2//[^A-Za-z0-9]/_}.png
+  L shot $I "$f" --settle "${SETTLE:-1}" >/dev/null && echo "$f" || { echo "no picture after the key: look before the next one"; ready; exit 1; } ;;
 *) sed -n 2,19p "$0"; exit 2 ;;
 esac

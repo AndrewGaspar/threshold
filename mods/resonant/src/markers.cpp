@@ -66,6 +66,11 @@ constexpr const wchar_t* kUiLibrary = L"cohtml.WindowsDesktop.dll";
 constexpr uintptr_t kPacket = 0x858c;
 constexpr const char* kPacketSig = "48 89 5c 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8b ec 48 83 ec 70 45 33 f6 4c 8d b9 38 1e 00 00 4c 89 32";
 constexpr size_t kPacketAll = 0x97;
+// (view): adds the whole view to what has changed, and so to what is cleared. The library calls it before each picture of a view that is to
+// be painted anew all the time, and sets the byte: with the byte alone, what we moved past an element's own place stays behind when it goes on.
+constexpr uintptr_t kChangedAll = 0x32dc;
+constexpr const char* kChangedAllSig =
+    "48 83 ec 48 8b 81 d8 01 00 00 48 8d 54 24 20 0f 57 c0 48 c7 44 24 20 00 00 00 00 0f 57 c9 c7 44 24 28 00 00 00 00";
 
 // What the commands look like.
 struct Commands {
@@ -83,7 +88,12 @@ struct Constants {
 };
 static_assert(sizeof(Constants) == 0x18);
 enum : uint32_t { kPipeline = 0, kVsConstants = 1, kPsConstants = 2, kVertexBuffer = 4, kIndexBuffer = 5, kDraw = 6, kDrawEffect = 7, kSetTarget = 8,
-                  kResolve = 0xc, kDrawInstanced = 0x12, kVertexBuffers = 0x13, kBeginPass = 0x18, kEndPass = 0x19 };
+                  kScissor = 0xa, kResolve = 0xc, kDrawInstanced = 0x12, kVertexBuffers = 0x13, kBeginPass = 0x18, kEndPass = 0x19 };
+struct Scissor {  // texels of the target; off: all of it
+  uint32_t on;    // its first byte
+  float x, y, w, h;
+};
+constexpr size_t kEffectSize = 0x3a * 4, kEffectTransform = 0x20 * 4, kEffectName = 0x34 * 4;  // a draw with a shader of the page's own: count, start, base, ..
 struct Vertex {
   float x, y, z;
   uint8_t a, b, c, d;  // registers: transform (b & 15) << 8 | a, look c << 4 | b >> 4
@@ -156,9 +166,12 @@ void hk_aim(void* components, void* facts, void* state, void* p4, void* p5) {
 }
 
 void (*o_packet)(void*, uint8_t**);
+void (*g_changed_all)(void*);
 void hk_packet(void* view, uint8_t** out) {
+  const bool all = GetTickCount64() < g_all_until;
+  if (all) g_changed_all(view);
   o_packet(view, out);
-  if (out && *out && GetTickCount64() < g_all_until) (*out)[kPacketAll] = 1;
+  if (all && out && *out) (*out)[kPacketAll] = 1;
 }
 
 // --- vertices and indices: the library writes them into memory of ours, which we can read ------------------------------
@@ -292,8 +305,18 @@ bool rows_of(int id, uint32_t row, float (*out)[4]) {
   return true;
 }
 
+struct Patch {  // a command that each eye gets with arguments of its own
+  uint32_t buffer, index;
+  Scissor cut{};            // a rectangle that cuts, and
+  double width = 0;         // the target's width in texels
+  bool still = false;       // something under it stays on the screen
+  std::vector<double> qs;   // what is moved under it, by depth
+  std::vector<uint8_t> effect;  // or a draw with its transform inside
+};
+
 struct Plan {
   std::vector<Segment> segments;
+  std::vector<Patch> patches;  // in the order of the commands
   std::vector<int> targets;
   bool changes = false;
 };
@@ -339,15 +362,17 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
   void* const view_texture = at<Texture*>(g_view, kViewTexture) ? at<Texture*>(g_view, kViewTexture)->d3d : nullptr;
   int vs = -1, ps = -1, vb = -1, ib = -1, last = -1;
   bool bound = false, final_ = false;
+  double final_width = 0;
+  size_t cut = SIZE_MAX;  // the rectangle that cuts now, of plan->patches
   plan->segments.emplace_back();
   auto target = [&](int colour) {
-    bound = true, final_ = false;
+    bound = true, final_ = false, cut = SIZE_MAX;  // the backend sets the rectangle to all of a new target
     if (colour == -1) return;
     void *t = nullptr, *d = nullptr;
     uint8_t view = 0;
     o_find_target(self, colour, -1, &t, &d, &view);
     if (!t) return;
-    final_ = t == view_texture;
+    final_ = t == view_texture, final_width = at<uint32_t>(t, 0);
     if (std::find(plan->targets.begin(), plan->targets.end(), colour) == plan->targets.end()) plan->targets.push_back(colour);
   };
   const int dump = g_dump;
@@ -366,6 +391,15 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
         case kIndexBuffer: ib = int(u(0)); break;
         case kSetTarget: case kBeginPass: target(int(u(0))); break;
         case kResolve: g_stats.resolves++; stop("the page is drawn with more than one sample"); return false;
+        case kScissor: {
+          if (!final_) break;
+          Scissor r;
+          memcpy(&r, p, sizeof r);
+          cut = SIZE_MAX;
+          if (r.on & 0xff) cut = plan->patches.size(), plan->patches.push_back({b, i, r, final_width});
+          if (dump) TH_LOG("ui: call %u draw %u.%u cuts: %d, %.1f %.1f, %.1f x %.1f", g_stats.calls.load(), b, i, int(r.on & 0xff), r.x, r.y, r.w, r.h);
+          break;
+        }
         case kDrawEffect: case kDrawInstanced:
           g_stats.other++;
           [[fallthrough]];
@@ -375,9 +409,14 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
             stop("the page's drawing comes in pieces we don't know");
             return false;
           }
-          if (kind != kDraw || !final_) break;
+          if (!final_) break;
           auto v = g_vertices.find(vb), x = g_indices.find(ib);
-          if (v == g_vertices.end() || x == g_indices.end() || v->second.element != sizeof(Vertex)) break;
+          const bool known = kind != kDrawInstanced && v != g_vertices.end() && x != g_indices.end() && v->second.element == sizeof(Vertex);
+          if (dump && (kind != kDraw || !known))
+            TH_LOG("ui: call %u draw %u.%u kind %u \"%.40s\", %u indices, vertices of %u bytes: %s", g_stats.calls.load(), b, i, kind,
+                   kind == kDrawEffect ? at<const char*>(const_cast<uint8_t*>(p), kEffectName) : "", u(0),
+                   v == g_vertices.end() ? 0u : unsigned(v->second.element), known ? "looked at" : "NOT looked at");
+          if (!known) break;
           const uint64_t count = u(0), start = u(1), base = u(2), element = x->second.element;
           if ((element != 2 && element != 4) || (start + count) * element > x->second.bytes || count > 1 << 20) break;
           std::vector<Part> parts;
@@ -397,9 +436,17 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
             part->x0 = std::min(part->x0, w.x), part->x1 = std::max(part->x1, w.x);
             part->y0 = std::min(part->y0, w.y), part->y1 = std::max(part->y1, w.y);
           }
+          if (kind == kDrawEffect) {  // one transform for all of it, in the command: the vertices' rows say nothing
+            for (const Part& part : parts) {
+              parts[0].x0 = std::min(parts[0].x0, part.x0), parts[0].x1 = std::max(parts[0].x1, part.x1);
+              parts[0].y0 = std::min(parts[0].y0, part.y0), parts[0].y1 = std::max(parts[0].y1, part.y1);
+            }
+            if (parts.size() > 1) parts.resize(1);
+          }
           for (const Part& part : parts) {
             float m[4][4];
-            if (!rows_of(vs, part.row, m)) continue;
+            if (kind == kDrawEffect) memcpy(m, p + kEffectTransform, sizeof m);
+            else if (!rows_of(vs, part.row, m)) continue;
             Piece piece{1e9, 1e9, -1e9, -1e9, 0, 0};
             auto place = [&](double px, double py, double* ox, double* oy) {
               const double w = px * m[3][0] + py * m[3][1] + m[3][3];
@@ -418,6 +465,15 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
             if (dump && (c.moved || (piece.x1 - piece.x0 < 0.3 && piece.y1 - piece.y0 < 0.3)))
               TH_LOG("ui: call %u draw %u.%u row %u look %u: %.4f %.4f to %.4f %.4f, origin %.4f %.4f: %s %d, %.2f m, alpha %.2f", g_stats.calls.load(), b, i, part.row,
                      part.looks[0], piece.x0, piece.y0, piece.x1, piece.y1, piece.ox, piece.oy, what, which, c.q > 0 ? 1 / c.q : 0.0, c.alpha);
+            if (cut != SIZE_MAX) {
+              Patch& above = plan->patches[cut];
+              if (!c.moved) above.still = true;
+              else if (std::find(above.qs.begin(), above.qs.end(), c.q) == above.qs.end()) above.qs.push_back(c.q);
+            }
+            if (kind == kDrawEffect) {  // it doesn't fade: what its shader does with a colour is the page's business
+              if (c.moved) plan->patches.push_back({.buffer = b, .index = i, .qs = {c.q}, .effect = {p, p + kEffectSize}}), plan->changes = true;
+              continue;
+            }
             // An element may share its constants with one that stays: then the commands are cut in two.
             auto put = [&](const Key& key, const Change& change) {
               auto& now = plan->segments.back().changes;
@@ -453,6 +509,30 @@ void (*o_execute)(void*, const Commands*, uint32_t, const Constants*, uint32_t);
 // The commands for one eye: the library's constants with our changes, written at the start of each segment.
 void run_for(void* self, const Commands* buffers, uint32_t n, const Constants* writes, uint32_t m, const Plan& plan, double eye) {
   std::vector<int> ours = std::exchange(g_changed, {});
+  struct Own {
+    uint32_t list[1][2];
+    std::vector<uint8_t> args;
+  };
+  std::map<std::pair<uint32_t, uint32_t>, Own> own;  // the commands that are this eye's
+  for (const Patch& patch : plan.patches) {
+    if (patch.qs.empty()) continue;
+    Own o{{{patch.effect.empty() ? kScissor : kDrawEffect, 0}}, patch.effect};
+    if (patch.effect.empty()) {
+      double lo = 1e9, hi = -1e9;
+      for (double q : patch.qs) lo = std::min(lo, g_depths.eyes.shift(eye, q)), hi = std::max(hi, g_depths.eyes.shift(eye, q));
+      const Span to = cut_for(patch.cut.x, patch.cut.x + patch.cut.w, patch.width, lo * patch.width, hi * patch.width, patch.still);
+      Scissor r = patch.cut;
+      r.x = float(to.x0), r.w = float(to.x1 - to.x0);
+      o.args.resize(sizeof r), memcpy(o.args.data(), &r, sizeof r);
+    } else {
+      float rows[4][4];
+      memcpy(rows, &o.args[kEffectTransform], sizeof rows);
+      const float shift = float(g_depths.eyes.shift(eye, patch.qs[0]));
+      for (int k = 0; k < 4; k++) rows[0][k] += shift * rows[3][k];
+      memcpy(&o.args[kEffectTransform], rows, sizeof rows);
+    }
+    own.insert_or_assign({patch.buffer, patch.index}, std::move(o));
+  }
   for (size_t s = 0; s < plan.segments.size(); s++) {
     const Segment& seg = plan.segments[s];
     std::map<int, std::vector<uint8_t>> data;
@@ -499,11 +579,18 @@ void run_for(void* self, const Commands* buffers, uint32_t n, const Constants* w
     const uint32_t bind[6] = {0, 1, uint32_t(seg.vs), 0, 1, uint32_t(seg.ps)}, again[2][2] = {{kVsConstants, 0}, {kPsConstants, 12}};
     if (s) part.push_back({again, reinterpret_cast<const uint8_t*>(bind), 2, 0});
     for (uint32_t b = seg.buffer; b <= end && b < n; b++) {
-      Commands c = buffers[b];
-      const uint32_t first = b == seg.buffer ? seg.first : 0;
-      const uint32_t stop_ = s + 1 < plan.segments.size() && b == end ? plan.segments[s + 1].first : c.count;
-      c.list += first, c.count = stop_ > first ? stop_ - first : 0;
-      part.push_back(c);
+      const Commands all = buffers[b];
+      uint32_t first = b == seg.buffer ? seg.first : 0;
+      const uint32_t stop_ = s + 1 < plan.segments.size() && b == end ? plan.segments[s + 1].first : all.count;
+      auto add = [&](uint32_t to) {
+        if (to > first) part.push_back({all.list + first, all.data, to - first, all.unused});
+      };
+      for (auto it = own.lower_bound({b, first}); it != own.end() && it->first.first == b && it->first.second < stop_; ++it) {
+        add(it->first.second);
+        part.push_back({it->second.list, it->second.args.data(), 1, 0});
+        first = it->first.second + 1;
+      }
+      add(stop_);
     }
     o_execute(self, part.data(), uint32_t(part.size()), list.data(), uint32_t(list.size()));
   }
@@ -581,9 +668,11 @@ bool markers_install() {
                                &kMapIndices, &kUnmapIndices, &kFindVertices, &kFindIndices};
   for (const Target* t : all) ok &= target_ok(*t);
   const Image library = module_image(kUiLibrary);
-  const bool known = library && library.size > kPacket + 64 && sig_match(reinterpret_cast<const void*>(library.at(kPacket)), kPacketSig);
+  const bool known = library && library.size > kPacket + 64 && sig_match(reinterpret_cast<const void*>(library.at(kPacket)), kPacketSig) &&
+                     sig_match(reinterpret_cast<const void*>(library.at(kChangedAll)), kChangedAllSig);
   if (!known) TH_LOG("stereo: the UI library isn't the one we know: the HUD stays on the screen");
   if (!ok || !known || !half_ui_install()) return false;
+  g_changed_all = reinterpret_cast<void (*)(void*)>(library.at(kChangedAll));
   ok = hook_fn(reinterpret_cast<void*>(library.at(kPacket)), (void*)hk_packet, (void**)&o_packet, "UI packet") &&
        target_hook(kProject, (void*)hk_project, (void**)&o_project) && target_hook(kAim, (void*)hk_aim, (void**)&o_aim) &&
        target_hook(kPaintView, (void*)hk_paint_view, (void**)&o_paint_view) && target_hook(kExecute, (void*)hk_execute, (void**)&o_execute) &&
