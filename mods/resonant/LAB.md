@@ -608,12 +608,14 @@ Not covered: enemies' health bars and a fight, a jump, a travel door, the dialog
 
 Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G **held** for about two seconds.
 
-## The Hiss' flames, and a fight: the plan (three launches, about 40 minutes; waits for a go)
+## The Hiss' flames, and a fight: the plan (three launches, a fourth if needed, 40 to 55 minutes; waits for a go)
 
-Not run yet. These three starts are the first with `VKD3D_CONFIG=fault` and `VKD3D_DEBUG=err` (Proton's own default is `none`, so vkd3d would say nothing): at a lost device vkd3d logs the driver's report with addresses and resources, if the driver gives one. `down` keeps `vkd3d-TIME.log`, the guard
+Quiver on rayblaster is r2840 since 30 December, 12:07: it can record 3D replays from inside a game (`QUIVER_REPLAY_CAPTURE_SOCKET`). Each launch says whether the game has that variable (`replay recording in the game: no`).
+
+Not run yet. These starts are the first with `VKD3D_CONFIG=fault` and `VKD3D_DEBUG=err` (Proton's own default is `none`, so vkd3d would say nothing): at a lost device vkd3d logs the driver's report with addresses and resources, if the driver gives one. `down` keeps `vkd3d-TIME.log`, the guard
 puts it with its evidence. Not in the starts that time something: its cost isn't known. If the game starts differently with it, take it out (`VKCONFIG` in `lab/night`) and say so.
 
-What for: feasibility.md, section 20. The build is `mod-314068d` (0.4.2: `debug.hiss_mask`, off by default, and the menu title's fix), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the start: `lab/night put hiss boss saves` (dxgi.dll 9d00aefb825d; `plain` needs no build, its save comes along); after `down`, `lab/night restore`. The scripts passed `NIGHT=1 lab/rehearse` at 12:03. All stand-in cases pass with the build.
+What for: feasibility.md, section 20. The build is `mod-314068d` (0.4.2: `debug.hiss_mask`, off by default, and the menu title's fix), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the start: `lab/night put hiss boss office saves` (dxgi.dll 9d00aefb825d; `plain` needs no build, its save comes along); after `down`, `lab/night restore`. The scripts passed `NIGHT=1 lab/rehearse` at 13:43. All stand-in cases pass with the build.
 
 | | | min |
 |---|---|---|
@@ -631,6 +633,9 @@ What for: feasibility.md, section 20. The build is `mod-314068d` (0.4.2: `debug.
 | the way in | up to the picture, F; `lab/night watch 40` over whatever plays, nothing pressed | 2 |
 | `lab/night fight 40` | dodges and hits, a picture with each. **One try, five minutes at most**; if the character dies, that is the end of it | 3 |
 | `lab/night down` | | 1 |
+| *two minutes or more with nothing running* | | 2 |
+| `lab/night start office` | only if no ordinary enemy's bar was seen in the fight, and no fault so far. The save at the field office in the open world; whether enemies are near isn't known | 3 |
+| an enemy's bar | look for one, five minutes at most; `lab/night page` while its bar is in sight; `down` | 6 |
 
 `lab/flames.py BOX game=.. moved=.. game2=.. moved2=.. shared=..` over the flames above the panels; `no-sep` with `no-sep-shared`, and `swapped`, each in a call of its own (their still parts are elsewhere).
 

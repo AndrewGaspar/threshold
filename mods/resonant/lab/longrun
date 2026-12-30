@@ -65,6 +65,8 @@ launch)
   [[ -n ${DRY:-} ]] || for ((n = 0; n < 70; n++)); do sleep 3; x=$(S "grep '^launched: ' $T/launch.log" 2>/dev/null) && break; done
   [[ -n ${DRY:-} || ${x:-} == 'launched: 0' ]] || { S "tail -20 $T/launch.log"; "$0" down; exit 1; }
   sync_ok || abort "not on ntsync"
+  # Quiver can record 3D replays from inside a game (r2840): not wanted here. The name only, never what else is in there.
+  S 'n=0; for p in $(pgrep -f "[C]ONTROLResonant.exe"); do grep -qaz "^QUIVER_REPLAY_CAPTURE_SOCKET=." /proc/$p/environ 2>/dev/null && n=1; done; echo "replay recording in the game: $([ $n = 1 ] && echo "ASKED FOR: tell the coordinator" || echo no)"'
   if [[ -n ${PLAIN:-} ]]; then  # nothing of ours in the game's folder, and no log of ours in this run's
     S "[ ! -e $R/install/dxgi.dll ] && [ ! -e \$(ls -td $R/lab/runs/r*/ | head -1)aberrant.log ]" || abort "our mod is in the game"
     trap - EXIT; echo "without the mod; a look before each key"; exit 0
