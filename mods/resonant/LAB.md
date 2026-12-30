@@ -492,6 +492,19 @@ What always differs is taken from a pair in 64 before, and listed once. It has s
 4. `perf-launch`, into the world, still, `perf`: 2D against 3D, 3840x2160 with HDR, the person's settings but for RT, PT, RR and frame
    generation; rayblaster's load before, during and after is kept beside it. Then `restore`.
 
+## Half width: the effect graphs (waits for a go)
+
+What failed in play: in one room a second, wider copy of the scene lay over the picture, with half width only. The cause is known from the code (raytracing.md, "Effect graphs"), not yet seen.
+Needs a save in such a room (a copy of the person's own, made while the game isn't running) or, for lack of one, any place with Hiss haze or distortion. `quiver lab shot <instance> --hdr` for each picture.
+
+| step | right | wrong means |
+|---|---|---|
+| build 8dc7e0a (0.3.0), half width on | the wide copy is there | the place doesn't show it: the rest proves nothing |
+| the same, `stereo.half_width` 0, 1 live | gone, back | not a matter of width |
+| the 0.3.1 build, half width on | no copy; both halves alike apart from depth; trace: `effect graphs 1920 wide` | another graph input: next row |
+| live, one at a time: `stereo.effects_once` 0/1, `stereo.stage` e/f, the game's transparent and SSR quality one step down | no change | the switch that changes it names the pass |
+| half width 1, 0, 1 with the effect in view | the effect stops and starts again once, as at a change of resolution | stays gone: the restart |
+
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 
 A saved game, back to the menu, a new game, and its whole opening scene into play: 37489 pairs, `missed`, `undrawn` and `effects lost` 0.
