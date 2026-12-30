@@ -36,6 +36,7 @@ launch)
   how=${2:-off}; [[ $how == on || $how == off ]] || exit 2
   "$me/rays3d" clear || exit 1; : "${END:?when the guard ends it, for date -d: 21:05, or 45 minutes from now as \"45 minutes\"}"
   [[ -n ${DRY:-} ]] || { sums >"$OUT/package.sha256" && S "cd $T/mod && sha256sum -c --quiet -" <"$OUT/package.sha256"; } || { echo "rayblaster hasn't got this package: $0 put"; exit 1; }
+  memory_free_ok || exit 1
   keep_kernel start || exit 1
   "$me/session" unwatch 2>/dev/null; rm -f "$OUT/ABORT" "$OUT/stalls"; date +%s >"$OUT/t0"
   "$me/session" settings 3840x2160 hdr rays half $([[ $how == off ]] || echo nograin) ${FG:+fg} || exit 1
