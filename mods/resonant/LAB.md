@@ -298,6 +298,8 @@ bench` writes no `bench.json` when it is cut short; the frame counts are in `abe
 
 ## Twenty minutes of play with path tracing, before 0.3.0 goes to the person: the plan (waits for the coordinator's word)
 
+For 0.3.1 the same, once more, with the HUD options and stage e to f and back among `options`.
+
 The exact package, 3840x2160 HDR, path tracing 3 with Ray Reconstruction, DLSS Performance, half width per eye, no frame generation: what the person will play. Two launches, 45 minutes in
 all. `P=mods/resonant/lab/longrun`, `MOD=` the frozen mod folder for every command. `LONG=1 lab/rehearse` runs it against stand-ins, with a fault, a missing guard, 3D that will not go off, the end time and a made-up Xid.
 
@@ -314,7 +316,7 @@ and leaves `BAD`; without a guard it takes the instance down), and the parts. A 
 | 11 | a level load, to the place nearest to a fight or the open (an older entry of Load Game; look what there is) | `$P part load`, keys, `$P do open:180 fight:120` |
 | 17 | a new game: its opening has a scene of some minutes, with talk and close-ups, then play. Stop at any legal prompt | `$P part load`, keys, `$P do scene:300 walk:60` |
 | 24 | what a player changes with 3D on: the mod's options; path tracing off and on, DLSS sizes | `$P do options switch` |
-| 26 | the place with the fewest pairs a second so far (`samples.jsonl`): frame rates under the GPU lock | `$P do heavy` |
+| 26 | the place with the fewest pairs a second so far (`samples.jsonl`): frame rates under the GPU lock | `$P do heavy costs` (costs: the HUD at its depths, and stage f) |
 | 30 | end of the first launch; are there 20 minutes of path tracing? else `do walk` until there are | `$P down`, `$P fetch one` |
 | 33 | **everything on from the first picture**, as it is the next day, and film grain off; the same save | `END='12 minutes' $P launch on`, keys, `$P do stand:60 stills walk:60` |
 | 40 | the end | `$P down`, `$P fetch two`; `pictures.py noise` on the stills of both |
@@ -528,6 +530,17 @@ Then, for the person's other reports:
 
 - **Sliced number in "Forms"**: open an item with "+N" with the mod in 2D, then without the mod, then in 3D (there the page is painted whole). Sliced without the mod: the game's own.
 - **Fog in the Gap**: stage e, then f, still and turning slowly; the glow's offset against the solid thing beside it. f becomes the default only if it is nearer to the solid thing's.
+- **Black specks on a jacket**, in play with 0.3.0 at full width, path tracing and Ray Reconstruction, stage e: small, flickering, at the edges of saturated print, seen in the left eye only; none in 2D, none with the eyes swapped (few
+  pictures), none after turning 30 degrees. Last on the list. First find an angle that specks; then leave camera and character alone, 60 pictures an arm, `lab/specks.py` on the same box. `swap_eyes` gives the first render the
+  right camera and leaves it in the left half, so half and camera come apart:
+
+  | arm | specks where | says |
+  |---|---|---|
+  | `mode` sbs | left half | the fault is there |
+  | `mode` left (2D, the game's one render from the left eye's camera), then off, right | in `left` only | the game's own, from exactly there |
+  | sbs, `swap_eyes` 1 | left half: the first render; right half: the left camera | |
+  | sbs, `separation` 0 | left half only: the first render, whatever it sees; both or none: the place | |
+  | sbs, `stage` d, f; then Ray Reconstruction off; path tracing off (`debug.renderer`) | gone with one of them | which pass |
 - **Light on the curtain**: 2D and 3D, path tracing on and off. Ours only if 2D with path tracing doesn't have it.
 
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)

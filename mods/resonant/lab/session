@@ -268,7 +268,7 @@ half)
 import json, sys
 p = [json.load(open(f"{sys.argv[1]}-{i}.json"))["pair"] for i in range(3)]; h = [x["half"] for x in p]
 ok = [x["on"] for x in h] == [False, True, False] and h[1]["squeezed"] > h[0]["squeezed"] and h[2]["missed"] == h[0]["missed"] and not any(x["stopped"] for x in p)
-ok &= h[2]["switches"] == h[0]["switches"] + 2 and h[2]["textures"] == 0 < h[1]["textures"]
+ok &= h[2]["switches"] == h[0]["switches"] + 2 and h[2]["textures"] < h[1]["textures"]  # the markers have some, too
 print("half width", h[1], "restarts", [x["restarts"] for x in p], "ok" if ok else "BAD")
 sys.exit(not ok)
 PY

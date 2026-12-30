@@ -131,7 +131,7 @@ uintptr_t (*o_project)(float*, const float*, const uint8_t*, uint8_t);
 uintptr_t hk_project(float* out, const float* world, const uint8_t* view, uint8_t clamp) {
   Anchor a{{world[0], world[1], world[2]}, 0, 0, 0, g_pair};
   const uintptr_t r = o_project(out, world, view, clamp);
-  if (!g_markers || !a.pair) return r;
+  if (!g_markers || GetTickCount64() >= g_all_until) return r;  // 2D
   double m[16];
   memcpy(m, view + kView.world_to_clip, sizeof m);
   a.x = out[0], a.y = out[1], a.z = float(a.world[0] * m[3] + a.world[1] * m[7] + a.world[2] * m[11] + m[15]);
@@ -594,9 +594,11 @@ void markers_pair_begin(const stereo_common::Options& o, const uint8_t* view, bo
   const uint64_t pair = ++g_pair;
   g_active = g_installed && !g_stopped && eyes && markers_wanted();
   if (!g_active) return;
-  g_all_until = GetTickCount64() + 1000;  // and a second longer, so that nothing of ours stays in the page's picture
+  // And a second longer, so that nothing of ours stays in the page's picture.
+  const bool after_a_break = GetTickCount64() >= g_all_until.exchange(GetTickCount64() + 1000);
   {
     std::lock_guard lk(g_anchor_mu);
+    if (after_a_break) g_anchors.clear();
     std::erase_if(g_anchors, [&](const Anchor& a) { return a.pair + 4 < pair; });
   }
   std::erase_if(g_twins, [](auto& t) {

@@ -212,7 +212,7 @@ if [[ -n ${LONG:-} ]]; then
   cp "$MOD/dxgi.dll" "$inst/install/"; END=$(in_min 30) want 0 launch; is "$(cmp "$MOD/aberrant.ini" "$inst/install/aberrant.ini" && now mode)" off "the package's own file, 3D off"
   grep -q '"m_iRenderResolutionX": 1920' "$lab" && grep -q '"m_ePTQuality": 3' "$lab" && grep -q '"m_eDLSSFGMode": 0' "$lab" || { echo "FAIL: the lab's settings"; rc=1; }
   want 0 key w; want 0 part load; want 0 do first stills walk:40; want 1 do walk; want 0 follow; is "$(now mode) $(now ray_tracing) $(now half_width)" "sbs 1 1" "as the person would set it"
-  drop 6; want 0 do turn:40 fight:40 scene:20 open:20; want 0 follow; want 0 part load; sleep 1; want 0 do options switch heavy; want 0 follow
+  drop 6; want 0 do turn:40 fight:40 scene:20 open:20; want 0 follow; want 0 part load; sleep 1; want 0 do options switch heavy costs; want 0 follow
   is "$(now mode) $(now ray_tracing) $(now half_width) $(now renderer)|" "sbs 1 1 |" "and so again afterwards"
   QUICK=.0001 want 0 fetch one; grep -q 'not covered: nothing' "$OUT/one/report.txt" || { echo "FAIL: the report's parts"; rc=1; }
   want 1 fetch one; QUICK=1 want 1 fetch two  # not twenty minutes
