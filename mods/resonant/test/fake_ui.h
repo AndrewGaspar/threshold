@@ -11,6 +11,7 @@ struct UiElement {
   bool layer = false;  // drawn into a texture of its own, which is then drawn into the page
   int cut = 0;         // cut with a rectangle that fits it tightly; neighbours with the same number share one
   bool effect = false; // drawn with a shader of the page's own, its transform in the command
+  int outline = 0;     // a vector picture: 1 its vertices are written with the page's, 2 they were there before we could see them
 };
 struct UiDrawn {
   int name;
@@ -40,20 +41,22 @@ static constexpr uint32_t kUiVertices = 0x4000, kUiIndices = 0x1000;
 struct UiBuffer {
   uint64_t address, element, bytes;
 };
-static UiBuffer ui_buffers[2]{{0, 0, kUiVertices}, {0, 2, kUiIndices}};
+// Ids: 7 vertices, 8 indices, 9 outlines, 10 their instances, 11 outlines nobody maps
+static UiBuffer ui_buffers[5]{{0, 0, kUiVertices}, {0, 2, kUiIndices}, {0, 0, kUiVertices}, {0, 0, kUiIndices}, {0, 0, kUiVertices}};
 struct UiEntry {
   UiBuffer* buffer;
   uint64_t stride;
 };
-static UiEntry ui_entries[2]{{&ui_buffers[0], 0x20}, {&ui_buffers[1], 0}};
-static uint8_t ui_gpu[2][kUiVertices];
+static UiEntry ui_entries[5]{{&ui_buffers[0], 0x20}, {&ui_buffers[1], 0}, {&ui_buffers[2], 0x10}, {&ui_buffers[3], 4}, {&ui_buffers[4], 0x10}};
+static uint8_t ui_gpu[5][kUiVertices];
+static bool ui_vertex_id(int id) { return id == 7 || (id >= 9 && id <= 11); }
 static uint8_t ui_backend[0x900];
 static std::map<int, std::vector<uint8_t>> ui_constants;
 static const void *ui_bound, *ui_read;
 
-static UiEntry* t_find_vertices(uint8_t* map, const int* id) { return ui_bad += map != ui_backend + 0x178 || *id != 7, &ui_entries[0]; }
+static UiEntry* t_find_vertices(uint8_t* map, const int* id) { return ui_bad += map != ui_backend + 0x178 || !ui_vertex_id(*id), &ui_entries[*id - 7]; }
 static UiEntry* t_find_indices(uint8_t* map, const int* id) { return ui_bad += map != ui_backend + 0x1a0 || *id != 8, &ui_entries[1]; }
-static void* t_map_vertices(void*, int id) { return ui_bad += id != 7, ui_gpu[0]; }
+static void* t_map_vertices(void*, int id) { return ui_bad += !ui_vertex_id(id), ui_gpu[id - 7]; }
 static void* t_map_indices(void*, int id) { return ui_bad += id != 8, ui_gpu[1]; }
 static void t_unmap(void*, int) {}
 // Ids: 1 the page's texture, 2 the layer
@@ -80,12 +83,17 @@ static void t_execute(uint8_t* self, const UiCommands* buffers, uint32_t n, cons
   // A write goes to new memory: what is bound keeps what was in it then. Bindings outlive a call.
   static std::vector<uint8_t> vs, ps;
   static double cut[2] = {-1e9, 1e9};  // left and right of the rectangle, 0..1
+  static int slots[2] = {-1, -1};       // the vertex buffers
   for (uint32_t b = 0; b < n; b++)
     for (uint32_t i = 0; i < buffers[b].count; i++) {
       const auto* p = reinterpret_cast<const uint32_t*>(buffers[b].data + buffers[b].list[i][1]);
       switch (buffers[b].list[i][0]) {
         case 1: vs = ui_constants[int(p[2])]; break;
         case 2: ps = ui_constants[int(p[2])]; break;
+        case 4: slots[0] = int(p[0]); break;
+        case 0x13:
+          for (uint32_t k = 0; k < p[1]; k++) slots[p[0] + k] = int(p[2 + k]);
+          break;
         case 8: {
           const void* depth = nullptr;
           uint8_t view;
@@ -107,7 +115,26 @@ static void t_execute(uint8_t* self, const UiCommands* buffers, uint32_t n, cons
           break;
         }
         case 0xe: ui_read = reinterpret_cast<const void* (*)(void*, int)>(base + 0x35342e0)(self, int(p[2])); break;
+        case 0x12:  // outlines: a transform and a look for each instance
+          if (slots[0] < 9 || slots[1] != 10) { ui_bad++; break; }
+          for (uint32_t n_ = p[4]; n_ < p[4] + p[3]; n_++) {
+            const uint8_t* who = ui_gpu[3] + 4 * n_;
+            const uint32_t row = (who[1] & 15u) << 8 | who[0], look = uint32_t(who[2]) << 4 | who[1] >> 4;
+            if (vs.size() < (row + 4) * 16 || ps.size() < (look + 2) * 16) { ui_bad++; continue; }
+            float r[4][4], l[4], v[4]{};
+            memcpy(r, &vs[row * 16], 64), memcpy(l, &ps[(look + 1) * 16], 16);
+            double lo = 1e9, hi = -1e9, y = 0;
+            for (uint32_t k = p[1]; k < p[1] + p[0]; k++) {
+              uint16_t index;
+              memcpy(&index, ui_gpu[1] + 2 * k, 2), memcpy(v, ui_gpu[slots[0] - 7] + 0x10 * (p[2] + index), 16);
+              const double x = v[0] * r[0][0] + v[1] * r[0][1] + r[0][3];
+              lo = std::min(lo, x), hi = std::max(hi, x), y += (v[0] * r[1][0] + v[1] * r[1][1] + r[1][3]) / p[0];
+            }
+            ui_pictures[ui_bound].push_back({int(v[2]), (lo + hi) / 2, y, hi - lo, l[3], at_of<void*>(self, 0x858), 0, std::max(0.0, cut[0] - lo) + std::max(0.0, hi - cut[1])});
+          }
+          break;
         case 6: case 7:
+          if (slots[0] != 7) { ui_bad++; break; }
           if (buffers[b].list[i][0] == 7 && strcmp(at_of<const char*>((void*)p, 0xd0), "a ring")) ui_bad++;
           for (uint32_t k = p[1]; k < p[1] + p[0]; k += 6) {
             double lo = 1e9, hi = -1e9, y = 0;
@@ -141,7 +168,7 @@ static void t_execute(uint8_t* self, const UiCommands* buffers, uint32_t n, cons
 // One paint of the page's view, in the order the library does it. `shared` constants: row 0 is the plain transform.
 static void ui_paint_page() {
   auto map = [](uintptr_t f, int id) { return reinterpret_cast<uint8_t* (*)(void*, int)>(base + f)(ui_backend, id); };
-  uint8_t *v = map(0x352f2d0, 7), *x = map(0x352f540, 8);
+  uint8_t *v = map(0x352f2d0, 7), *x = map(0x352f540, 8), *outlines = map(0x352f2d0, 9), *instances = map(0x352f2d0, 10);
   std::vector<float> transforms, looks;
   std::vector<std::vector<uint32_t>> data;
   std::vector<std::pair<uint32_t, std::vector<uint32_t>>> list;
@@ -150,7 +177,7 @@ static void ui_paint_page() {
     return uint32_t(transforms.size() / 4 - 4);
   };
   transform(0, 0, 1, 1);
-  uint32_t vertices = 0, indices = 0;
+  uint32_t vertices = 0, indices = 0, points = 0, pictures = 0;
   auto quad = [&](int name, double x0, double y0, double x1, double y1, uint32_t row, bool effect = false) {
     const uint32_t look = uint32_t(looks.size() / 4);
     uint32_t type = name >= 100 ? 3 : 0;
@@ -169,6 +196,20 @@ static void ui_paint_page() {
     a[0] = 6, a[1] = indices - 6, a[2] = vertices - 4;
     memcpy(&a[0x20], &transforms[row * 4], 64), memcpy(&a[0x34], &ring, 8);
     list.push_back({7, a});
+  };
+  auto outline = [&](const UiElement& e, uint32_t row) {
+    const uint32_t look = uint32_t(looks.size() / 4);
+    looks.insert(looks.end(), {float(look), 0, 0, 0}), looks.insert(looks.end(), {1, 1, 1, 1});
+    for (int k = 0; k < 4; k++) {
+      const float p[4] = {float((k & 1 ? .5 : -.5) * e.w * W), float((k & 2 ? .5 : -.5) * e.h * H), float(e.name), 1};
+      memcpy((e.outline == 2 ? ui_gpu[4] : outlines) + 0x10 * (points + uint32_t(k)), p, 16);
+    }
+    const uint8_t who[4] = {uint8_t(row), uint8_t(row >> 8 | (look & 15) << 4), uint8_t(look >> 4), 0};
+    memcpy(instances + 4 * pictures, who, 4);
+    for (uint16_t k : {0, 1, 2, 2, 1, 3}) memcpy(x + 2 * indices++, &k, 2);
+    list.push_back({0x13, {0, 2, e.outline == 2 ? 11u : 9u, 10}});
+    list.push_back({0x12, {6, indices - 6, points, 1, pictures++}}), points += 4;
+    list.push_back({4, {7}});
   };
   const std::pair<uint32_t, std::vector<uint32_t>> page_target{8, {1, ~0u}}, layer_target{8, {2, ~0u}};
   for (const UiElement& e : ui_page)
@@ -190,10 +231,12 @@ static void ui_paint_page() {
       cut(true, b[0], b[1], b[2], b[3]);
     }
     cutting = e.cut;
-    if (e.row == 0) quad(e.name, e.x - e.w / 2, e.y - e.h / 2, e.x + e.w / 2, e.y + e.h / 2, 0);
+    if (e.outline) outline(e, transform(e.x, e.y, 1.0 / W, 1.0 / H));
+    else if (e.row == 0) quad(e.name, e.x - e.w / 2, e.y - e.h / 2, e.x + e.w / 2, e.y + e.h / 2, 0);
     else quad(e.name, -e.w / 2 * W, -e.h / 2 * H, e.w / 2 * W, e.h / 2 * H, transform(e.x, e.y, 1.0 / W, 1.0 / H), e.effect);
   }
-  reinterpret_cast<void (*)(void*, int)>(base + 0x352f300)(ui_backend, 7), reinterpret_cast<void (*)(void*, int)>(base + 0x352f570)(ui_backend, 8);
+  reinterpret_cast<void (*)(void*, int)>(base + 0x352f300)(ui_backend, 7), reinterpret_cast<void (*)(void*, int)>(base + 0x352f300)(ui_backend, 9);
+  reinterpret_cast<void (*)(void*, int)>(base + 0x352f300)(ui_backend, 10), reinterpret_cast<void (*)(void*, int)>(base + 0x352f570)(ui_backend, 8);
   list.insert(list.begin(), {{1, {0, 1, 21}}, {2, {0, 1, 22}}, {4, {7}}, {5, {8}}});
   // In two buffers, as the library cuts them where it likes.
   std::vector<uint32_t> bytes;

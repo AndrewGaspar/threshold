@@ -567,8 +567,12 @@ along and which is what gets cleared. With the byte alone, slivers of a label st
   else wide enough for both places.
 - Draws with a shader of the page's own (command 7): the transform is in the command (`+0x80`), not in the constants, with the same arithmetic. One a gauge of an ability slot, one the icon of a prompt, by their places in the
   list [inferred]: seven a paint, as counted [M]. They now go with their marker. **That doesn't cure the icon beside a prompt's words**, as first thought: it is five draws of path geometry (command 0x12, 16-byte vertices)
-  under a cutting rectangle of their own, which we leave where they are, so it stays on the screen [M, dump of 0.3.1]. Open.
-- Instanced draws (command 0x12) and other vertices are still left where they are. `debug.ui_dump` names each.
+  under a cutting rectangle of their own, which 0.3.1 left where they are, so it stayed on the screen [M, dump of 0.3.1]. Next point.
+- Outlines of vector pictures (command 0x12: `{index count, first, base vertex, instances, first instance}`), new in 0.3.2 and right on the stand-in only. Their vertices are 16 bytes, `{f32 x, y, two for the edge}`; the transform's and the
+  look's rows come from a second vertex buffer (command 0x13 binds both), 4 bytes with the bits a vertex of the page has at `+0x0c` [S: `PathVS`, `PathPS` in `gameface_ui`]; that it holds one per *instance* follows from the draw's arguments, not
+  from the layout itself [inferred]. They go the same way as other draws now, with the same rules for what belongs to a marker. If the outline was made before we could read it, its cutting rectangle, which fits it, stands in for it.
+  In the dumps of 0.3.1 these used them: the icon beside a prompt's words (five draws), and two things that stay on the screen, a round gauge at the top right (four) and a small sign at the lower right (one). The dumps show no waypoint, health bar or jump point.
+- Other vertices are left where they are. `debug.ui_dump` names each.
 The right eye's panels show the right eye's own backdrop, one pair late.
 
 **Depth.** Its own, 1 / distance. When at least 60 % (35 % once hidden) of the scene right around it, as the right eye saw it, is nearer by over 0.5 m and 5 %, it is hidden: `stereo.ui_hidden` says whether it goes in front of that (0.5 % nearer), fades

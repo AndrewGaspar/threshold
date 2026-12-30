@@ -1674,6 +1674,10 @@ int main(int argc, char** argv) {
         ui_page.push_back({13, 0.9, 0.2, 0.05, 0.05, -1, false, 2});                           // something that stays under the same one
         ui_page.push_back({14, 0.8, 0.2, 0.05, 0.05, -1, false, 3, true});                     // a gauge that isn't a marker
         ui_page.push_back({9, 0.7, 0.9, 0.1, 0.05, 0});                    // flat again
+        // Outlines: a key's icon beside a prompt, cut to fit; one whose vertices we never saw; and one that is no marker's.
+        ui_page.push_back({15, a.x + 0.01, a.y + 0.016, 0.018, 0.03, -1, false, 4, false, 1});
+        ui_page.push_back({16, b.x - 0.01, b.y - 0.016, 0.018, 0.03, -1, false, 5, false, 2});
+        ui_page.push_back({17, 0.9, 0.4, 0.07, 0.13, -1, false, 6, false, 1});
       }
       ui_page_step();
       frame(w);
@@ -1701,6 +1705,7 @@ int main(int argc, char** argv) {
     CHECK(ui_whole == 2);  // the page is told to paint all of itself
     CHECK(at_depth(7, 4, 10) && at_depth(7, 5, 10) && at_depth(7, 6, 30) && at_depth(7, 102, 10));
     CHECK(at_depth(7, 10, 10) && at_depth(7, 11, 10) && at_depth(7, 12, 10) && flat(7, 13) && flat(7, 14));  // all of one marker at one depth
+    CHECK(at_depth(7, 15, 10) && at_depth(7, 16, 30) && flat(7, 17));
     CHECK(at_depth(7, 8, 30) && flat(7, 1) && flat(7, 2) && flat(7, 9));  // the constants they share are cut in two
     CHECK(flat(7, 7));  // the reticle, with no depth picture to be had: on the screen
     for (size_t c : {7, 8}) {
