@@ -697,6 +697,36 @@ The HUD is in both halves at every stage, painted by the first call.
 
 What comes next is step 4, above.
 
+## Path tracing in 3D with half width and 2x: the plan (waits for a word of its own)
+
+**Not run.** Three things together: rays for both eyes, half width, frame generation per eye. Only after each has passed on its own: the first two (above),
+then `lab/fg run` (next section). `lab/fg-pt` does it, on an instance of its own (`aberrant-fg-pt`) with the same guard (`lab/guard`): the first `Xid` or
+`NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
+
+```sh
+PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED, 7 minutes
+export MOD=~/.cache/threshold/step3-fgpt-BUILD   # the build that passed the stand-in tests, read-only
+mods/resonant/lab/fg-pt pre                # 14 GB of graphics memory free (20 GB at 3840x2160)
+mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world, a look before each key
+mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 5 minutes
+mods/resonant/lab/fg-pt hold walk 120      # then hold load 60, hold cutscene 60
+mods/resonant/lab/fg-pt perf               # camera still; takes the GPU lock
+mods/resonant/lab/fg-pt down
+```
+
+| Step | Question | Done when |
+|---|---|---|
+| flat | is it path traced, with Ray Reconstruction, at DLSS Performance? | the game says so |
+| full | both eyes, full width | one scene build per pair, none by the second eye |
+| half, control | half width | the same; every picture ok: the reference for the rest |
+| on 1 | 2x | both viewports, two pictures per pair, every one ok |
+| switch | the size changes while pictures are generated | six times without a fault; memory doesn't grow from round to round |
+| menu, twod, stand | menus, 3D off and on, a minute | as for `lab/fg`, with the rays' counts still right |
+
+1920x1080 SDR first; if all of it is fine, `SIZE=3840x2160 HDR=1` as the person plays. By raytracing.md section 6 that would be 52 to 55 pairs, 103 to 109
+pictures a second (an estimate). By eye: is the HUD clean in generated pictures (it should be now, as wide as its half), noise, ghosts in one eye.
+If turning is "too fast to follow", `PAN_STEP=2`.
+
 ## Frame generation in 3D: plan of the first run
 
 **Not run yet.** `lab/fg` does it (its head lists the steps), on the instance `aberrant-fg` with a guard of its own; `lab/rehearse-fg` runs it against stand-ins,

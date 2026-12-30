@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Path tracing with Ray Reconstruction in 3D, each eye at half width, with 2x frame generation (raytracing.md, src/{rays,half,fg}.cpp),
+# on rayblaster, on an instance of its own. DRY=1 prints the lab commands. Only after the coordinator's word, and only after
+#   lab/fg run                             frame generation per eye without rays
+#   session half; rays for both eyes       half width, and path tracing for two eyes, each on its own
+# passed: here only their combination is new. The guard is lab/guard, as everywhere: the first Xid or NVRM line kills the game.
+#   pre            read-only: nobody plays, free graphics memory, no recent Xid, which DLL
+#   launch         the game path traced, 3D OFF, SIZE (default 1920x1080; later 3840x2160), HDR=1 for the person's HDR
+#   shot NAME      a screenshot        key K    one key, after looking at a screenshot
+#   run            in the world, standing still, nothing moving near: these in order; stops at the first bad one, with 3D off again
+#     flat         3D off: is it path traced, with Ray Reconstruction, at the size asked for?
+#     full         3D on, each eye at full width, nothing generated: one scene build per pair
+#     control      half width: every picture checked, still and turning; what the next steps are compared with
+#     on 1         2x: both viewports, every presented picture, still and turning
+#     switch       half width off and on three times while pictures are generated
+#     menu, twod   as in lab/fg
+#   hold NAME SEC  while something else happens (stand, walk, load, cutscene)
+#   perf           camera still, under the GPU lock: pairs and pictures per second without and with 2x
+#   down           stop, fetch the log, down
+# Files: build/lab/fg-pt (never into the repo). PAN, PAN_STEP: as in lab/fg.
+set -uo pipefail
+me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export SELF=$0 SIZE=${SIZE:-1920x1080} HDR=${HDR:-}
+export INSTANCE=${INSTANCE:-aberrant-fg-pt} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/fg-pt} GUARD_DIR=${GUARD_DIR:-.cache/aberrant-fg-pt-guard}
+W1=${SIZE%x*} H1=${SIZE#*x}; [[ $SIZE =~ ^[0-9]+x[0-9]+$ ]] || { echo "SIZE=WIDTHxHEIGHT"; exit 2; }
+# The person's path tracing and Ray Reconstruction (as in rays.py), DLSS Performance; the mod halves both widths itself.
+export PT=",reflections0,transparent3,diffuse0,direct2,direct_denoise1,debris1,pt3,pt_denoise2,rr1,render$((W1 / 2))x$((H1 / 2))"
+export NEED=${NEED:-$((W1 > 2560 ? 20000 : 14000))}  # MiB; one eye at 3840x2160 with 2x took 14.0 GB of the card's 32
+
+case ${1:-} in
+pre | shot | key | control | on | menu | twod | hold | down) exec "$me/fg" "$@" ;;
+esac
+. "$me/fg" functions
+case ${1:-} in
+launch)
+  person_plays && exit 1
+  free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) || { echo "only ${free:-?} MiB free, wanted $NEED"; exit 1; }
+  [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
+  rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
+  sed -i 's/^mode = .*/mode = off\nframe_gen = 1\nhalf_width = 0/' "$OUT/mod/aberrant.ini"
+  printf '\n[debug]\nrays3d = pt,rr\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\n' >>"$OUT/mod/aberrant.ini"
+  [[ $(grep -cxE 'mode = off|frame_gen = 1|half_width = 0|rays3d = pt,rr|pictures = 1' "$OUT/mod/aberrant.ini") == 5 ]] || { echo "the config isn't as wanted"; exit 1; }
+  "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null
+  "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
+  L down $I; "$me/session" settings "$SIZE" ${HDR:+hdr} rays || exit 1
+  L edit $I "display=$SIZE@240" "display.hdr=$([[ -n $HDR ]] && echo on || echo off)" sight=on && "$me/step3" make || exit 1  # sight: for perf
+  "$me/step3" watch "${MINUTES:-40}" && "$me/step3" saves || exit 1
+  ready; person_plays && exit 1
+  launch --mod "$OUT/mod" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  L shot $I "$OUT/launch.png" --settle 2; log | grep -aE 'swapchain|game build|engine:'
+  echo "3D is off. Into the world, a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
+flat)
+  begin "3D off, path traced"; conf '[stereo]mode=off' "[debug]renderer=fg0$PT" || bad "the config wasn't read"; sleep 5; look flat
+  [[ -z ${DRY:-} ]] || { L call $I renderer; exit 0; }
+  is=$(L call $I renderer 2>/dev/null); say "  $is"
+  for w in "path tracing 1," "ray reconstruction 1," "frame generation 0," "render ${PT##*render}," "output $SIZE"; do [[ $is == *"$w"* ]] || bad "3D off: not \"$w\""; done; now_ok ;;
+full)
+  begin "3D at full width"; conf "[debug]renderer=fg0$PT" '[stereo]half_width=0' '[stereo]mode=sbs' || bad "the config wasn't read"; sleep 5; ready; now_ok
+  [[ -n ${DRY:-} ]] || for w in 'one scene build for both eyes available' 'frame generation for both eyes available'; do log | grep "$w" >/dev/null || bad "not in the log: $w"; done
+  viewports 0 && look full || bad "path tracing for both eyes" ;;
+half)
+  begin "half width"; conf '[stereo]half_width=1' || bad "the config wasn't read"; sleep 4; ready; now_ok
+  [[ -n ${DRY:-} ]] || log | grep 'half width per eye available' >/dev/null || bad "half width: its hooks aren't in" ;;
+switch)
+  begin "half width off and on, with 2x"; conf "[debug]renderer=fg1$PT"; sleep 3
+  for i in 1 2 3; do
+    for w in 0 1; do conf "[stereo]half_width=$w"; sleep 4; ready; now_ok; viewports 1 1 || bad "half width $w, round $i"; done
+    say "  round $i: graphics memory $(memory)"
+  done
+  record after-switch still 1 || bad "after switching half width" ;;
+run)
+  for s in flat full half control "on 1" switch menu twod; do "$0" $s || exit 1; done
+  "$0" hold stand 60 || exit 1; viewports 1 1 || bad "after standing a minute"
+  say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png. 2x is still on" ;;
+perf)
+  begin perf; conf '[stereo]mode=sbs' '[stereo]half_width=1' "[debug]renderer=fg1$PT"; sleep 3; viewports 1 1 || bad perf
+  v="install:aberrant.ini:[debug]pictures=0;install:aberrant.ini:[debug]renderer"  # reading every picture back costs time
+  [[ -n ${DRY:-} ]] || from=$(log | wc -l)
+  L bench $I --gpu --frames --power --rounds "${ROUNDS:-3}" --settle 5 --window 10 --samples 0 --out "$OUT/perf" \
+    --variant "pt=$v=fg0$PT" --variant "pt-2x=$v=fg1$PT"; rc=$?
+  conf '[debug]pictures=1' "[debug]renderer=fg0$PT"; sleep 2; now_ok; [[ -z ${DRY:-} ]] || exit $rc
+  say "  $SIZE${HDR:+ HDR}, DLSS Performance, half width per eye, under the GPU lock, 5 s of settling included:"
+  log | tail -n +$((from + 1)) | grep -aoE 'renderer: "fg[0-9].* for .*' | sed -E 's/"(fg[0-9])[^"]*"/\1/; s/^/  /' | tee -a "$OUT/result.txt"; exit $rc ;;
+*) sed -n 2,24p "$0"; exit 2 ;;
+esac

@@ -13,16 +13,18 @@
 #     twod         3D off and on: the game's own frame generation in between
 #   hold NAME SEC  while something else happens (a load, a cutscene, walking): no half black in any picture, no refusal
 #   down           stop, fetch the log, down
-# Files: build/lab/fg (never into the repo). PAN: mouse pixels of a turn.
+# Files: build/lab/fg (never into the repo). PAN: mouse pixels of a turn, PAN_STEP of them at a time.
+# With path tracing: lab/fg-pt, which sets PT (the game's settings for it) and runs these steps.
 set -uo pipefail
 me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 export INSTANCE=${INSTANCE:-aberrant-fg} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/fg} GUARD_DIR=${GUARD_DIR:-.cache/aberrant-fg-guard}
 . "$me/common.sh"
-PAN=${PAN:-2400} COUNT=${COUNT:-240} NEED=${NEED:-12000}
+PAN=${PAN:-2400} PAN_STEP=${PAN_STEP:-4} PT=${PT:-} COUNT=${COUNT:-240} NEED=${NEED:-12000}
 state() { L call $I stereo 2>/dev/null; }
 now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
-bad() { echo "BAD: $*" | tee -a "$OUT/result.txt"; log >"$OUT/bad.log"; conf '[debug]renderer=fg0' '[debug]only_generated=0'
-  echo "frame generation is off again, the game still runs. Look at $OUT, then: $0 down"; exit 1; }
+bad() { echo "BAD: $*" | tee -a "$OUT/result.txt"; log >"$OUT/bad.log"
+  if [[ -n $PT ]]; then conf '[stereo]mode=off' "[debug]renderer=fg0$PT"; else conf '[debug]renderer=fg0' '[debug]only_generated=0'; fi
+  echo "${PT:+3D and }frame generation is off again, the game still runs. Look at $OUT, then: ${SELF:-$0} down"; exit 1; }
 say() { echo "$*" | tee -a "$OUT/result.txt"; }
 memory() { S nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null; }
 look() { L shot $I "$OUT/$1.png" --settle 0 >/dev/null || echo "no screenshot $1"; }
@@ -31,7 +33,7 @@ look() { L shot $I "$OUT/$1.png" --settle 0 >/dev/null || echo "no screenshot $1
 viewports() {
   [[ -z ${DRY:-} ]] || return 0
   state >"$OUT/a.json"; sleep 2; state >"$OUT/b.json"
-  python3 -I - "$OUT/a.json" "$OUT/b.json" "$1" "${2:-}" <<'PY' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
+  python3 -I - "$OUT/a.json" "$OUT/b.json" "$1" "${2:-}" "$PT" <<'PY' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
 import json, sys
 a, b = (json.load(open(f))["pair"] for f in sys.argv[1:3])
 f, g, want, n, bad = a["fg"], b["fg"], sys.argv[3], sys.argv[4], []
@@ -58,13 +60,23 @@ else:
     if g["mode"] != int(want): bad.append(f"mode {g['mode']}, not {want}")
     if n and g["frames"] != int(n): bad.append(f"{g['frames']} per picture, not {n}")
     if not all(shown): bad.append("a viewport presented nothing")
+if sys.argv[5]:  # path tracing: one scene build per pair, traced by both eyes, each at the width asked for
+    r, h = b["rays"], b["half"]
+    done, skipped, alone = [y - x for x, y in zip(a["rays"]["done"], r["done"])], [y - x for x, y in zip(a["rays"]["skipped"], r["skipped"])], r["second_alone"] - a["rays"]["second_alone"]
+    print(f"  rays: scene steps done {done}, left out for the second eye {skipped}, by the second eye alone {alone}; half width {'on' if h['on'] else 'off'}")
+    if want not in ("menu", "own"):
+        if not (r["hooked"] and r["pt"] and r["rr"]): bad.append("path tracing isn't allowed for both eyes")
+        if any(abs(x - pairs) > 3 or abs(x - y) > 2 for x, y in zip(done, skipped)): bad.append(f"not one scene build for each of {pairs} pairs")
+        if alone: bad.append("the second eye built the scene")
+        if h["on"] != h["wanted"]: bad.append("the eyes aren't at the width asked for")
+        if h["missed"] != a["half"]["missed"]: bad.append("the HUD wasn't squeezed")
 if bad: print("  " + "; ".join(bad))
 sys.exit(bool(bad))
 PY
 }
 record() {  # NAME still|pan N
   local n=$1 how=$2 s ref= d='' run try
-  if [[ $how == pan ]]; then L mouse $I "$PAN" 0 --steps $((PAN / 4)) >/dev/null & sleep .4; fi
+  if [[ $how == pan ]]; then L mouse $I "$PAN" 0 --steps $((PAN / PAN_STEP)) >/dev/null & sleep .4; fi
   conf "[debug]record=$COUNT:$n" || return 1
   [[ -z ${DRY:-} ]] || { wait; return 0; }
   for ((s = 0; s < 20; s++)); do
@@ -80,10 +92,11 @@ record() {  # NAME still|pan N
 both_ways() {  # NAME N: still, and turning there and back
   record "$1-still" still "$2" || return 1
   record "$1-pan" pan "$2"; local rc=$?
-  L mouse $I -"$PAN" 0 --steps $((PAN / 4)) >/dev/null; return $rc
+  L mouse $I -"$PAN" 0 --steps $((PAN / PAN_STEP)) >/dev/null; return $rc
 }
 begin() { ready; now_ok; say "== $*, $(date +%T), graphics memory $(memory)"; }
 
+[[ ${1:-} != functions ]] || return 0  # lab/fg-pt
 case ${1:-} in
 pre)
   "$me/step3" pre || exit 1
@@ -106,40 +119,40 @@ launch)
   launch --mod "$OUT/mod" --wait frame --timeout 180 || { log | tail -30; exit 1; }
   sync_ok || abort "not on ntsync"
   L shot $I "$OUT/launch.png" --settle 2; log | grep -aE 'swapchain|game build|engine:'
-  [[ -n ${DRY:-} ]] || log | grep -q 'frame generation for both eyes available' || { echo "BAD: its hooks aren't in"; exit 1; }
+  [[ -n ${DRY:-} ]] || log | grep 'frame generation for both eyes available' >/dev/null || { echo "BAD: its hooks aren't in"; exit 1; }
   echo "into the world, a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
 shot) ready; L shot $I "$OUT/${2:?name}.png" --settle 1 ;;
 key) ready; L key $I "${2:?key}" ;;
 control)
-  begin control; conf '[debug]renderer=fg0' '[debug]only_generated=0' '[stereo]mode=sbs'; sleep 3
+  begin control; conf "[debug]renderer=fg0$PT" '[debug]only_generated=0' '[stereo]mode=sbs'; sleep 3
   viewports 0 && look control && both_ways control 0 || bad "without frame generation: the checks don't fit this place, or 3D is wrong here" ;;
 on)
-  n=${2:?how many}; begin "$n generated"; conf "[debug]renderer=fg$n" '[debug]only_generated=0' || bad "the config wasn't read"; sleep 4
+  n=${2:?how many}; begin "$n generated"; conf "[debug]renderer=fg$n$PT" '[debug]only_generated=0' || bad "the config wasn't read"; sleep 4
   viewports 1 "$n" && look "on$n" && both_ways "on$n" "$n" || bad "$n generated"; now_ok ;;
 only)
-  begin "generated alone"; conf '[debug]renderer=fg1' '[debug]only_generated=1' || bad "the config wasn't read"; sleep 3
+  begin "generated alone"; conf "[debug]renderer=fg1$PT" '[debug]only_generated=1' || bad "the config wasn't read"; sleep 3
   viewports 1 1 || bad "generated alone"; look only
   # One picture per pair: the flag works, and all of them are generated. Two: this Streamline ignores it.
-  if record only-still still 0; then record only-pan pan 0 || bad "generated pictures alone, turning"; L mouse $I -"$PAN" 0 --steps $((PAN / 4)) >/dev/null
+  if record only-still still 0; then record only-pan pan 0 || bad "generated pictures alone, turning"; L mouse $I -"$PAN" 0 --steps $((PAN / PAN_STEP)) >/dev/null
   elif [[ -z ${DRY:-} ]] && python3 -I "$me/pictures_fg.py" still "$OUT/rows-only-still.bin" 1 "$OUT/rows-control-still.bin" >/dev/null; then say "  this Streamline shows the rendered pictures all the same: nothing learned, nothing wrong"
   else bad "generated pictures alone, still"; fi
   conf '[debug]only_generated=0'; now_ok ;;
 dynamic)
-  begin dynamic; conf '[debug]renderer=fg6' || bad "the config wasn't read"; sleep 5
+  begin dynamic; conf "[debug]renderer=fg6$PT" || bad "the config wasn't read"; sleep 5
   viewports 3 && look dynamic && both_ways dynamic any || bad dynamic; now_ok ;;
 menu)
-  begin menu; conf '[debug]renderer=fg1'; sleep 3; L key $I Escape; sleep 8; look menu
+  begin menu; conf "[debug]renderer=fg1$PT"; sleep 3; L key $I Escape; sleep 8; look menu
   viewports menu || bad "in the menu"
   L key $I Escape; sleep 3; look after-menu; viewports 1 1 && record after-menu still 1 || bad "after the menu"; now_ok ;;
 twod)
-  begin "3D off and on"; conf '[debug]renderer=fg1' '[stereo]mode=off'; sleep 4; look twod; viewports own || bad "3D off"
+  begin "3D off and on"; conf "[debug]renderer=fg1$PT" '[stereo]mode=off'; sleep 4; look twod; viewports own || bad "3D off"
   for i in 1 2 3; do conf '[stereo]mode=off'; sleep 2; conf '[stereo]mode=sbs'; sleep 3; now_ok; done
   viewports 1 1 && record after-2d still 1 || bad "3D on again"; now_ok ;;
 run)
   for s in control "on 1" only "on 3" dynamic menu twod; do "$0" $s || exit 1; done
   conf '[debug]renderer=fg0'; say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png" ;;
 hold)
-  n=${2:?name} s=${3:?seconds}; begin "$n for $s s"; conf '[debug]renderer=fg1'; [[ -n ${DRY:-} ]] || from=$(log | wc -l)
+  n=${2:?name} s=${3:?seconds}; begin "$n for $s s"; conf "[debug]renderer=fg1$PT"; [[ -n ${DRY:-} ]] || from=$(log | wc -l)
   [[ -n ${DRY:-} ]] || sleep "$s"; now_ok; look "$n"; [[ -z ${DRY:-} ]] || exit 0
   log | tail -n +$((from + 1)) >"$OUT/hold-$n.log"; grep -aE 'frame generation:|stereo:|picture: .*BLACK' "$OUT/hold-$n.log" | tail -20
   ! grep -qaE 'refused it|(LEFT|RIGHT) BLACK after' "$OUT/hold-$n.log" || bad "$n: see above"; say "  $n ok" ;;

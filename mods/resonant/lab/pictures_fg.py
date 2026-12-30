@@ -13,7 +13,11 @@ import struct, sys
 import numpy as np
 
 HEAD = struct.Struct("<8s6I")
-SHIFT = 40  # the most a half may move between two pictures, in its own pixels
+
+
+def reach(w):
+    """The most a half of that width may move between two pictures, in its own pixels."""
+    return max(40, w // 24)
 
 
 def read(path):
@@ -48,6 +52,7 @@ def moves(h):
     """How far each picture moved from the one before, in pixels with a fraction."""
     out = np.zeros(len(h) - 1)
     w = h.shape[2]
+    SHIFT = reach(w)
     for i in range(1, len(h)):
         a, b = h[i - 1], h[i]
         core = b[:, SHIFT:w - SHIFT]
@@ -115,7 +120,9 @@ def check(pair, ms, light, missed, n, pan):
         ml, mr = moves(l), moves(r)
         speed = np.median(np.abs(ml))
         print(f"from picture to picture: left {np.median(ml):+.2f} px, right {np.median(mr):+.2f} px")
-        if speed < .7:
+        if speed > .9 * reach(l.shape[2]):
+            bad.append("the camera moves too fast to follow: turn slower (PAN_STEP)")
+        elif speed < .7:
             bad.append("the camera hardly moves: pan faster")
         else:
             for name, m, o in (("left", ml, mr), ("right", mr, ml)):
@@ -139,6 +146,7 @@ def against(light, ref):
     if l.shape[1:] != a.shape[1:]:
         return ["the recording to compare with has another size"]
     a, b, w = np.median(a, 0), np.median(b, 0), l.shape[2]
+    SHIFT = reach(w)
     pick = range(0, len(l), max(1, len(l) // 24))
     def far(x, y):
         core = x[:, SHIFT:w - SHIFT]
@@ -154,6 +162,7 @@ def against(light, ref):
 
 def both(a, b):
     w = a.shape[1]
+    SHIFT = reach(w)
     core = b[:, SHIFT:w - SHIFT]
     return int(np.argmin([((a[:, SHIFT + s:w - SHIFT + s] - core) ** 2).mean() for s in range(-SHIFT, SHIFT + 1)])) - SHIFT
 
