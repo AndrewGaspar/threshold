@@ -584,7 +584,24 @@ r5, 36 minutes, 88,196 pairs (25 minutes with 3D), failed 0. Ended when the pers
 Not reached: a fight, being hit, dying, a video on a screen in the world.
 For the next time: the pause menu's Load list has Chapter Select (hold space; only in our copy). Drive with one script on rayblaster (`lab/walk`): calls through the laptop hung for up to 100 s, `slot stop` among them, which now takes the instance down first and over there.
 
+## Results: the slow chapter start, `overlap-long` r6, 2026-12-30 12:08-12:20 [measured, under the GPU lock]
+
+47cd913 (0.1.8), Proton and settings as in r5, but 1920x1080 at 240 Hz, no vertical sync, no frame limit, vkd3d's messages off. Start of chapter "Return 7", nobody moved. `quiver lab bench`, 2D, 3D, 3D with our trace on in turn, 3 rounds of 20 s. Quiver r2840 on rayblaster; `QUIVER_REPLAY_CAPTURE_SOCKET` was not in the game's environment, so no 3D replay was recorded. No Xid or NVRM line.
+
+| Undisturbed rounds | fps | slowest 1 % | ms (median) | ms p99 |
+|---|---|---|---|---|
+| 2D (rounds 1 to 3) | 82.5 to 82.8 | 67 to 68 | 12.0 to 12.1 | 14.2 to 14.5 |
+| 3D, f (round 1) | 46.8 | 37.6 | 21.2 | 25.6 |
+| 3D with the trace (round 1) | 46.8 | 39.8 | 21.3 | 24.5 |
+
+- **3D is the cause of the missing 60**: about 9.3 ms more a frame, 57 % of the 2D rate. Only round 1 of 3D is undisturbed, but our log shows the same 46 to 48 updates a second without the bench for 70 s in one go and after two more switches between 2D (82 to 83) and 3D. The trace costs nothing measurable.
+- **The processor is the limit, not the card** [measured, `perf threads`]: one thread of the game is at 97 % in 2D and in 3D, the card at 48 % and 55 to 60 %. That it is the thread that renders the world, which does it twice in 3D, is an inference. Some 30 workers take 22 to 31 % each, three quarters of it in the kernel, with about 1200 waits a second each.
+- **The other 3D rounds are void** (`perf report` says so): 30.3 and 41.5 fps, with the trace 25.4 and 19.8. In exactly those stretches another session's video analysis ran on rayblaster (four, then five processes at idle priority; 12:13:50-12:14:34 and 12:15:23-12:15:57, 3 min 50 s of processor time each [system journal]). 3D fell to 25 and 16 to 21 updates a second, the card's power from 254 to about 130-170 W. No 2D round fell into them, so how much they cost 2D isn't known. The GPU lock doesn't keep the processor free.
+- **This morning**: the 28 to 49 a second in the load before (10:54:45-10:55:05) fall into such a job as well (10:54:24-10:55:14). The 42 in the chapter itself don't; what separates them from today's 47 (vertical sync and the limit of 60, vkd3d's messages, the rest of the machine's load) isn't measured.
+
 ## The next launches, planned 2026-12-29 [not run]
+
+**Added 2026-12-30, in this order:** (1) The slow chapter start again, with the game kept to the 16 threads of the 7950X3D's half with the 96 MB cache, against all 32, nothing else running: costs no code, and one thread is the limit. (2) Timers inside our world hook: what the second render's 9 ms consist of, and which of it (visibility, lists) is the same for both eyes. (3) The fade with 7a98827, still not run.
 
 **First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.
 `effects_once` is off by default since 0.1.3: in Aberrant, where the filter comes from, both halves showed the same view with it, while every counter looked right.

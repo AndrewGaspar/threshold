@@ -63,6 +63,8 @@ S
   # Back to 2D for the second picture, and to what the build ships.
   Q set "$INSTANCE" 'install:overlap.ini:[stereo]mode=off' 'install:overlap.ini:[stereo]stage=f' >/dev/null || true
   X cat "$there/out/bench.json" >"$OUT/bench.json"; "$S" live
+  # The GPU lock doesn't keep the processor free: another session's work halved 3D once (LAB.md, r6). Those that ended meanwhile and used minutes:
+  X "journalctl --no-pager -o short --since -$((n * 2 + 2))min 2>/dev/null | grep -oE '^.{15}|[a-z0-9@.-]+: Consumed [0-9]+min .*wall clock' | grep -B1 Consumed | paste - - | tail -5" 2>/dev/null | sed 's/^/OTHER WORK ran meanwhile: /' || true
   # A picture that doesn't come (launch P: 90 s without an answer) doesn't cost the result.
   sleep "${NAP:-5}"; Q shot "$INSTANCE" "$OUT/after.png" --settle 0 >/dev/null && echo "before and after, 0 = the same picture: $(magick "$OUT/before.png" "$OUT/after.png" -resize 640x -metric RMSE -compare -format '%[distortion]' info: 2>/dev/null)" || echo "no second picture: take one by hand"
   "$SELF" report ;;
