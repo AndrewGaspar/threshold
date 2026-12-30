@@ -609,7 +609,7 @@ along and which is what gets cleared. With the byte alone, slivers of a label st
   In the dumps of 0.3.1 these used them: the icon beside a prompt's words (five draws), and two things that stay on the screen, a round gauge at the top right (four) and a small sign at the lower right (one). The dumps show no waypoint, health bar or jump point.
 - Other vertices are left where they are. `debug.ui_dump` names each.
 
-**A menu's title in front of the screen: 0.4.1's fault, fixed in 0.4.2 on the stand-in** [reported by the user and measured in their picture: 23 texels of 1920 between the eyes, 0 with `ui_markers` off].
+**A menu's title in front of the screen: 0.4.1's fault, fixed in 0.4.2, seen right in the game** (LAB.md, r31) [reported by the user and measured in their picture: 23 texels of 1920 between the eyes, 0 with `ui_markers` off].
 
 - Cause: "smaller things within 0.05 of the width are its parts" didn't ask whether the page has a marker there. The game projects places all the time, 16 to 80 of them in the dumps of play, and shows an element for four at most [M]. A title that lies near one of the others was moved:
   the user's second picture and its dump show the place at 0.6394, 0.4650, 2.17 m, behind the menu, no marker on it, and three pieces moved as its parts: the title in two, and one run out of the middle of a line of text [M]. The test for what lies there by chance needs the place to move on the screen, and behind a menu nothing moves.
@@ -617,7 +617,12 @@ along and which is what gets cleared. With the byte alone, slivers of a label st
 - Now a part needs a marker: an element whose origin or middle lies right on the place, in the same picture (whatever the order: a prompt's icon is drawn before its words) or a tenth of a second ago. In the seven dumps in the game, of prompts, a waypoint, a jump point's ring and a bar, every moved element but that one at the edge has its marker in the same picture [M].
 - While the player doesn't play (the reticle's system is silent: so in the two menus dumped [M]; it may be so in scenes and conversations too), lying on a place isn't enough: the element must have gone along when the place moved, or been a marker 0.35 s before. So a marker that is new in a scene with a camera at rest stays on the screen
   until the camera moves. A menu isn't recognised as such: no sign of one is certain enough to take the depth from real markers.
-- Health bars, which the user sees right with 0.4.1: an ally's bar in the dump has its origin on the place, so it is a marker by itself [M]. That an enemy's is built the same is inferred. On the stand-in frame, bar and level, moving, behind a wall and with the page two pictures late, get the same depths by the old rule and the new.
+- **Health bars of ordinary enemies: broken by that rule, a second one for them** [M, r31: 620 paints with 686 bars, 5 to 45 m]. A bar is one element, with its level and frame. Up to about 20 m its origin is on its place. Farther away the page makes it smaller (width x distance is constant,
+  2.15 to 2.29) around a point above the origin, so the origin leaves the place: by 0.0225 x (1 - size) of the height, 0.003 at 26 m, 0.009 at 40 m. One that moves fast misses it by as much, because the page is late. 0.4.1 caught them with "anything within 0.05"; "needs a marker" left 483 of the 686 on the screen.
+  The new rule: while the player plays, an element with a bar's shape (0.03 to 0.13 wide, at least twice as wide as high, its origin just below it) is the marker of the nearest place within 0.01 of its origin, unless it stays where it is while the place moves on. Calculated over the recorded pages:
+  686 of 686, as with 0.4.1, and width x distance says that it is the right place. Not in the game yet.
+- Why not 0.4.1's rule whenever the player plays: a menu with a grid of tiles was drawn while the reticle's system still ran, and 0.4.1 moved 52 of its pieces; in play it also moved pieces of the round map, about 900 in those 620 paints. Neither happens now.
+- Left open: while the player doesn't play (scenes, conversations), a bar beyond about 20 m stays on the screen.
 - What can still go wrong: while the reticle's system runs, an element right on a place by chance, about 0.0006 of the width; and in play, something flat close to a real marker while neither moves.
 The right eye's panels show the right eye's own backdrop, one pair late.
 
@@ -789,7 +794,29 @@ texture, of which only `+0x188`, the d3d one, is read (`0x31a37aa`); all command
 place at all distances, across the edge, with the eyes swapped; the seeds' texture, and both at 0, untouched. **Not run in the game.** One distance for the whole screen: right for the flames that are there, less wrong than the screen for most others. For each pixel its own
 would need another shader. Even right, it can only make the two fluids' input alike, not the fluids.
 
-If the lab shows that they part by themselves: one fluid for both eyes, the second one's picture made from the first one's by the carried depth. Not small, not begun.
+**In the game** [M, r29, the red box, 15 pictures a row, box about 22 m away; `lab/flames.py`]. Likeness of the moving part at the box's place, at the screen's, and how much stronger the right half flickers:
+
+| | box | screen | right / left |
+|---|---|---|---|
+| as it is (`feedback` 2), twice | 0.45, 0.42 | 0.51, 0.41 | 1.33, 1.58 |
+| pattern moved to 22 m, twice | 0.48, 0.32 | 0.38, 0.22 | 1.57, 1.91 |
+| `feedback` 0: one fluid, two steps | 0.66 | **0.86** | 0.93 |
+| both eyes at one place, `feedback` 0 | **0.96** | | 1.03 |
+| both eyes at one place, `feedback` 2 | **0.50** | | 1.19 |
+| eyes swapped | 0.55 | | 1.10 |
+
+- **The pattern isn't it.** `debug.hiss_mask` gains nothing and stays off.
+- **The two copies part by themselves**: with the same input for both eyes they are no more alike than in 3D. So it isn't the parallax, and it is ours: `feedback` 1 and 2 give each eye a fluid of its own. Whether that is only the fluid's own instability on slightly different noise or an input that advances per view isn't
+  decided. The right half stays the stronger one when the eyes are swapped, so it goes with the second render.
+- Leaving these textures shared, a small change, brings the first fault back: alike, but at the screen's depth.
+
+**One fluid for both eyes: what it takes** [plan, nothing built]. After the pair, the second eye's fluid is written over with the first's, moved for each pixel by the depth the fluid carries. Then the copies can part for one step at most, each eye still starts its flames from its own picture of the thing, and nothing of the game's drawing changes.
+1. Knowing the graph's textures: those the draws around `hiss_simulation` read and write. Its commands are already found for `hiss_mask`; the list by size alone (640x360, 1280x720) isn't safe.
+2. A small shader that writes a texture moved by a second one with depth, for four formats (colour, velocity, pressure, depth). The hallway's pass (`shifts`) does this with one offset for the whole texture. Places uncovered by the move keep the second eye's own content.
+3. Resource states and the moment: after the last use in the second render, before the next pair, on the queue `feedback` uses now.
+4. A stand-in with a moving fluid: alike after 100 pairs, right place at three depths, `feedback` 0 and the hallway unchanged. Then the same six rows in the game.
+
+Medium: the shader and finding the textures are the work, no new hook in the game. Risk: the carried depth is coarse, so edges of flames may smear by a texel or two. Not before 0.4.2 is out.
 
 ## Not established
 

@@ -166,12 +166,22 @@ struct Piece {
   double ox, oy;
 };
 
+// A health bar over an enemy: wide and low, its origin below it in the middle part. Up to about 20 m that origin is right on its place; farther away the page
+// makes the bar smaller around a point above the origin, which then lies up to 0.0055 off (45 m), and one that moves fast is a little late.
+constexpr double kBarReach = 0.01;
+inline bool bar_like(const Piece& p) {
+  const double w = p.x1 - p.x0, h = p.y1 - p.y0;
+  return w > 0.03 && w < 0.13 && h > 0 && w > 2 * h && p.ox > p.x0 && p.ox < p.x1 && p.oy > p.y1 && p.oy - p.y1 < 0.02;
+}
+
 // Which anchor a piece belongs to; -1: none, it stays on the screen. `last`: the one the piece drawn before it had, or -1.
 // The page puts an element's origin or its middle on the anchor; its parts (bar, number, icon) lie around that. `marked(anchor)`: the page has a marker
 // there. Without one nothing near it is a part: the game projects places all the time, also those it shows nothing for, and behind a menu.
+// `bars`: health bars are looked for (while the player plays); *bar: this is one, by its shape and a place near its origin, not by lying right there.
 template <typename Marked>
-int match(const Piece& p, const std::vector<Anchor>& anchors, int last, bool* exact, Marked marked) {
+int match(const Piece& p, const std::vector<Anchor>& anchors, int last, bool* exact, Marked marked, bool bars = false, bool* bar = nullptr) {
   *exact = false;
+  if (bar) *bar = false;
   const double w = p.x1 - p.x0, h = p.y1 - p.y0, cx = (p.x0 + p.x1) / 2, cy = (p.y0 + p.y1) / 2;
   if (w > 0.22 || h > 0.2 || w < 0 || h < 0) return -1;
   constexpr double kAspect = 9.0 / 16;  // distances in widths
@@ -185,6 +195,12 @@ int match(const Piece& p, const std::vector<Anchor>& anchors, int last, bool* ex
   if (best >= 0) {
     *exact = true;
     return best;
+  }
+  if (bars && bar && bar_like(p)) {
+    d = kBarReach;
+    for (size_t i = 0; i < anchors.size(); i++)
+      if (const double e = distance(anchors[i], p.ox, p.oy); e < d) d = e, best = int(i);
+    if ((*bar = best >= 0)) return best;
   }
   constexpr double kReach = 0.05;
   if (last >= 0 && distance(anchors[size_t(last)], cx, cy) < kReach) return last;

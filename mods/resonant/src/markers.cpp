@@ -124,7 +124,7 @@ Markers g_marked;
 uint64_t g_paint = 0;  // one per paint of a view for both eyes
 
 struct Stats {
-  std::atomic<uint32_t> paints{0}, calls{0}, exact{0}, near_{0}, still{0}, reticle{0}, hidden{0}, segments{0}, loose{0}, samples{0}, paths{0}, other{0}, resolves{0}, chance{0}, twice{0};
+  std::atomic<uint32_t> paints{0}, calls{0}, exact{0}, near_{0}, still{0}, reticle{0}, hidden{0}, segments{0}, loose{0}, samples{0}, paths{0}, other{0}, resolves{0}, chance{0}, twice{0}, bars{0};
 } g_stats;
 std::atomic<const char*> g_stopped{nullptr};
 std::atomic<double> g_aim_m{0};
@@ -335,12 +335,14 @@ Change decide(const Piece& piece, const std::vector<Anchor>& anchors, int* last,
   auto beside = [&](double x, double y) { return std::abs(cx - x) < 0.006 && std::abs(cy - y) < 0.011; };
   const bool reticle = playing && piece.x1 - piece.x0 < 0.03 && piece.y1 - piece.y0 < 0.054 && (beside(g_aim_x, g_aim_y) || beside(0.5, 0.5));
   if (g_markers) {
-    bool exact = false;
+    bool exact = false, bar = false;
     int i = match(piece, anchors, *last, &exact, [&](const Anchor& a) {
       const bool marked = g_marked.marked(a);
       plan->waiting |= !marked;
       return marked;
-    });
+    }, playing, &bar);
+    // A thing of the HUD with a bar's shape stays where it is while the place moves on.
+    if (bar && !g_stills.still(piece, newest(anchors, size_t(i)), g_pair)) exact = true, g_stats.bars++;
     if (exact) {
       bool fresh;
       if (!g_marked.on(anchors[size_t(i)], playing, &fresh)) i = -1, exact = false, g_stats.chance++, *what = "by chance";
@@ -781,10 +783,10 @@ std::string markers_json() {
   const char* why = g_stopped;
   snprintf(b, sizeof b,
            "{\"installed\":%s,\"markers\":%s,\"reticle\":%s,\"stopped\":\"%s\",\"projected\":%llu,\"paints\":%u,\"calls\":%u,\"on_a_place\":%u,\"near_one\":%u,"
-           "\"still\":%u,\"hidden\":%u,\"reticles\":%u,\"reticle_m\":%.2f,\"cut_in_two\":%u,\"paths\":%u,\"other_draws\":%u,\"by_chance\":%u,\"targets\":%zu,\"pictures\":%zu}",
+           "\"still\":%u,\"hidden\":%u,\"reticles\":%u,\"reticle_m\":%.2f,\"cut_in_two\":%u,\"paths\":%u,\"other_draws\":%u,\"by_chance\":%u,\"bars\":%u,\"targets\":%zu,\"pictures\":%zu}",
            g_installed ? "true" : "false", g_markers ? "true" : "false", g_reticle ? "true" : "false", why ? why : "", (unsigned long long)g_projected.load(),
            s.paints.load(), s.calls.load(), s.exact.load(), s.near_.load(), s.still.load(), s.hidden.load(), s.reticle.load(), g_aim_m.load(), s.segments.load(),
-           s.paths.load(), s.other.load(), s.chance.load(), g_depths.count(), g_twins.size());
+           s.paths.load(), s.other.load(), s.chance.load(), s.bars.load(), g_depths.count(), g_twins.size());
   return b;
 }
 void markers_trace(std::vector<std::string>& kv) {

@@ -235,10 +235,10 @@ def watch():
 
 
 def fight():
-    """args: N. Each time a dodge and two hits, with a picture meanwhile; the page into the log at the start and at the end."""
+    """args: N, five at most: then look, for a dead character's menu gets the same keys. Each time a dodge and two hits, with a picture meanwhile; the page into the log before and after."""
     def go():
         dump()
-        for i in range(int(args[0])):
+        for i in range(min(int(args[0]), 5)):
             if lr.ended():
                 return
             t = threading.Thread(target=lambda: [lr.together(*c) for c in ((lr.key("shift", 120), lr.key("asd"[i % 3], 450)), (lr.click(1),), (lr.click(1),))])

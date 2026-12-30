@@ -116,7 +116,8 @@ The Development page is for testing; leave it as it is.
 - Markers held at the edge of the screen, because their place is out of view, stay at the screen's depth.
 - Markers at their place, the reticle at its target, and the fix for a second, wider copy of an effect with *Half width per eye* are new in 0.3.1.
 - New in 0.3.2: the icon beside a prompt sits with its words, the endless hallway has depth, and small black specks on figures in the left eye are gone (checked in one place).
-- New in 0.4.2: a title in a menu no longer stands in front of the screen because a place in the world happens to lie behind it (not seen in the game yet).
+- New in 0.4.2: a title in a menu no longer stands in front of the screen because a place in the world happens to lie behind it. Nor do pieces of the round map and of the ability tiles (these two not seen in the game yet).
+- Known in 0.4.2: in cutscenes and conversations, health bars of enemies farther than about 20 m stay at the depth of the screen.
 - New in 0.4.1: the key shown beside a prompt no longer stands at the screen's depth for a moment after the camera stops (not seen in the game yet), and *Frame generation in 3D* can be switched while playing.
 - New in 0.4.0: DLSS Frame Generation in 3D.
 - Conversations, videos in the world and long fights in 3D haven't been checked, least of all with path tracing.

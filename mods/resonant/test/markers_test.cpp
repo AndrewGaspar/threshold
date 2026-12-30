@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "markers_logic.h"
+#include "bars_measured.h"
 
 using namespace aberrant::markers;
 static int fails;
@@ -120,6 +121,23 @@ int main() {
     CHECK(match(t, behind, -1, &exact, any) == 0 && !exact);  // what 0.4.1 did
     CHECK(match(t, behind, -1, &exact, [](const Anchor&) { return false; }) == -1);
   }
+  // Health bars as measured in the game, none with a marker near it before: each finds its place while the player plays, and is looked for only then.
+  int missed = 0, looked = 0, by_origin = 0;
+  bool bar;
+  for (const MeasuredBar& b : kBars) {
+    std::vector<Anchor> near_;
+    for (const auto& o : b.places)
+      if (o.z > 0) near_.push_back({{o.x * o.z, o.y * o.z, o.z}, o.x, o.y, o.z, 7});
+    auto none = [](const Anchor&) { return false; };
+    int i = match(b.piece, near_, -1, &exact, none, true, &bar);
+    if (i < 0 || !(exact || bar) || std::abs(near_[size_t(i)].z - b.z) > 0.1 * b.z) missed++, printf("missed: a bar at %.4f %.4f, %.1f m\n", b.piece.ox, b.piece.oy, b.z);
+    by_origin += exact;
+    i = match(b.piece, near_, -1, &exact, none, false, &bar);
+    looked += !exact && (i >= 0 || bar);
+  }
+  CHECK(!missed && !looked && by_origin < int(std::size(kBars)) * 2 / 3);  // a good part of them isn't right on it
+  for (const Piece& t : title) CHECK(match(t, behind, -1, &exact, [](const Anchor&) { return false; }, true, &bar) == -1 && !bar);  // not even while playing
+  CHECK(!bar_like(around(0.91, 0.15, 0.11, 0.196)) && !bar_like({0.856, 0.05, 0.966, 0.246, 0.9, 0.26}));  // the round map
   // Which places have one: at once while the player plays; else only what goes along with its place, or was one just before.
   Markers k;
   bool fresh;

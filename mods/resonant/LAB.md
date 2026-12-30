@@ -608,11 +608,11 @@ Not covered: enemies' health bars and a fight, a jump, a travel door, the dialog
 
 Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G **held** for about two seconds.
 
-## The Hiss' flames, and a fight: the plan (three launches, a fourth if needed, 40 to 55 minutes; waits for a go)
+## The Hiss' flames, and a fight: the plan (run on 30 December, r29 to r32; results below)
 
 Quiver on rayblaster is r2840 since 30 December, 12:07: it can record 3D replays from inside a game (`QUIVER_REPLAY_CAPTURE_SOCKET`). Each launch says whether the game has that variable (`replay recording in the game: no`).
 
-Not run yet. These starts are the first with `VKD3D_CONFIG=fault` and `VKD3D_DEBUG=err` (Proton's own default is `none`, so vkd3d would say nothing): at a lost device vkd3d logs the driver's report with addresses and resources, if the driver gives one. `down` keeps `vkd3d-TIME.log`, the guard
+These starts (since r29) are the first with `VKD3D_CONFIG=fault` and `VKD3D_DEBUG=err` (Proton's own default is `none`, so vkd3d would say nothing): at a lost device vkd3d logs the driver's report with addresses and resources, if the driver gives one. `down` keeps `vkd3d-TIME.log`, the guard
 puts it with its evidence. Not in the starts that time something: its cost isn't known. If the game starts differently with it, take it out (`VKCONFIG` in `lab/night`) and say so.
 
 What for: feasibility.md, section 20. The build is `mod-314068d` (0.4.2: `debug.hiss_mask`, off by default, and the menu title's fix), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the start: `lab/night put hiss boss office saves` (dxgi.dll 9d00aefb825d; `plain` needs no build, its save comes along); after `down`, `lab/night restore`. The scripts passed `NIGHT=1 lab/rehearse` at 13:43. All stand-in cases pass with the build.
@@ -660,6 +660,24 @@ in both halves, offset 0 by `offsets.py`. It says nothing about bars over ordina
 **Bars over ordinary enemies:** the user sees them right with 0.4.1 ("they read well now"), so no save is needed for that. 0.4.2's rule must keep them: if any turn up in the fight, `lab/night page` while one is in sight, each piece `marker` or `part`. The saves tried before (30 December) end in climbs and drops, with the only enemies flying beyond reach. What a save should be from: standing on firm
 ground in the open or in a large room, two or more enemies on foot in sight or a few steps ahead that haven't noticed yet, no jump or climb in between, a pillar or car to stand behind, health full, no cutscene or conversation about to begin; saved by hand if the game lets one,
 else by leaving to the title right after the "saving" sign there.
+
+## Results: flames, menu title, bars, fight (r29 to r32, 2026-12-30, 13:46 to 14:27)
+
+rayblaster, `mod-314068d` (0.4.2 as of fbb5499), 3840x2160 HDR, path tracing, full width. No Xid, NVRM line or freeze. At least two minutes with nothing running between launches. Replay recording in the game: no, each time. With `VKD3D_CONFIG=fault` (since r29) the game
+starts and runs as before; its cost isn't measured. r30 is the game without the mod.
+
+| | | |
+|---|---|---|
+| **the menu's title** | right: "Inferno" and the torn-out word under it at 0.00, the pointer on the same tile as in the user's picture, where they are at +45.5 and +45.6 of 3840; the same place (0.6394, 0.4650, 2.17 m) lies behind it, all 262 pieces `flat`. A second ability screen: 184 pieces `flat`, all text at 0 | [M] |
+| F and the white dots on the rock | own depths, -10.1 to -27.4 of 3840, before and after the menu within 0.3 | [M] |
+| **bars over ordinary enemies** | **wrong with this build.** A bar at 45 m on the screen in five pictures of six; in the dumps (620 paints) 483 of 686 bars without a depth. Not fit to install. Cause and the new rule: feasibility.md, section 17. Left open by the new rule: bars beyond about 20 m while the game says it isn't playing (scenes, conversations) stay on the screen | [M] |
+| the Hiss' flames | moving the pattern gains nothing; the per-eye copies of the fluid part by themselves. Numbers and what follows: feasibility.md, section 20 | [M] |
+| the light at the hallway | the grey veil and the bright, outlined figure are in the game without the mod. **Open:** round patches with rainbow edges on the walls, in both pictures with the mod and faintly in the user's with 3D off, in neither of the two without it; The user's picture of 29 December (0.3.0) from where the save starts has streaks of the same kind, in a ring around the middle of the picture and across the figure's jacket: so on the screen, like reflections of the two bright windows in a lens [guess]. Today's pictures from that very spot have none, with the mod (one) or without (two): they come and go. To decide: 30 s of pictures from the same spot, without and with | [M], by eye |
+| the way into the boss fight | 40 pictures of the scene: whole in both halves, no seam; the boss's bar at -0.2 to -0.3 of 3840, on the screen | [M], ten looked at |
+| the fight | nothing: the character was dead before the first picture | |
+
+Slips. (1) `lab/night flat --help` isn't help: it turned 3D and rays off and stopped the monitor in r29; put back within a minute, pairs and rays ran again before the part that counts. (2) `lab/night fight 40` went on for three minutes after the character had died and sent its keys and clicks
+into the death menu with nobody looking; as far as the pictures show it only moved the highlight. `fight` does five rounds at most now, then somebody looks. (3) `put` copies the frozen folder's missing write permission along, and `start` fails before the game: `chmod -R u+w` on rayblaster.
 
 ## The last launches of 2026-12-30: long run, start with frame generation on, half width at the case
 

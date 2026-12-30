@@ -1938,6 +1938,23 @@ int main(int argc, char** argv) {
       calls.clear(), update(true), late.push_back({a.x, a.y});
       if (i > 2) CHECK(at_depth(0, 30, a.z) && at_depth(0, 31, a.z) && at_depth(0, 32, a.z) && flat(0, 2));
     }
+    // One far away, as measured in the game: the page has made it smaller around a point above its origin, which then isn't on its place. It runs; its level is
+    // drawn after it. A thing of the HUD with a bar's shape, near where the enemy starts, stays on the screen: at the latest a few pictures after the enemy has left it.
+    a.p[0] = 105, a.p[2] = -250, menu.clear(), Sleep(500), update(true), late.assign(3, {a.x, a.y});
+    const double hud_x = a.x, hud_y = a.y;
+    for (int i = 0; i < 30; i++) {
+      a.p[0] += 0.5f;
+      const auto [x, y] = late[late.size() - 2];
+      menu = {{1, 0.5, 0.5, 1, 1, 0}, {33, x, y - 0.0092, 0.0556, 0.0169, -1, false, 0, false, 0, 0.0116}, {34, x - 0.03, y - 0.02, 0.008, 0.01, -1},
+              {35, hud_x, hud_y - 0.004, 0.06, 0.02, -1, false, 0, false, 0, 0.013}, {2, 0.1, 0.9, 0.1, 0.05}};
+      calls.clear(), update(true), late.push_back({a.x, a.y});
+      if (i > 2) CHECK(at_depth(0, 33, a.z) && at_depth(0, 34, a.z) && flat(0, 2));
+      if (i > 12) CHECK(flat(0, 35));
+    }
+    // The same bar with the player not playing: a line of text in a menu can look like that, so it stays.
+    aiming = false, Sleep(500), calls.clear(), update(true), update(true);
+    CHECK(flat(0, 33) && flat(2, 33));
+    aiming = true;
     menu.clear(), a.p[0] = 105, a.p[2] = -250, Sleep(500), calls.clear(), update(true), update(true);
     // The switches, live.
     write_ini((on + "ui_markers = 0\n").c_str()), Sleep(600), calls.clear(), update(true), update(true);
