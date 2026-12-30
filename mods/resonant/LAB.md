@@ -610,7 +610,7 @@ Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G
 
 ## The Hiss' flames, and a fight: the plan (about 14 minutes, then about 11 for the fight; waits for a go)
 
-What for: feasibility.md, section 20. The build is `mod-57051d2` (0.4.1 with `debug.hiss_mask`), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the start: `lab/night put boss saves` (the build is there
+What for: feasibility.md, section 20. The build is `mod-57051d2` (0.4.1 with `debug.hiss_mask`), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the start: `lab/night put hiss boss saves` (`hiss` is there
 since 30 December, 11:08, dxgi.dll 02370204fec0; the saves' copies were cleaned away); after `down`, `lab/night restore`. The scripts passed `NIGHT=1 lab/rehearse` at 11:32. All stand-in cases pass with the build; 0.4.1's own DLL gives
 the same checks and the same log lines in all of them but the five that switch the new option on.
 
