@@ -719,7 +719,7 @@ then `lab/fg run` (next section). `lab/fg-pt` does it, on an instance of its own
 
 ```sh
 PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED, 7 minutes
-export MOD=~/.cache/threshold/step3-fgpt-BUILD   # the build that passed the stand-in tests, read-only
+export MOD=~/.cache/threshold/step3-fgpt-23e324c   # the build that passed the stand-in tests (dxgi.dll 7c9af7ad8005), read-only
 mods/resonant/lab/fg-pt pre                # 14 GB of graphics memory free (20 GB at 3840x2160)
 mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world, a look before each key
 mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 5 minutes
