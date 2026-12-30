@@ -898,7 +898,7 @@ What comes next is step 4, above.
 ## Path tracing in 3D with half width and 2x: the plan (waits for a word of its own)
 
 **Not run.** (0.3.0 as it was released, `step3-fgpt-8dc7e0a`, goes with the scripts of 996d575.) Three things together: rays for both eyes, half width, frame generation per eye. Only after each has passed on its own: the first two have (r16,
-above), `lab/fg run` (next section) is still to do. Before 0.3.0: build `step3-fgpt-23e324c` with the scripts of c39b4c6 (its switch was `rays3d`). Nobody plays, no other lab instance is up, no other session uses the card: `launch` asks `rays3d clear` and refuses otherwise.
+above), and `lab/fg run` (next section) has too, on 2026-12-30. Before 0.3.0: build `step3-fgpt-23e324c` with the scripts of c39b4c6 (its switch was `rays3d`). Nobody plays, no other lab instance is up, no other session uses the card: `launch` asks `rays3d clear` and refuses otherwise.
 It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`aberrant-fg-pt`) with the same guard (`lab/guard`): the first `Xid` or
 `NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
 
@@ -935,9 +935,36 @@ measured); with 2x about 55 pairs, 110 pictures (an estimate: one eye's 2.8 ms f
 If turning is "too fast to follow", `PAN_STEP=2`. In dynamic mode, aimed at 240: about 5x, 47 pairs, 235 pictures (an estimate from the same costs); `perf` measures
 each factor. Fewer pairs means more delay between hand and picture: worth the person's own comparison with 2x.
 
-## Frame generation in 3D: plan of the first run
+## Frame generation in 3D: the first run
 
-**Not run yet.** First of the two runs; `lab/fg-pt` (above) follows, each on a word of its own, after the person has stopped playing. `lab/fg` does it (its head lists the steps), on the instance `aberrant-fg` with a guard of its own; `lab/rehearse-fg` runs it against stand-ins,
+**Run on 2026-12-30, 03:13 to 03:27, on rayblaster: works for both eyes at 2x to 6x and in dynamic mode.** Build `step3-fgpt-76d123c`, no rays, 1920x1080 SDR, half side-by-side, DLSS at 1280x720, at most 60 pairs
+a second. No Xid, no `NVRM` line, no stall. Everything below is measured with the mod's rows of each presented picture unless it says by eye.
+
+| | Pairs, pictures a second | Pictures for a pair | Still | Turning |
+|---|---|---|---|---|
+| nothing generated | 60, 60 | 1 | ok | ok |
+| 2x; generated ones alone | 59, 119; 56, 56 | 2; 1 | ok; ok | ok; ok |
+| 3x | 60, 180 | 3 | ok | ok |
+| 4x | 61, 243 | 4 | ok | ok |
+| 5x, 6x | 61, 303; 60, 363 | 5; 6 | ok | ok |
+| dynamic, aimed at the display (Streamline's aim: 230) | 61, 243 | 4 | ok | ok |
+| dynamic, aimed at 119, 182, 241 | 60 | 2, 3, 4 | numbers only | numbers only |
+| dynamic, aim changing every 30 pairs | 60, 175 | 2 and 4 in turns, 4 changes in 2 s | ok | ok |
+
+- Streamline takes two viewports and reports status 0 for both; its count is the same for both. Its generated pictures do pass the mod's reading (generated alone: 1 for each pair, all read).
+- **Depth**: turning, the right half's view sits as far from the left's with generated pictures as without: 7 px at the first place (2x, 3x, 4x, dynamic), 8 at the second (5x, 6x). Never the other way round: no eyes swapped.
+- **Every picture in 3D had both halves**: over 30,000 in one unbroken stretch. The only uneven ones were with 3D switched off (then the halves are one picture's) and both black while loading.
+- **3D off and on**, three times, at 2x and in dynamic mode: the game's own frame generation in between, both eyes afterwards.
+- **Pause menu**, once, last: nothing generated in halves at 2x or in dynamic mode; both eyes afterwards, in dynamic mode.
+- **By eye** (pictures of generated frames alone, turning and walking): whole in both eyes, HUD text sharp and single, the one marker in view single and at its place in both. While turning, generated pictures are softer than rendered ones
+  in small bright things far away: two wall lights a few pixels wide are plain in rendered pictures, missing in one generated at 2x, and at 4x, turning fast, one eye had one and the other two. A few single pictures, so how
+  often isn't known; at speed it could be a slight flicker there. Key labels that fade over a bright wall do so without generated pictures as well.
+- The first switch from none to 2x held the picture for 1.1 s, once. Later switches didn't.
+- **Not covered**: rays of any kind, HDR, 3840x2160, half width, a real rate below or above 60 pairs, frame pacing and delay, a cutscene, a fight, a load with generated pictures, the reticle, more than one marker, moving effects, a real 3D screen.
+- Two faults of the check, not of the picture, corrected in `lab/pictures_fg.py`: in a dark place the HUD, which sits at 0, outweighs the scene. And stand where a turn of 600 px of the mouse (a quarter) crosses something lit;
+  the first try turned through a dark corner. After walking, `control` has to be repeated: the pictures are compared with its recording.
+
+The plan it followed. `lab/fg` does it (its head lists the steps), on the instance `aberrant-fg` with a guard of its own; `lab/rehearse-fg` runs it against stand-ins,
 once as it should go and once with each fault. Ray tracing, path tracing and Ray Reconstruction off, 1920x1080, SDR, half side-by-side.
 
 ```sh
@@ -950,7 +977,7 @@ mods/resonant/lab/fg hold load 60      # while loading a checkpoint; hold walk 6
 mods/resonant/lab/fg down              # after every end, a bad one too: it puts the wallpaper back
 ```
 
-**Precautions since the hang of 2026-12-30** (raytracing.md, section 10; the same as for `night` and `longrun`, above; not a diagnosis). Rehearsed against stand-ins, never run against the game. They hold for `lab/fg-pt` too.
+**Precautions since the hang of 2026-12-30** (raytracing.md, section 10; the same as for `night` and `longrun`, above; not a diagnosis). They hold for `lab/fg-pt` too.
 
 - At most 60 pairs a second (`debug.max_fps`, `CAP`), from the first menu on; only `perf` lifts it, under the GPU lock. The game's pictures are limited, not the generated ones: 2x presents 120 a second,
   4x 240. The menu's rate is measured after the start, the pairs' at every check; over 1.5 times the limit ends the launch or the step. So every rate from `run` is a rate at the limit, not a speed.
@@ -976,7 +1003,7 @@ mods/resonant/lab/fg down              # after every end, a bad one too: it puts
 | menu, last | the pause menu, opened with 2x, dynamic mode from then on | nothing generated in halves for the menu in either mode; both eyes afterwards, in dynamic mode |
 
 **How every picture is checked.** With `[debug] pictures = 1` the mod reads nine rows of each picture right before it goes to the real swapchain, which is
-where Streamline presents its generated ones too [G: seen for rendered ones only]. Each is checked for a black or darker half. `record = 240:NAME` keeps
+where Streamline presents its generated ones too (seen 2026-12-30: all of them are read). Each is checked for a black or darker half. `record = 240:NAME` keeps
 the rows of the next 240, and `lab/pictures_fg.py` checks: as many pictures per pair as asked for; standing still, each half shows its own eye, and the
 left half the left eye (against the recording without frame generation); turning, both halves move from picture to picture, alike. A half
 whose generated pictures are copies, the other eye or black fails; `pictures_fg.py selftest` makes each of these faults.

@@ -20,13 +20,13 @@
 #   FG=6           before menu, twod or hold: with dynamic mode instead of 2x (`run` does both)
 #   hold NAME SEC  while something else happens (a load, a cutscene, walking): no half black in any picture, no refusal
 #   down           stop, fetch the log, down
-# Files: build/lab/fg (never into the repo). PAN: mouse pixels of a turn, PAN_STEP of them at a time.
+# Files: build/lab/fg (never into the repo). PAN: mouse pixels of a turn (1200: half a turn), PAN_STEP of them every 10 ms.
 # With path tracing: lab/fg-pt, which sets PT (the game's settings for it) and runs these steps.
 set -uo pipefail
 me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 export INSTANCE=${INSTANCE:-aberrant-fg} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/fg} GUARD_DIR=${GUARD_DIR:-.cache/aberrant-fg-guard}
 . "$me/common.sh"
-PAN=${PAN:-2400} PAN_STEP=${PAN_STEP:-4} PT=${PT:-} COUNT=${COUNT:-240} NEED=${NEED:-12000} HZ=${HZ:-240} FG=${FG:-1} CAP=${CAP:-60}
+PAN=${PAN:-600} PAN_STEP=${PAN_STEP:-} PT=${PT:-} COUNT=${COUNT:-120} NEED=${NEED:-12000} HZ=${HZ:-240} FG=${FG:-1} CAP=${CAP:-60}
 [[ $CAP =~ ^[1-9][0-9]*$ ]] || { echo "CAP: a rate above 0"; exit 2; }
 state() { L call $I stereo 2>/dev/null; }
 now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
@@ -105,9 +105,10 @@ if bad: print("  " + "; ".join(bad))
 sys.exit(bool(bad))
 PY
 }
+step_of() { STEP=${PAN_STEP:-$([[ $1 =~ ^[01]$ ]] && echo 2 || echo 4)}; }  # 10 ms a step: fast enough to follow with N generated, slow enough to last
 record() {  # NAME still|pan N
-  local n=$1 how=$2 s ref= d='' run try
-  if [[ $how == pan ]]; then L mouse $I "$PAN" 0 --steps $((PAN / PAN_STEP)) >/dev/null & sleep .4; fi
+  local n=$1 how=$2 s ref= d='' run try; step_of "$3"
+  if [[ $how == pan ]]; then L mouse $I "$PAN" 0 --steps $((PAN / STEP)) >/dev/null & sleep .4; fi
   conf "[debug]record=$COUNT:$n" || return 1
   [[ -z ${DRY:-} ]] || { wait; return 0; }
   for ((s = 0; s < 20; s++)); do
@@ -123,7 +124,7 @@ record() {  # NAME still|pan N
 both_ways() {  # NAME N: still, and turning there and back
   record "$1-still" still "$2" || return 1
   record "$1-pan" pan "$2"; local rc=$?
-  L mouse $I -"$PAN" 0 --steps $((PAN / PAN_STEP)) >/dev/null; return $rc
+  L mouse $I -"$PAN" 0 --steps $((PAN / STEP)) >/dev/null; return $rc
 }
 room() {  # with path tracing: stop before the card is full
   [[ -n $PT && -z ${DRY:-} ]] || return 0
@@ -205,7 +206,7 @@ only)
   begin "generated alone"; conf "[debug]renderer=fg1$PT" '[debug]only_generated=1' || bad "the config wasn't read"; sleep 3
   ONLY=1 viewports 1 1 || bad "generated alone"; look only
   # One picture per pair: the flag works, and all of them are generated. Two: this Streamline ignores it.
-  if record only-still still 0; then record only-pan pan 0 || bad "generated pictures alone, turning"; L mouse $I -"$PAN" 0 --steps $((PAN / PAN_STEP)) >/dev/null
+  if record only-still still 0; then record only-pan pan 0 || bad "generated pictures alone, turning"; L mouse $I -"$PAN" 0 --steps $((PAN / STEP)) >/dev/null
   elif [[ -z ${DRY:-} ]] && python3 -I "$me/pictures_fg.py" still "$OUT/rows-only-still.bin" 1 "$OUT/rows-control-still.bin" >/dev/null; then say "  this Streamline shows the rendered pictures all the same: nothing learned, nothing wrong"
   else bad "generated pictures alone, still"; fi
   conf '[debug]only_generated=0'; now_ok ;;

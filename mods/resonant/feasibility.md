@@ -483,7 +483,7 @@ vectors, the picture without HUD and the distortion for it, each as a whole (`0x
 present (`0x1d9d5f0`). A back buffer with two halves doesn't match them, and the second render overwrites the first one's pictures: they are one
 set of copies (`0x5cd4a38/40/48/50/58`). FSR's (`0x2fdcdd0` prepare, `0x2fdcb90` configure) takes one set as well.
 
-**One per eye: `stereo.frame_gen = 1`** (`src/fg.cpp`; off by default, and not in the shipped `aberrant.ini`, so that the options page doesn't offer it; DLSS's only; half side-by-side only; stand-in case `fg`, **not run in the game**).
+**One per eye: `stereo.frame_gen = 1`** (`src/fg.cpp`; off by default, and not in the shipped `aberrant.ini`, so that the options page doesn't offer it; DLSS's only; half side-by-side only; stand-in case `fg`; **run in the game on 2026-12-30 without rays: both eyes at 2x to 6x and in dynamic mode**, LAB.md).
 Streamline's DLSS-G takes several viewports that write into one back buffer: NVIDIA's guide 2.12.0 section 5.3, and the shipped `sl.dlss_g.dll` 2.12.130
 keeps data per viewport and evaluates all at the present. Its text "supports just one viewport" belongs to creating a second swapchain.
 - The pair already gives each render its own viewport, 1 and 2, for DLSS, so the game's constants and tags go to the eye's own.
@@ -494,12 +494,12 @@ keeps data per viewport and evaluates all at the present. Its text "supports jus
   in the same present. An update without a pair but in halves (a menu) switches both off and keeps their memory. With the game's own picture
   viewport 1 has the whole back buffer again, and viewport 2 is off and lets its memory go.
 - Streamline does the rest as before: generating, pacing, multi frame, dynamic mode (next paragraph).
-- The picture without HUD is as wide as the output, a half is half as wide: Streamline says it ignores one that doesn't match. So the HUD may smear
-  in generated pictures [G].
+- The picture without HUD is as wide as the output, a half is half as wide: Streamline says it ignores one that doesn't match. So the HUD could smear
+  in generated pictures [G]; it was sharp and single in those looked at (2026-12-30).
 - If Streamline refuses either viewport, both are switched off before that same present, then 3D refuses frame generation as before, and says so.
 
 **One factor for both eyes, fixed or dynamic** [S: the shipped `sl.dlss_g.dll` 2.12.130, sha256 abe382a0, its `sl.reflex.dll` and `sl.common.dll`; the mod's
-part on the stand-in; nothing of it run in the game]. RVAs of `sl.dlss_g.dll` unless named:
+part on the stand-in and, on 2026-12-30, in the game without rays: one count for both, the aim 230 on a display of 240 Hz, 4x at 60 pairs]. RVAs of `sl.dlss_g.dll` unless named:
 - At each present `0x45bc0` makes one record from all viewports' options (`0x49350` once per viewport): the highest count, the highest target rate, and
   "on" before "dynamic". Every viewport is then evaluated with the count in that record: `0x3e6f0` hands it to `0x5df60`, which sets NGX's
   `DLSSG.MultiFrameCount` from it. A viewport has no count of its own at that point. So two factors in one picture can't happen, whatever each eye asked for.

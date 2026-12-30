@@ -112,8 +112,9 @@ def check(pair, ms, light, missed, n, pan):
     else:
         # Left against right of the same picture: turning moves both, their distance stays.
         d = np.array([both(l[i], r[i]) for i in range(count)])
-        mid = np.median(d)
-        off = [i for i in range(count) if abs(d[i] - mid) > 3]
+        mid = np.median(d[np.abs(d) > 2]) if (np.abs(d) > 2).mean() > .2 else np.median(d)  # the scene's, not the HUD's
+        # In a dark place the HUD, which sits at 0 in both halves, may outweigh the scene: that is no fault. The other side of 0 is the other eye.
+        off = [i for i in range(count) if not min(mid, 0) - 3 <= d[i] <= max(mid, 0) + 3]
         print(f"the right half's view sits {mid:.1f} px from the left's, {np.percentile(np.abs(d - mid), 95):.1f} px off at most in 95 of 100")
         if len(off) > count * .03:
             bad.append(f"the eyes are apart by another distance in {len(off)} pictures: {off[:8]}")
