@@ -107,7 +107,8 @@ if bad: print("  " + "; ".join(bad))
 sys.exit(bool(bad))
 PY
 }
-step_of() { STEP=${PAN_STEP:-$([[ $1 =~ ^[01]$ ]] && echo 2 || echo 4)}; }  # 10 ms a step: fast enough to follow with N generated, slow enough to last
+# With path tracing at 3840x2160 it is about 40 pairs a second, not 60: half as fast, or the turn ends before the recording.
+step_of() { STEP=${PAN_STEP:-$([[ $1 =~ ^[01]$ ]] && echo 2 || echo 4)}; [[ -z $PT || -n $PAN_STEP ]] || STEP=$((STEP / 2)); }  # 10 ms a step: fast enough to follow with N generated, slow enough to last
 record() {  # NAME still|pan|raw|walk N. raw: no check here; walk: raw, some steps forward while it runs
   local n=$1 how=$2 s ref= d='' run try; step_of "$3"
   if [[ $how == pan ]]; then L mouse $I "$PAN" 0 --steps $((${PAN#-} / STEP)) >/dev/null & sleep .4; fi

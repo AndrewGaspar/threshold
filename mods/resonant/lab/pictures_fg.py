@@ -48,22 +48,40 @@ def apart(a, b):
     return np.abs(a - b).mean(axis=(-1, -2))
 
 
-def moves(h):
-    """How far each picture moved from the one before, in pixels with a fraction."""
-    out = np.zeros(len(h) - 1)
-    w = h.shape[2]
+def lively(h):
+    """What changes in a turning half. The rest is left out: the HUD, the character, black walls. In a dark place they outweigh the scene
+    (2026-12-30, 3840x2160 HDR)."""
+    SHIFT = reach(h.shape[2])
+    out = (np.abs(h - np.median(h, 0)) > .015).mean(0) > .15
+    return out if out[:, SHIFT:-SHIFT].mean() >= .02 else np.ones_like(out)
+
+
+def shifts(froms, tos, ma, mb):
+    """For each pair of pictures, how far `to` is moved against `from`: (pixels with a fraction). ma, mb: what counts in each."""
+    w = froms.shape[2]
     SHIFT = reach(w)
-    for i in range(1, len(h)):
-        a, b = h[i - 1], h[i]
+    by = range(-SHIFT, SHIFT + 1)
+    use = [ma[:, SHIFT + s:w - SHIFT + s] & mb[:, SHIFT:w - SHIFT] for s in by]
+    size = np.array([max(1, u.sum()) for u in use])
+    enough = size > size.max() / 4
+    out = np.zeros(len(froms))
+    for i, (a, b) in enumerate(zip(froms, tos)):
         core = b[:, SHIFT:w - SHIFT]
-        e = np.array([((a[:, SHIFT + s:w - SHIFT + s] - core) ** 2).mean() for s in range(-SHIFT, SHIFT + 1)])
+        e = np.array([((a[:, SHIFT + s:w - SHIFT + s] - core)[u] ** 2).sum() for s, u in zip(by, use)]) / size
+        e[~enough] = e.max()
         k = int(e.argmin())
         f = 0.0
         if 0 < k < 2 * SHIFT:
             d = e[k - 1] - 2 * e[k] + e[k + 1]
             f = .5 * (e[k - 1] - e[k + 1]) / d if d > 0 else 0
-        out[i - 1] = k - SHIFT + f
+        out[i] = k - SHIFT + f
     return out
+
+
+def moves(h):
+    """How far each picture moved from the one before."""
+    m = lively(h)
+    return shifts(h[:-1], h[1:], m, m)
 
 
 def check(pair, ms, light, missed, n, pan):
@@ -111,14 +129,24 @@ def check(pair, ms, light, missed, n, pan):
             bad.append(f"{len(odd)} pictures unlike the ones around them: {odd[:8]}")
     else:
         # Left against right of the same picture: turning moves both, their distance stays.
-        d = np.array([both(l[i], r[i]) for i in range(count)])
+        d = shifts(l, r, lively(l), lively(r))
         mid = np.median(d[np.abs(d) > 2]) if (np.abs(d) > 2).mean() > .2 else np.median(d)  # the scene's, not the HUD's
         # In a dark place the HUD, which sits at 0 in both halves, may outweigh the scene: that is no fault. The other side of 0 is the other eye.
-        off = [i for i in range(count) if not min(mid, 0) - 3 <= d[i] <= max(mid, 0) + 3]
+        near = 3 * max(1, l.shape[2] / 960)  # near and far things are apart by more in a wider picture
+        fits = lambda x: min(mid, 0) - near <= x <= max(mid, 0) + near
+        off = [i for i in range(count) if not fits(d[i])]
+        if off:  # something close to the camera (a weapon) may outweigh the rest in a picture: then most rows still say what they should
+            rows = [shifts(l[off][:, q:q + 1], r[off][:, q:q + 1], lively(l)[q:q + 1], lively(r)[q:q + 1]) for q in range(l.shape[1])]
+            off = [i for i, x in zip(off, np.median(rows, 0)) if not fits(x)]
         print(f"the right half's view sits {mid:.1f} px from the left's, {np.percentile(np.abs(d - mid), 95):.1f} px off at most in 95 of 100")
         if len(off) > count * .03:
             bad.append(f"the eyes are apart by another distance in {len(off)} pictures: {off[:8]}")
         ml, mr = moves(l), moves(r)
+        turning = np.nonzero(np.maximum(np.abs(ml), np.abs(mr)) > .7)[0]  # the turn may begin after the recording and end before it
+        if len(turning) and turning[-1] - turning[0] >= 8 * cycle:
+            a = turning[0] - turning[0] % cycle
+            ml, mr = ml[a:turning[-1] + 1], mr[a:turning[-1] + 1]
+            print(f"turning in {len(ml)} of {count - 1} steps")
         speed = np.median(np.abs(ml))
         print(f"from picture to picture: left {np.median(ml):+.2f} px, right {np.median(mr):+.2f} px")
         if speed > .9 * reach(l.shape[2]):
@@ -159,13 +187,6 @@ def against(light, ref):
     if len(bad) > .1 * len(right):
         return [f"the eyes are swapped in {len(bad)} of {len(right)} pictures looked at: {bad[:8]}"]
     return [] if np.median(right) < .8 * np.median(swapped) else ["can't tell the eyes apart: did the place change?"]
-
-
-def both(a, b):
-    w = a.shape[1]
-    SHIFT = reach(w)
-    core = b[:, SHIFT:w - SHIFT]
-    return int(np.argmin([((a[:, SHIFT + s:w - SHIFT + s] - core) ** 2).mean() for s in range(-SHIFT, SHIFT + 1)])) - SHIFT
 
 
 def made(pan, n, fault, seed=3):

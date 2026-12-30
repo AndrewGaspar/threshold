@@ -35,14 +35,18 @@ def at(line, x, reach):
     return float((v * np.arange(q.start, q.start + len(v))).sum() / v.sum()), float(line[k])
 
 
-def follow(line, x, reach):
-    out, s0 = np.full(len(line), np.nan), None
+def follow(line, x, reach, most):
+    """Its x in each picture, until it is gone for more than `most` pictures: walking up, a light may go out or behind something for good."""
+    out, s0, last = np.full(len(line), np.nan), None, 0
     for i, l in enumerate(line):
         y, s = at(l, x, reach)
         s0 = s if s0 is None else s0
         if s > .4 * s0 and s > .03:
-            out[i] = x = y
+            out[i], last = y, i
+            x = y
             s0 += (s - s0) * .1
+        elif i - last > most:
+            break
     return out
 
 
@@ -67,7 +71,7 @@ def find(l, r):
     a = np.minimum(near(l), .3) + np.minimum(np.max([np.roll(near(r), -int(k)) for k in range(int((EYE - REACH) * w), int((EYE + REACH) * w) + 1)], 0), .3)
     best = 0, 0, 0
     for away in np.arange(.72 * AWAY * w, 1.4 * AWAY * w, w / 1920):
-        m = np.arange(int((MID - .035) * w), int((MID + .035) * w))
+        m = np.arange(int((MID - .012) * w), int((MID + .012) * w))
         score = sum(a[np.rint(m + s * away / c).astype(int)] / c ** .5 for c in (1, 2, 4) for s in (-1, 1))
         if score.max() > best[0]:
             best = float(score.max()), int(m[score.argmax()]), float(away)
@@ -101,18 +105,22 @@ def look(name, pair, ms, light, n):
             if min(s, t) < .05:
                 print(f"  copy {copy}, {side} light: covered or too faint")
                 continue
-            xl, xr = follow(l, x0, reach), follow(r, y0, reach)
-            off = 2 * (xl - xr)
-            if np.isnan(off).mean() > .5:
-                print(f"  copy {copy}, {side} light: lost in more than half of the pictures")
+            most = 1000 * .1 * (len(ms) - 1) / max(1., ms[-1] - ms[0])
+            xl, xr = follow(l, x0, reach, most), follow(r, y0, reach, most)
+            seen = np.nonzero(~np.isnan(xl + xr))[0]
+            if len(seen) < 8 * cycle:
+                print(f"  copy {copy}, {side} light: lost after {len(seen)} pictures")
                 continue
+            z = seen[-1] + 1  # followed so far
+            xl[z:] = xr[z:] = np.nan
+            off = 2 * (xl - xr)
             by = [np.nanmedian(off[whole & (place == k)]) if (~np.isnan(off[whole & (place == k)])).any() else np.nan for k in range(cycle)]
             made_ = off[whole & (place != real)]
-            gone = [float(np.isnan(v).mean()) for v in (xl, xr)]
-            one = float((np.isnan(xl) != np.isnan(xr)).mean())
+            gone = [float(np.isnan(v).mean()) for v in (xl[:z], xr[:z])]
+            one = float((np.isnan(xl[:z]) != np.isnan(xr[:z])).mean())
             t = tremble(xl, ms), tremble(xr, ms), tremble(off, ms)
             res[copy, side] = by[real], float(np.nanmedian(made_)) if cycle > 1 else by[real], t[2]
-            print(f"  copy {copy}, {side} light: offset {by[real]:+.1f} rendered" + (f", {res[copy, side][1]:+.1f} generated (by number " + " ".join(f"{v:+.1f}" for v in by) + ")" if cycle > 1 else "") +
+            print(f"  copy {copy}, {side} light, {(ms[z - 1] - ms[0]) / 1000:.1f} s: offset {by[real]:+.1f} rendered" + (f", {res[copy, side][1]:+.1f} generated (by number " + " ".join(f"{v:+.1f}" for v in by) + ")" if cycle > 1 else "") +
                   f"; trembles by {t[0]:.2f} and {t[1]:.2f} px in the eyes, the offset by {t[2]:.2f}; not there {gone[0]:.0%} and {gone[1]:.0%}, in one eye only {one:.0%}; went {np.nanmax(xl) - np.nanmin(xl):.0f} px")
     return res
 

@@ -986,9 +986,50 @@ The HUD is in both halves at every stage, painted by the first call.
 
 What comes next is step 4, above.
 
-## Path tracing in 3D with half width and 2x: the plan (waits for a word of its own)
+## Path tracing in 3D with frame generation: run on 2026-12-30
 
-**Not run.** (0.3.0 as it was released, `step3-fgpt-8dc7e0a`, goes with the scripts of 996d575.) Three things together: rays for both eyes, half width, frame generation per eye. Only after each has passed on its own: the first two have (r16,
+**Run 04:28 to 05:00 on rayblaster: works for both eyes at 2x, 3x, 4x and in dynamic mode, at full and at half width.** Build `step3-fgpt-9d8393b` (0.3.2 at 3026cf2 with this branch), path tracing and Ray Reconstruction as the person has them,
+3840x2160 HDR, DLSS Performance, display at 240 Hz. No Xid, no `NVRM` line, no stall, nothing refused. All of it measured by the mod and in its rows of every presented picture, unless it says by eye. One place, one scene.
+
+| no limit, under the GPU lock, camera still | full width per eye: pairs, pictures a second | half width per eye |
+|---|---|---|
+| nothing generated | 40.6, 40.6 | 65.2, 65.2 |
+| 2x | 36.1, 72.0 | 54.3, 108.6 |
+| dynamic | 30.4, 182.3 (6x all the time) | 45.0, 225.1 (5x) |
+
+- **Dynamic at 240 Hz** aims at 230 (Streamline's number) and takes the most it has at full width, 6x, without getting there. With the limit of 60 and turning: 6x at 30 pairs, half width 5x at 45. Pairs fall by a quarter to a third against nothing generated:
+  the delay between hand and picture grows with that, and wasn't measured. 4x, with the limit: 33 pairs and 134 pictures at full width, 47 and 187 at half.
+- **Every picture right**, still and turning, at each factor and both widths: own eye in each half, one scene build per pair, none by the second eye. Half width off and on three times at 2x, 3D off and on three times in dynamic mode, 30 s standing, the pause menu
+  (opened at 2x, changed to dynamic in it): all fine afterwards.
+- **Graphics memory** (whole card, desktop included): at most 15.6 GB at full width in dynamic mode, 14.3 at half; 14.17 after each of the three rounds of switching.
+- **Small bright things while turning**, as for `lab/fg`, summed over the turns (missing left and right; in one eye only, %). Few turns at 4x and dynamic, so those are rough:
+
+  | | nothing generated | 2x | 3x | 4x | dynamic |
+  |---|---|---|---|---|---|
+  | full width | 4.3, 4.4; 3.3 | 6.1, 6.7; 5.0 | | 9.2, 8.1; 7.4 | 9.2, 10.4; 6.1 |
+  | half width | 2.4, 2.4; 2.5 | 4.3, 4.8; 3.0 | 6.7, 6.5; 8.9 | 4.0, 4.0; 8.1 | 8.8, 5.5; 14.1 |
+
+- **The infinite hallway** (`feedback=2`, full width; `lab/hall_fg.py`, px of the whole width, up to a second of steps forward until the lights go out of view): generated pictures have each copy as deep as rendered ones.
+
+  | walking | copy 1, left and right light | copy 2 | copy 3, right | the offset trembles by |
+  |---|---|---|---|---|
+  | nothing generated | -38.1, -39.3 | -41.0, -42.0 | -45.0 | 0.3 to 0.7 |
+  | 2x, rendered / generated | -35.9 / -35.9, -37.2 / -37.2 | not certain, -40.0 / -40.0 | covered | 0.3 |
+  | 4x | -37.1 / -37.1, -36.6 / -36.5 | -43.8 / -43.8, -42.0 / -42.0 | -42.6 / -42.8 | 0.2 to 0.3; copy 3 1.1 |
+  | dynamic (6x) | -34.0 / -34.0, -37.3 / -37.2 | covered | covered | 0.3 |
+
+  The rows differ because each began some steps from the last. Not measured: copies 2 and 3 in dynamic mode and copy 3 at 2x, in motion (character or weapon in front). In the still picture of generated ones alone (2x) `lab/offsets.py` has copies 1 and 2 at
+  -38.0 and -40.6. A second visit gave next to nothing: the copies' lights are off from there. Standing recordings after the first walk trembled more in some lights (up to 4 px at 2x) while the camera was still settling, rendered and generated alike.
+- **The marker** in the hallway stays at -32 to -34 px in every place of the cycle. When the weapon floats in front of it, it comes to the front for that long, as it is meant to.
+- **By eye** (screenshots, both halves): whole, HUD and menu text single, no ghosts of one eye in the other.
+- **Not covered**: a fight, a cutscene, a load, fast motion with rays, frame pacing and delay, a real 3D screen.
+- `feedback` said `failed 6` ("no texture in between") after the switches of `half_width`: an update left out right after a change of size; the notes of 0.3.2 have it.
+- Three false alarms of `lab/pictures_fg.py` ended `run` early, 3D went off each time as it should, and the rest went step by step: at this size and in the dark the motionless HUD outweighed the scene; the turn was over before the recording at 40 pairs a second;
+  the weapon close to the camera outweighed some pictures; and 3 px of play was too little for halves 1920 wide. Corrected there and in `lab/fg` (selftests pass, all earlier recordings pass; the rehearsals have not been repeated since).
+
+The plan it followed:
+
+(0.3.0 as it was released, `step3-fgpt-8dc7e0a`, goes with the scripts of 996d575.) Three things together: rays for both eyes, half width, frame generation per eye. Only after each has passed on its own: the first two have (r16,
 above), and `lab/fg run` (next section) has too, on 2026-12-30. Before 0.3.0: build `step3-fgpt-23e324c` with the scripts of c39b4c6 (its switch was `rays3d`). Nobody plays, no other lab instance is up, no other session uses the card: `launch` asks `rays3d clear` and refuses otherwise.
 It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`aberrant-fg-pt`) with the same guard (`lab/guard`): the first `Xid` or
 `NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
