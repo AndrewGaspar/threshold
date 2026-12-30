@@ -15,7 +15,9 @@ quiver lab call I travel ID                 # the game's fast travel, with its l
 ```
 
 Metres, Y up, yaw 0 faces +Z and 90 faces +X, as in docs/navigation.md [G: carried over from Control; `where` shows both the
-player's facing and the camera's, so the first run settles it]. The camera is known only while 3D or the trace is on.
+player's facing and the camera's, so the first run settles it]. The camera is known only while 3D or the trace is on. Then
+`quiver lab turn I YAW [PITCH]` should work too: it reads `camera.yaw` and `camera.pitch` and moves the mouse. A `teleport` with a
+pitch asks for the same. Places by name go into the `locations.txt` of the game's fixture folder, once there are any.
 
 ## How the game does it
 
@@ -32,7 +34,7 @@ that uses one can be found, and what it takes is known.
 | the player query: first chunk `(query, out)`, next chunk `(out, world, iterator)` | `0x1aee810`, `0x1aeeca0` | high [S] |
 | the jump point query, the same way | `0x1aeea80`, `0x1aef010` | high [S] |
 | `heron::fast_travel::handle_request` | `0x267b9d0` | high [S][Str] |
-| travel point by id, and its data (the jump point's name at +8) | `0x275e780`, `0x1e187f0` | medium [S]: that the list's first field is the id is [G], and checked at run time |
+| travel point by id, and its data (the jump point's name at +8) | `0x275e780`, `0x1e187f0` | high [S]: 24-byte entries {id, zone, ...} at +0x10 and their number (u32) at +0x18, as the function that empties the list (`0x275fae0`) and the handler use them; every id is also checked with the game's own lookup |
 
 - **`PendingJumpPoint`** [S]: at +0 either a transform or a name, +0x50 which (1 transform, 0 name), +0x70 there is one, +0x80 how
   long the picture takes to come back, +0x88 how the wait looks, +0x89 waiting for streaming. A transform is a quaternion, then
@@ -57,5 +59,5 @@ give the lab nearly everything else.
 ## Checked
 
 - `test/run` cases `nav` and `nav-off`: the stand-in has the game's first bytes at each address, continued by ours. It checks
-  the calls, the walk over chunks, the wait and the answers; and that without a lab nothing is patched. It can't check that the
+  the calls, the walk over chunks, the wait, the camera's angles and the answers; and that without a lab nothing is patched. It can't check that the
   reading of the game is right.

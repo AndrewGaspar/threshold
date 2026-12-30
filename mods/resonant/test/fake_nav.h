@@ -113,7 +113,7 @@ static void* t_travel_data(uint64_t id, uint64_t zone, void* zones) {
 }
 
 static void nav_code() {
-  uint8_t* scratch = base + 0x2000000;
+  uint8_t* scratch = base + 0x2080000;  // past the one of build_code
   *scratch = 0xc3;
   int n = 1;
   uint8_t* p = nullptr;
@@ -240,7 +240,7 @@ static std::string nav_ask(const char* verb, std::vector<std::string> args) {
 }
 
 static int test_nav(bool lab) {
-  nav_code();
+  build_code(), nav_code();
   nav_text(nav_points[0][0].b + 0xc, "Hall_Box"), nav_text(nav_points[0][1].b + 0xc, "Hall");
   nav_text(nav_points[1][0].b + 0xc, "Gap_Entry"), nav_text(nav_points[1][1].b + 0xc, nav_long);
   nav_points[0][1].b[8] = 1;
@@ -276,6 +276,15 @@ static int test_nav(bool lab) {
   Sleep(200);
   std::string s = nav_ask("where", {});
   CHECK(has(s, "\"x\":1.000,\"y\":2.000,\"z\":3.000,\"facing\":0.000") && has(s, "\"camera\":null") && has(s, "\"jumping\":false"));
+  write_ini("[stereo]\nmode = off\n[trace]\nenabled = 1\n");  // the camera comes with the frames
+  Sleep(600);
+  Opt view = make_options(true, true);
+  frame(view);
+  CHECK(has(nav_ask("where", {}), "\"camera\":{\"x\":100.000,\"y\":2.000,\"z\":-300.000,\"yaw\":0.000,\"pitch\":0.000}"));
+  const double turned[9] = {0, 0, -1, -0.5, 0.8660254037844386, 0, 0.8660254037844386, 0.5, 0};  // to +X, 30 degrees up
+  memcpy(view.b + 0x10 + 0x68, turned, sizeof turned);
+  frame(view);
+  CHECK(has(nav_ask("where", {}), "\"yaw\":90.000,\"pitch\":30.000}"));
   CHECK(has(nav_ask("teleport", {"10", "20", "-30.5", "90"}), "\"ok\":true"));
   CHECK(nav_player.p[0] == 10 && nav_player.p[1] == 20 && nav_player.p[2] == -30.5f && nav_player.p[3] == 1);
   CHECK(nav_jumps == 1 && nav_stop_seen == 1 && nav_waits >= 3 && !(nav_fixed[0x18] & 1));  // one jump, with updates stopped
