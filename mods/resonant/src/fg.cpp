@@ -30,6 +30,9 @@ constexpr Target kTagPictures{"tag frame generation's pictures", 0x1d9d240,
 // (): at each present, reads the state and sets the options, for one viewport.
 constexpr Target kSetOptions{"frame generation's options", 0x1d9d5f0,
                              "48 89 5c 24 08 55 48 8d 6c 24 a9 48 81 ec 00 01 00 00 33 db 38 1d ?? ?? ?? ?? 0f 84"};
+// (where it is kept, name, width, height, format): makes the picture without HUD anew if it is of another size. End draws into it.
+constexpr Target kMakePicture{"make the picture without HUD", 0x1d9e580,
+                              "48 89 5c 24 18 48 89 54 24 10 55 56 57 41 56 41 57 48 83 ec 50 41 8b f1 45 8b f0 4c 8b fa 48 8b d9 48 8b 09 0f b6 ac 24"};
 // Called only: the import of slSetTagForFrame, and how the game lets go of a texture.
 constexpr Target kTagImport{"slSetTagForFrame", 0x3a35ca2, "ff 25 90 65 15 00"};
 constexpr Target kTextureEnd{"end a texture", 0x1d4d3b0, "40 53 48 83 ec 20 48 8b d9 80 79 1c 00 74 07 48 c7 01 00 00 00 00 48 83 c1 30 e8"};
@@ -39,6 +42,7 @@ constexpr uintptr_t kGetState = 0x5ed7938, kSendOptions = 0x5ed7940;      // Str
 // The game's copies for frame generation: without HUD, the same as shown, depth, motion, distortion. Made anew where null or
 // of another size.
 constexpr uintptr_t kPictures[] = {0x5cd4a38, 0x5cd4a40, 0x5cd4a48, 0x5cd4a50, 0x5cd4a58};
+constexpr uintptr_t kWithoutHud = 0x5cd4a40;  // the one Streamline gets
 
 // --- Streamline 2.12 (sl_core_types.h, sl_dlss_g.h) ----------------------------------------------------------
 struct SlStruct {
@@ -121,6 +125,27 @@ void tag_part(uint32_t view, const void* token, Extent e) {
     TH_LOG("frame generation: Streamline didn't take viewport %u's part of the picture: %d", view, r);
 }
 
+Rect eye_half(int eye) {
+  return output_half(pair_output(), eye - 1, global<int32_t>(kBackBufferSize), global<int32_t>(kBackBufferSize + 4));
+}
+
+// Streamline ignores a picture without HUD that isn't of the size of the part it generates for. At full width the game makes it as
+// wide as the output, and an eye has half of that: made as wide as the half, end's own draw squeezes the picture into it, as it does
+// the one with HUD.
+// [debug] without_hud = 0 leaves it to the game, to compare the two in one scene.
+std::atomic<bool> g_fit_without_hud{true};
+std::atomic<uint32_t> g_without_hud{0};  // the width of the last one asked for, for an eye; 0: none yet
+void (*o_make_picture)(void**, const void*, uint32_t, uint32_t, uint8_t);
+void hk_make_picture(void** kept, const void* name, uint32_t w, uint32_t h, uint8_t format) {
+  const int eye = pair_eye();
+  if (eye && g_running && global<uint32_t>(kFgActive) && reinterpret_cast<uintptr_t>(kept) == uintptr_t(game_image().at(kWithoutHud))) {
+    const Rect r = eye_half(eye);
+    if (g_fit_without_hud && r.w > 0 && r.h > 0) w = uint32_t(r.w), h = uint32_t(r.h);
+    g_without_hud = w;
+  }
+  o_make_picture(kept, name, w, h, format);
+}
+
 void (*o_tag_pictures)(void*, uint8_t);
 void hk_tag_pictures(void* picture, uint8_t format) {
   o_tag_pictures(picture, format);
@@ -129,7 +154,7 @@ void hk_tag_pictures(void* picture, uint8_t format) {
   const uint32_t view = global<uint32_t>(kSlViewport);
   const int eye = pair_eye();
   if (eye && g_running) {
-    const Rect r = output_half(pair_output(), eye - 1, global<int32_t>(kBackBufferSize), global<int32_t>(kBackBufferSize + 4));
+    const Rect r = eye_half(eye);
     tag_part(view, token, {uint32_t(r.y), uint32_t(r.x), uint32_t(r.w), uint32_t(r.h)});
     g_tagged[eye - 1] = token, g_half_tagged = true;
   } else if (!eye && g_half_tagged) {
@@ -253,6 +278,7 @@ void fg_register() {
     if (id == "stereo.frame_gen" || id == "stereo.mode") g_failed = false;
   });
   cfg_listen("debug.", [](const std::string& id, const std::string& v) {
+    if (id == "debug.without_hud") g_fit_without_hud = v != "0";
     if (id == "debug.only_generated") g_only_generated = v == "1";
     if (id == "debug.fg_target") {
       const size_t slash = v.find('/');
@@ -270,6 +296,8 @@ bool fg_install() {
     if (!target_ok(*t)) return false;
   g_installed = target_hook(kTagPictures, (void*)hk_tag_pictures, (void**)&o_tag_pictures) &&
                 target_hook(kSetOptions, (void*)hk_set_options, (void**)&o_set_options);
+  if (g_installed && !target_hook(kMakePicture, (void*)hk_make_picture, (void**)&o_make_picture))
+    TH_LOG("frame generation: the picture without HUD stays as wide as the output: Streamline ignores it at full width");
   return g_installed;
 }
 
@@ -329,16 +357,16 @@ void fg_trace(std::vector<std::string>& kv) {
 }
 
 std::string fg_json() {
-  char b[640];
+  char b[700];
   snprintf(b, sizeof b,
            "{\"wanted\":%s,\"hooked\":%s,\"running\":%s,\"refused\":%s,\"mode\":%u,\"frames\":%u,\"most\":%u,\"viewports\":%d,\"status\":[%u,%u],"
            "\"results\":[%d,%d],\"presented\":[%u,%u],\"sent\":{\"own\":%u,\"packed\":%u,\"pair\":%u},\"tag_errors\":%u,\"released\":%u,"
-           "\"now\":%u,\"factors\":[%u,%u,%u,%u,%u,%u],\"changes\":%u,\"target\":%.1f,\"dynamic\":%s}",
+           "\"now\":%u,\"factors\":[%u,%u,%u,%u,%u,%u],\"changes\":%u,\"target\":%.1f,\"dynamic\":%s,\"without_hud\":%u}",
            fg_wanted() ? "true" : "false", g_installed ? "true" : "false", g_running ? "true" : "false", g_failed ? "true" : "false", g_mode.load(),
            g_frames.load(), g_most.load(), g_limit.load(), g_status[0].load(), g_status[1].load(), g_result[0].load(), g_result[1].load(),
            g_presented[0].load(), g_presented[1].load(), g_sent[0].load(), g_sent[1].load(), g_sent[2].load(), g_tag_errors.load(), g_released.load(),
            g_now.load(), g_factors[0].load(), g_factors[1].load(), g_factors[2].load(), g_factors[3].load(), g_factors[4].load(), g_factors[5].load(),
-           g_changes.load(), double(g_target_sent.load()), g_dynamic ? "true" : "false");
+           g_changes.load(), double(g_target_sent.load()), g_dynamic ? "true" : "false", g_without_hud.load());
   return b;
 }
 

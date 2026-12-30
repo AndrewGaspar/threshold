@@ -503,8 +503,15 @@ keeps data per viewport and evaluates all at the present. Its text "supports jus
   in the same present. An update without a pair but in halves (a menu) switches both off and keeps their memory. With the game's own picture
   viewport 1 has the whole back buffer again, and viewport 2 is off and lets its memory go.
 - Streamline does the rest as before: generating, pacing, multi frame, dynamic mode (next paragraph).
-- The picture without HUD is as wide as the output, a half is half as wide: Streamline says it ignores one that doesn't match. So the HUD could smear
-  in generated pictures [G]; it was sharp and single in those looked at (2026-12-30).
+- **The picture without HUD, at full width** (`half_width = 0`): the game makes it as wide as the output, a half is half as wide. `sl.dlss_g.dll` (2.12.130, `0x456a4`-`0x45788`)
+  compares it with the tagged part of the back buffer and leaves it out if they differ ("HUD-less buffer will be ignored") [S]. So up to 0.4.2 Streamline guessed from pictures
+  with HUD, for both eyes alike; at half width the sizes match. In Control (docs/fg.md) a still HUD box without that picture spoils the motion around it. Here the HUD was sharp
+  and single in the pictures looked at (2026-12-30), so what it costs in this game isn't known.
+  After 0.4.2 the mod has the picture made as wide as the eye's half: it hooks `0x1d9e580` (where it is kept, name, width, height, format; called by the tagging `0x1d9d240`, makes it anew at another
+  size). End (`0x3012070`) draws into it a second time, as into the back buffer but without HUD (SDR `0x3085b20`, HDR `0x3085040`), sets no viewport of its own there, and binding a target sets viewport and
+  scissor to its size (`0x1d70867`): the whole picture is squeezed into it, as into the half [S; stand-in case `fg`; **not run in the game**]. Each eye's is made from its own copy `0x5cd4a38`, because the
+  exchange covers end too. The game tags `0x5cd4a40` as long as its option `0x5ed7aa0` is on, which it is from the start (`0x6d836`), else the copy at full width [S].
+  `[debug] without_hud = 0` leaves the size to the game, for comparing in one scene; `fg.without_hud` in the `stereo` state is the width asked for.
 - If Streamline refuses either viewport, both are switched off before that same present, then 3D refuses frame generation as before, and says so.
 
 **With the hallway's own textures per eye** (`stereo.feedback`, `src/feedback.cpp`; its notes come with 0.3.2) [S: read from both sources; not run together in the game]:

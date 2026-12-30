@@ -223,11 +223,15 @@ struct Drawn {
 static std::vector<Drawn> screen;
 static Box vp, clip;
 static void t_clear(void*, void*, const float*) { screen.clear(); }
-static void t_bind(void*, void*, void*) { vp = clip = {0, 0, W, H}; }
+static void* bound;
+static void t_bind(void*, void* target, void*);
 static void t_viewport(void*, int x, int y, int w, int h) { vp = {x, y, w, h}; }
 static void t_scissor(void*, int l, int t, int r, int b) { clip = {l, t, r - l, b - t}; }
 static void* t_context() { return &ctx_ptr; }
-static void t_draw() { screen.push_back({vp, clip, calls.size() - 1}); }
+static bool fg_draws();  // into the picture without HUD, not onto the screen
+static void t_draw() {
+  if (!fg_draws()) screen.push_back({vp, clip, calls.size() - 1});
+}
 // The HUD: a view's texture is painted at the size asked for, and laid over the picture texel by texel.
 struct UiTexture {
   const void* d3d = &size;
@@ -297,7 +301,7 @@ static void t_draw_gamma(void* from, void* to) {  // binds the target itself, li
     t->painted = f->painted, t->from = f->from, t->back_width = f->back_width, t->back_of = f->back_of;
     return;
   }
-  game(0x1d70540, (void*)ctx, (void*)src_obj, (void*)nullptr);
+  game(0x1d70540, (void*)ctx, to, (void*)nullptr);
   t_draw();
 }
 static void t_backdrop(void*, const uint32_t* d3d) {
@@ -361,7 +365,8 @@ static void count_fg() { fg_frames += at<uint32_t>(0x5cd4a24) || at<uint8_t>(0x5
 struct Texture {
   uint8_t b[0x40];
   size_t call;  // the render whose picture it holds
-  uint32_t w;
+  uint32_t w, h;
+  Box drawn;  // where end drew into it, for the picture without HUD
 };
 struct SlView {
   uint32_t mode = 0, frames = 0, flags = 0;
@@ -373,8 +378,25 @@ struct SlView {
 };
 static std::map<uint32_t, SlView> sl;
 static constexpr uintptr_t kFgPictures[] = {0x5cd4a38, 0x5cd4a40, 0x5cd4a48, 0x5cd4a50, 0x5cd4a58};
+static int hud_pictures;  // made without HUD
 static int textures_made, textures_ended, textures_freed, sl_refuses;  // sl_refuses: this viewport's options
-static void t_tag_pictures(void*, uint8_t) {
+// The end's target decides the viewport (0x1d70867): the screen, or the picture without HUD.
+static void t_bind(void*, void* target, void*) {
+  auto* t = at<Texture*>(0x5cd4a40);
+  bound = target;
+  vp = clip = t && target == t ? Box{0, 0, int(t->w), int(t->h)} : Box{0, 0, W, H};
+}
+static bool fg_draws() {
+  auto* t = at<Texture*>(0x5cd4a40);
+  if (!t || bound != t) return false;
+  return t->drawn = vp == clip ? vp : Box{}, true;
+}
+static void t_make_picture(Texture** kept, const char* name, uint32_t w, uint32_t h, uint8_t format) {
+  ui_faults += !*name || format != 24;
+  if (*kept && (*kept)->w == w && (*kept)->h == h) return;
+  *kept = new Texture{.w = w, .h = h}, hud_pictures++;
+}
+static void t_tag_pictures(void*, uint8_t format) {
   if (!at<uint32_t>(0x5cd4a24)) return;
   SlView& v = sl[at<uint32_t>(0x5cd49d0)];
   v.tagged = at<const void*>(0x5cd49e0);
@@ -382,7 +404,8 @@ static void t_tag_pictures(void*, uint8_t) {
     auto*& t = at<Texture*>(kFgPictures[i]);
     // Without HUD, as shown, distortion: as wide as the output; depth and motion as the render. Made anew at another size.
     const uint32_t w = at<uint32_t>(i == 2 || i == 3 ? 0x6172548 : 0x6172540);
-    if (!t || t->w != w) t = new Texture{.w = w}, textures_made++;
+    if (i == 1) game(0x1d9e580, (void*)&t, (void*)"picture", at<uint32_t>(0x6172540), at<uint32_t>(0x6172544), format);
+    else if (!t || t->w != w) t = new Texture{.w = w}, textures_made++;
     t->call = calls.size(), v.pictures[i] = t;
   }
 }
@@ -651,6 +674,11 @@ static void fake_end(void*) {
   if (draw_path == 0) game(0x3085b20, (void*)src_obj, (void*)src_obj, 1, 2.2f, char(0));
   else if (draw_path == 1) game(0x31e1180, (void*)src_obj, (void*)src_obj);
   else game(0x3085040);
+  auto* without_hud = at<void*>(0x5cd4a40);  // drawn the same way, but for the HUD
+  if (!at<uint32_t>(0x5cd4a24) || !without_hud) return;
+  game(0x1d70540, (void*)ctx, without_hud, (void*)nullptr);
+  if (draw_path == 2) game(0x3085040);
+  else game(0x3085b20, (void*)src_obj, without_hud, 1, 2.2f, char(0));
 }
 static void fake_present(void*) {
   presents++;
@@ -820,6 +848,9 @@ static void build_code() {
   fn(0x31dfed0, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 48 83 ec 10 48 8b 41 50 8b 49 58", (void*)t_shader, "48 83 c4 10 5f c3");
   fn(0x1d9d240, "48 89 5c 24 08 57 48 81 ec 50 02 00 00 83 3d d0 77 f3 03 00 0f b6 fa 48 8b d9 0f 86 00 00 00 00", (void*)t_tag_pictures,
      "48 81 c4 50 02 00 00 5f 48 8b 5c 24 08 c3");
+  fn(0x1d9e580, "48 89 5c 24 18 48 89 54 24 10 55 56 57 41 56 41 57 48 83 ec 50 41 8b f1 45 8b f0 4c 8b fa 48 8b d9 48 8b 09 0f b6 ac 24 a0 00 00 00 "
+     "8a 84 24 a0 00 00 00 88 44 24 20 48 8b cb 49 8b d7 45 8b c6 44 8b ce",  // our own: the arguments again, for the body
+     (void*)t_make_picture, "48 8b 9c 24 90 00 00 00 48 83 c4 50 41 5f 41 5e 5f 5e 5d c3");
   fn(0x1d9d5f0, "48 89 5c 24 08 55 48 8d 6c 24 a9 48 81 ec 00 01 00 00 33 db 38 1d e9 73 f3 03 0f 84 00 00 00 00", (void*)t_fg_options,
      "48 81 c4 00 01 00 00 5d 48 8b 5c 24 08 c3");
   fn(0x1d4d3b0, "40 53 48 83 ec 20 48 8b d9 80 79 1c 00 74 07 48 c7 01 00 00 00 00 48 83 c1 30", (void*)t_end_texture, "48 83 c4 20 5b c3");
@@ -1516,6 +1547,8 @@ int main(int argc, char** argv) {
       bool ok = a.mode == mode && b.mode == mode && a.frames == n && b.frames == n && a.tagged == token && b.tagged == token &&
                 part(a, 0, 0, W / 2, H) && part(b, W / 2, 0, W / 2, H) && halves(calls.size() - 2, calls.size() - 1);
       for (int i = 0; i < 5; i++) ok &= a.pictures[i]->call == calls.size() - 2 && b.pictures[i]->call == calls.size() - 1;
+      // Without HUD: of the half's size, or Streamline ignores it, and all of it drawn.
+      for (const SlView* v : {&a, &b}) ok &= v->pictures[1]->w == uint32_t(W / 2) && v->pictures[1]->drawn == Box{0, 0, W / 2, H};
       return ok;
     };
     calls.clear();
@@ -1526,14 +1559,20 @@ int main(int argc, char** argv) {
       frame(w);
       CHECK(eyes(1, 2));
     }
-    CHECK(made == 10 && textures_made == made && at<uint32_t>(0x5cd49d0) == 1);
+    ini("mode = sbs\nframe_gen = 1\n", "without_hud = 0\n");  // for comparing: the game's own size, then the half's again
+    frame(w);
+    CHECK(!eyes(1, 2) && sl[1].pictures[1]->w == uint32_t(W) && sl[2].pictures[1]->w == uint32_t(W));
+    ini("mode = sbs\nframe_gen = 1\n", "without_hud = 1\n");
+    frame(w);
+    CHECK(eyes(1, 2));
+    CHECK(made == 8 && textures_made == made && hud_pictures == 7 && at<uint32_t>(0x5cd49d0) == 1);
     frame(menu);  // one picture for both: nothing is generated, the memory stays
     CHECK(halves(calls.size() - 1, calls.size() - 1) && sl[1].mode == 0 && sl[2].mode == 0 && sl[1].flags == 8 && sl[2].flags == 8);
     frame(w);
     CHECK(eyes(1, 2) && textures_made == made);
     at<uint8_t>(0x6119109) = 1;  // path tracing is refused: the game's own picture, with the game's own frame generation
     frame(w);
-    CHECK(screen.size() == 1 && sl[1].mode == 1 && sl[2].mode == 0 && part(sl[1], 0, 0, 0, 0));
+    CHECK(screen.size() == 1 && sl[1].mode == 1 && sl[2].mode == 0 && part(sl[1], 0, 0, 0, 0) && sl[1].pictures[1]->drawn == kFull);
     at<uint8_t>(0x6119109) = 0;
     set_fg(6, 0);  // dynamic
     frame(w);
@@ -1593,7 +1632,7 @@ int main(int argc, char** argv) {
     CHECK(made3 == made);  // no factor needs new pictures
     for (uintptr_t p : kFgPictures) at<void*>(p) = nullptr;  // a new size: the game drops its set
     frame(w);
-    CHECK(eyes(1, 3) && textures_ended == 5 && textures_freed == 5 && textures_made == made + 10);
+    CHECK(eyes(1, 3) && textures_ended == 5 && textures_freed == 5 && textures_made == made + 8);
     set_fg(0, 0);
     frame(w), frame(w);
     CHECK(halves(calls.size() - 2, calls.size() - 1));
@@ -2118,7 +2157,7 @@ int main(int argc, char** argv) {
       return ray_begins == n && ray_updates == n && ray_scene.count() == from + n && !ray_faults && !ray_traced_old;
     };
     // At the present: each viewport on, its half of the screen, pictures of its own render, and those as wide as that half
-    // (`wide`: as the whole, which Streamline ignores the picture without HUD for).
+    // (`wide`: as the whole, but for the one without HUD, which Streamline ignores at another size than the half's).
     auto eyes = [&](uint32_t n, bool wide = false, uint32_t mode = 1) {
       const void* token = at<const void*>(0x5cd49e0);
       bool ok = calls.size() > 1 && halves(calls.size() - 2, calls.size() - 1);
@@ -2127,7 +2166,8 @@ int main(int argc, char** argv) {
         const uint32_t in = calls.back().in[0];
         ok &= v.mode == mode && v.frames == n && v.tagged == token && v.part[1] == uint32_t(e * W / 2) && v.part[2] == uint32_t(W / 2) && v.part[3] == uint32_t(H);
         for (int i = 0; i < 5; i++)
-          ok &= v.pictures[i]->call == calls.size() - 2 + e && v.pictures[i]->w == (i == 2 || i == 3 ? in : wide ? uint32_t(W) : v.part[2]);
+          ok &= v.pictures[i]->call == calls.size() - 2 + e && v.pictures[i]->w == (i == 2 || i == 3 ? in : wide && i != 1 ? uint32_t(W) : v.part[2]);
+        ok &= v.pictures[1]->drawn == Box{0, 0, W / 2, H};
       }
       return ok;
     };
