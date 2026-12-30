@@ -584,6 +584,23 @@ Then, for the person's other reports:
   | sbs, `stage` d, f; then Ray Reconstruction off; path tracing off (`debug.renderer`) | gone with one of them | which pass |
 - **Light on the curtain**: 2D and 3D, path tracing on and off. Ours only if 2D with path tracing doesn't have it.
 
+## Results: markers and half width (2026-12-30, 00:39:34 to 00:59:04, one launch, build 547ba17047eb = 0.3.1 of cf1a6d4)
+
+3840x2160 with HDR, path tracing and Ray Reconstruction, DLSS Performance, stage e. No limit on the frame rate. No crash or `NVRM` line. The next launch (0.3.0) ended with a hung card in the menu: raytracing.md, section 10.
+
+| Part | Result | How |
+|---|---|---|
+| waypoint | **at its object**: -24.7 texels of 3840 between the eyes, the object -23.8; 0 with the setting off | measured |
+| interaction prompt | key and ring at the object. **Fault:** the ring cut off at one side by about 6 texels | measured |
+| prompt with words | words at their depth. **Fault:** the icon beside them stayed on the screen; **fault:** slivers of the last letter behind the words while the camera turns, mostly in the right eye | by eye |
+| reticle | -25.8, the wall -25.5, at 11.5 m; comes forward over near things | measured |
+| `ui_hidden` fade, fade_front | shown without a fault, but nothing was hidden at the time | |
+| the room of the wide second picture, half width on and off twice, at two places | whole each time, pause menus too. 0.3.0 wasn't seen failing there, so this is no proof | by eye |
+| cost, GPU lock, 3 rounds of 12 s | stage e 19.60 ms (51.0 pairs a second), with the HUD flat 19.19: **0.4 ms**. Stage f 50.97 a second: no difference | measured |
+| not covered | health bars, jump points, a marker behind a wall, dialog panel, the Gap, the curtain, "Forms", specks on the jacket, the hallway | |
+
+The three faults have fixes with stand-in cases (feasibility.md, section 17, "new"); they haven't run in the game. In the next launch: the same prompt with words, still and turning; the ring; `$P look` for its dump.
+
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 
 A saved game, back to the menu, a new game, and its whole opening scene into play: 37489 pairs, `missed`, `undrawn` and `effects lost` 0.
