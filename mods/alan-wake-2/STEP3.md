@@ -268,25 +268,37 @@ Since 0.1.2 the refusal is `src/refusal.cpp`, the log line has every value it re
 - **sbs**: the back buffer is twice as wide for the whole run, so frame generation has no picture it could use. `src/framegen.cpp` hooks 0x22368e0 and passes a copy of the settings with both at 0: at launch and when it is switched on later. One log line. The game's menu may go on showing it as on. Without the hook, sbs falls back to hsbs.
 - Not covered: what a driver adds after present (NVIDIA Smooth Motion). Where DLSS-G isn't available the game puts FSR's swapchain around the real one even with frame generation off (0x204bd30); whether that one takes a wider buffer is unknown. With DLSS-G available it doesn't.
 
-## Frame generation for both eyes: can Aberrant's way be used?
+## Frame generation for both eyes
 
-2026-12-30. Nothing written or run for this game. Aberrant's (`mods/resonant/src/fg.cpp` on `wip/aberrant-fg-pt`, 345 lines) works in CONTROL Resonant: the game's own DLSS frame generation, one Streamline viewport per eye, each owning half of the back buffer.
+`src/fg.{h,cpp}`, `stereo.frame_gen`, **off by default until it has passed in the game**. After Aberrant's (`mods/resonant/src/fg.cpp` on `wip/aberrant-fg-pt`): the game's own DLSS frame generation, one Streamline
+viewport per eye, each owning half of the back buffer. Status 2026-12-30: written, passes in the stand-in (`test/on3d_test.cpp`), **never run in the game**. Half side by side and stage e or f only; FSR's stays refused; `output = sbs` keeps both off as before.
 
-**Yes; the game's side is built the same way** [static, import table and disassembly of the exe]:
+**The game's side** [static, disassembly and decompiled code of the exe]:
 
-| Aberrant needs | Here |
+| What | Where |
 |---|---|
-| A Streamline whose DLSS-G takes several viewports in one back buffer | 2.7.0 instead of 2.12. The shipped `sl.dlss_g.dll` names `evaluateNgxOnAllViewports`, `collectInputsForViewports`, `ViewportData` and `DLSSG.BackbufferSubrect...` [strings]. NVIDIA's guide for 2.7.30 describes both: several viewports into one back buffer, and tag type 53 with only a rectangle. That 2.7.0 really does it for two halves is an inference until it has run |
-| A viewport per eye | The pair does that already (`kSlViewport`, 1 and 2) |
-| The function that sets the options at the present, and the two pointers it calls through | 0x2062590; state 0x3bb31b8, options 0x3bb31d0 (null until its first call); viewport handle 0x377f230 |
-| The import that tags pictures | `slSetTag` (0x2615308): viewport, tags, count, command list. The older call: no frame token, and the tag structures of 2.7 |
-| The game's copies for it, to be held once per eye | At least 0x377f2e0, 0x377f2e8 (depth), 0x377f2f0 (motion), 0x377f2f8, 0x377f300. Which of them are for frame generation, who makes and frees them: to be read |
-| The place after the game's own tags, once per render | In or below 0x22642b0; around 0x2061950 to 0x2062480. To be read |
+| Tags depth (type 0), motion (1) and the picture without HUD (2), in every world render | 0x205f2e0 (d3d texture, format), called by the graph's pass 0x223cb10. `slSetTag` (import 0x2615308): viewport, tags, count, list. No frame token |
+| The copies for it, `{d3d texture*, w, h, ...}`, made where null or of another size | 0x377f2d8 without HUD, 0x377f2e8 depth, 0x377f2f0 motion, 0x377f2f8 distortion (tag 50, made and tagged in the graph's pass 0x223d930): one set per eye here, swapped around the right eye's render |
+| **What is tagged as the picture without HUD** | 0x377f2e0, in the back buffer's format. The **end of the frame** (0x2239730) draws it from 0x377f2d8, once per update |
+| Options, once per present | 0x2062590: state (pointer 0x3bb31b8), then options (0x3bb31d0), viewport handle 0x377f230. Both pointers are null until its first call. Structures of version 3: no dynamic mode |
+| Nothing generated for an update without a world | the token of the last tagged frame (0x377f290) against the current one (0x377f268) |
+| How many | 0x3b6ff40 from the settings, 0x377f2c8 in the frame; the smaller of that and what Streamline allows |
+| Freeing a copy | 0x11cd9f0 (pointer to the pointer) |
 
-**Different here**: the older options and state structures (no dynamic mode; the DLL is DLSS-G 310.1, so up to 4x on an RTX 50 [inference]); the user's Quiver setting asks for "dynamic" through the driver's profile, untested with 2.7.0, so begin with a fixed 2x;
-the game frees its pictures after three presents without generation (0x2062764), which has to be done for viewport 2 as well; FSR's frame generation stays refused; `sbs` keeps frame generation off as now.
-Closeup, fades, menus and video: an update without a pair must have it off for both, as in Aberrant (0x377f290, the frame tagged last, against 0x377f268 already does that for the game's one viewport).
+**The one difference from Aberrant**: the end draws the tagged picture once, so swapping it with the rest would leave the right eye's never drawn. Instead both eyes' 0x377f2d8 go side by side into a texture of the pool, the end converts that,
+and both viewports tag the result, each with its half's rectangle. NVIDIA's guide (2.7.30) asks for the same extent as the back buffer's, and the shipped `sl.dlss_g.dll` says it ignores a picture without HUD that doesn't match [strings].
 
-**What to expect**: the processor sets the real rate (about 47 pairs a second in the slow place, provisional), and the card is little more than half busy there. 2x would show close to twice that, if the present thread's extra work doesn't fall on the same thread. It makes motion smoother, not the answer to the hand quicker.
+**What each picture gets**: two eyes: the game's options for both viewports, in the same present; if Streamline refuses one, both are switched off before that present, and 3D is ruled out until `stereo.frame_gen` or `stereo.mode` is set again. One picture in both halves (menu, video, loading): off, the second viewport
+keeps its memory. The game's own picture: its own frame generation as without the mod, the half's rectangle taken back, the second viewport off and its memory given back; the same when it is switched off in the game's settings. The second eye's copies are let go then too.
 
-**Order**: read the open places; port with the stand-in tests (`fg` case); one lab run at a fixed 2x with Aberrant's picture checks (`lab/pictures_fg.py`: own eye in each half, both halves generated), then 4x, load, menu, cutscene, 3D off and on.
+**Another thread**: with frame generation Streamline presents on a thread of its own while the game goes on. The close-up limit's depth reading looked through the game's texture list in that call; it now runs on the renderer's thread after the game's present.
+
+**Quiver's "dynamic"** (`dlss.fg.frames = Dynamic`, `DXVK_NVAPI_DRS_NGX_DLSSG_MODE=dynamic`): with the game's own files it does nothing. That is driver setting 0x10308298 (NVIDIA's `NvApiDriverSettings.h`). The id is in none of `sl.interposer`, `sl.common`, `sl.dlss_g` (2.7.0),
+`nvngx_dlssg` (310.1) or the driver's `_nvngx.dll` (620.85.02) [searched for the constant], and 2.7.0 knows only the modes off, on and auto [strings]. So the game's own setting decides: 2x, 3x or 4x. A **fixed** number from Quiver would act: `sl.dlss_g` reads 0x104d6667, the multi-frame count, for both viewports alike.
+This is static reading; the log names the files really loaded ("frame generation: sl.dlss_g.dll: ..."), and `lab call fg` the count that is shown. Newer files put in the game's place would change the answer.
+
+**Tested in the stand-in**, a game with the code above and a Streamline that keeps tags and options per viewport: both eyes generated from their own depth, motion and picture without HUD, each in its half, 2x and 4x; menus; another size; 3D off and on; the stage lowered; the option off and on; the game's setting off in the world
+and in a menu; one eye refused; no texture for the composition; the start with everything on (flat logos, then 3D by itself); the depth reading on the right thread. Leaving out the composition, the swap, the rectangle or the menu's "off" each makes it fail.
+
+**Open, only the game can tell**: whether 2.7.0 takes two viewports at all (one string in it says "supports just one viewport so only one swap-chain can be used"; the log prints the number it gives); whether an empty rectangle takes the half back; the pause at the first switch (1.1 s in Aberrant); the real gain, with the processor as the limit.
+Lab: `lab/fg`, LAB.md.

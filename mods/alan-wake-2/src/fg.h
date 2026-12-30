@@ -35,6 +35,7 @@ class FgEye {
 void fg_end_begin(const PictureEngine& e, bool packed);
 void fg_end_done(const PictureEngine& e);
 
-std::string fg_status();  // empty: never wanted
+std::string fg_status();       // JSON; empty: never wanted
+bool fg_lab_frames(int count);  // lab: generated pictures per rendered one (0-3) until the game applies its settings again
 
 }  // namespace overlap

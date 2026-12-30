@@ -5,6 +5,7 @@
 #include "core/lab.h"
 #include "core/log.h"
 #include "core/present.h"
+#include "fg.h"
 #include "profile.h"
 #include "tape.h"
 
@@ -27,6 +28,11 @@ void tape_register() {
     const std::wstring file = run_file(a.size() > 1 ? a[1] : "frames", L".raw");
     ok = !file.empty() && g_tape.ask(UINT(strtoul(a[0].c_str(), nullptr, 10)), file, a.size() > 2 ? UINT(strtoul(a[2].c_str(), nullptr, 10)) : 0);
     return th::json_str(ok ? "recording" : "usage: frames [1-32 [name]], or frames 1-1800 name rows (1-16); one at a time");
+  });
+  th::lab_verb("fg", [](const std::vector<std::string>& a, bool& ok) -> std::string {
+    if (!a.empty() && !(ok = a[0].size() == 1 && fg_lab_frames(a[0][0] - '0'))) return th::json_str("usage: fg [0-3], with stereo.frame_gen on");
+    const std::string s = fg_status();
+    return s.empty() ? "{}" : s;
   });
   th::lab_verb("profile", [](const std::vector<std::string>& a, bool& ok) -> std::string {
     if (a.empty()) return th::json_str(prof_status());

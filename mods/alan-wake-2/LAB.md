@@ -736,3 +736,30 @@ Question: does the person's own Proton build, whose fsync froze 4 of 4 runs with
    nothing is presented for 20 s; the slot guard stops on an Xid, a black screen for 60 s, or the person starting a game.
 5. If it is ntsync: `lab/menus`, into the live world, 10 minutes with 3D off, then 5 with `mode=sbs`. Check `slot sync` once more at the end. Clean = past the freeze point and no "wrong close"; one clean run of a fault that hit 4 of 4 is good evidence, two are better: ask for the second.
 6. A freeze with ntsync: stacks, stop, no second try. The finding then is that the descriptor bug isn't the only cause.
+
+## Frame generation in 3D: the plan for its slot
+
+Not run. A slot of its own, after the timings, on the coordinator's word. No rays, 1920x1080, half side by side, at most 60 rendered pictures a second. `lab/fg-test` rehearses the script with stand-ins, once as it should go and with seven faults.
+
+```sh
+export RELEASE=...            # a build of wip/overlap-fg in build/release
+F=mods/alan-wake-2/lab/fg
+$F prep                       # our clone: the game's own setting at 2x. No launch
+$F start                      # guard, launch; 3D and the option on from the start: flat logos, then 3D by itself?
+                              # menus by hand, a look before each key; stand where a quarter turn crosses something lit
+$F state                      # does Streamline say it takes two viewports? If the first pair is refused, that is the answer: stop
+$F run                        # control, 2x, 3D off and on, pause menu, then 3x and 4x; stops at the first bad one
+$F hold load 15; $F hold walk 15; $F hold cutscene 15
+mods/alan-wake-2/lab/slot stop; $F after
+```
+
+| Step | Done when |
+|---|---|
+| control | nothing generated; the picture checks fit the place |
+| on 1 | status 0 for both viewports, 2 pictures for each pair; still: each half its own eye in every picture; turning: both halves move from picture to picture, alike |
+| twod | flat: the game's own frame generation; both eyes afterwards |
+| menu | nothing generated, both halves; both eyes afterwards |
+| on 2, on 3 | as for 2x, with 3 and 4 |
+| by eye | HUD text single and sharp in generated pictures (that is what the picture without HUD is for), subtitles, no seam in the middle |
+
+Every presented picture is read before the real swapchain, generated ones too (`frames N NAME 8`), and judged by `lab/pictures_fg.py`, Aberrant's. Not covered: speed and pacing (GPU lock, no limit), 3840x2160, HDR, rays.

@@ -157,8 +157,8 @@ up)
   trap 'wallpaper restore || true' EXIT; wallpaper hold || { say "the wallpaper isn't paused for certain: no launch"; exit 1; }
   Q edit $I net=quiver-only | tail -1; Q up $I | tail -2
   Q show $I | grep -E '^(proton|width|height) |net=' | cut -c1-120
-  R "$I" <<'S'
-grep -E 'PT|RT|FG|DLSSRR' ~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini | grep -vE ': (0|false),?$' && { echo "RAY TRACING SETTINGS ARE ON: stop"; exit 1; } || echo "RT, PT, FG, RR: off"
+  R "$I" "${FGON:+FSRFG}" <<'S'
+grep -E "PT|RT|${2:-FG}|DLSSRR" ~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini | grep -vE ': (0|false),?$' && { echo "RAY TRACING SETTINGS ARE ON: stop"; exit 1; } || echo "RT, PT, ${2:-FG}, RR: off"
 S
   R <<<"date '+%F %T'" >"$OUT/up-since"
   R "$GD" <<<'mkdir -p "$1/mods/alan-wake-2/lab"; rm -rf "$1/out"; mkdir "$1/out"'

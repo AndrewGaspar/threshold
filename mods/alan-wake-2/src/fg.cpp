@@ -310,15 +310,21 @@ void fg_end_done(const PictureEngine& e) {
 
 std::string fg_status() {
   if (!g_asked) return {};
-  char b[420];
+  char b[480];
   snprintf(b, sizeof b,
-           "%s, mode %u, %u per picture (at most %u), shown now %u, status %#x %#x, results %d %d, sent own %u packed %u pair %u, "
-           "pairs shown with 1..6 pictures %u %u %u %u %u %u, tag errors %u, no side by side %u, let go %u, viewports %d",
+           "{\"state\":\"%s\",\"mode\":%u,\"frames\":%u,\"most\":%u,\"now\":%u,\"status\":[%u,%u],\"results\":[%d,%d],\"own\":%u,\"packed\":%u,\"pair\":%u,"
+           "\"factors\":[%u,%u,%u,%u,%u,%u],\"tag_errors\":%u,\"no_hudless\":%u,\"released\":%u,\"viewports\":%d}",
            !g_ready ? "not possible" : g_failed ? "refused" : g_wanted ? "allowed" : "off", g_mode.load(), g_frames.load(), g_most.load(), g_now.load(),
            g_status[0].load(), g_status[1].load(), g_result[0].load(), g_result[1].load(), g_sent[0].load(), g_sent[1].load(), g_sent[2].load(),
            g_factors[0].load(), g_factors[1].load(), g_factors[2].load(), g_factors[3].load(), g_factors[4].load(), g_factors[5].load(),
            g_tag_errors.load(), g_no_hudless.load(), g_released.load(), g_limit.load());
   return b;
+}
+
+bool fg_lab_frames(int count) {
+  auto* wanted = global_at<uint32_t>(rva::kFgWanted);
+  if (!g_ready || !wanted || count < 0 || count > 3) return false;
+  return *wanted = uint32_t(count), true;
 }
 
 }  // namespace overlap

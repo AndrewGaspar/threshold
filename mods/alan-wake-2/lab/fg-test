@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Rehearses `fg` on this machine with stand-ins for slot, ssh and quiver: once as it should go, then with faults. Leaves its small folder in /tmp.
+set -uo pipefail
+L=$(cd "$(dirname "$0")" && pwd); W=$(cd "$L/../../.." && pwd); T=$(mktemp -d); fails=0; mkdir -p "$T"/{bin,out,home,run-rayblaster}
+ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); sed 's/^/      /' "$T/o"; fi; }
+cat >"$T/bin/ssh" <<'S'
+#!/usr/bin/env bash
+while [[ $1 == -o ]]; do shift 2; done; shift; cd "$HOME"; exec "$@"
+S
+printf '#!/bin/sh\necho "slot $*" >>"$T/calls"\n' >"$T/slot"
+# The game: what was asked for in files; `fg` answers with counters that have moved, `frames` records made-up pictures.
+cat >"$T/bin/quiver" <<'S'
+#!/usr/bin/env bash
+[[ $1 != --machine ]] || shift 2; echo "$*" >>"$T/calls"; cd "$T"; how=$(cat how)
+case "$*" in
+"lab set"*mode=off*) echo off >mode;; "lab set"*mode=sbs*) echo sbs >mode;;
+"lab key"*Escape) [[ -e menu ]] && rm menu || touch menu;;
+"lab mouse"*) [[ $* == *" -"[0-9]*" 0" ]] || { touch turning; sleep .8; rm -f turning; };;
+"lab logs"*) echo "$T/run-rayblaster";;
+"lab call"*" fg "[0-3]) echo "${*: -1}" >n;;
+"lab call"*" fg") python3 - "$how" <<'P'
+import json, os, sys
+how, n, mode = sys.argv[1], int(open("n").read()), open("mode").read().strip(); t = int(open("t").read()) + 180; open("t", "w").write(str(t))
+menu = os.path.exists("menu"); kind = "own" if mode == "off" else "packed" if menu else "pair"
+c = json.load(open("c")) if os.path.exists("c") else dict(own=0, packed=0, pair=0, factors=[0] * 6)
+c[kind] += 180
+if kind == "pair" and n: c["factors"][0 if how == "one" else n] += 180
+json.dump(c, open("c", "w"))
+print(json.dumps(dict(c, state="refused" if how == "refused" and n else "allowed", mode=int(n > 0 and (kind != "packed" or how == "menu")), frames=max(n, 1), most=3, status=[0, 2 if how == "status" and n else 0],
+                      results=[0, 0], tag_errors=0, no_hudless=0, viewports=2), separators=(",", ":")))
+P
+;;
+"lab call"*" frames") cat last;;
+"lab call"*" frames "*) sleep .1; python3 - "$L/pictures_fg.py" "$how" "$6" <<'P'
+import importlib.util, os, sys
+import numpy as np
+s = importlib.util.spec_from_file_location("p", sys.argv[1]); p = importlib.util.module_from_spec(s); s.loader.exec_module(p)
+n = int(open("n").read()); how = sys.argv[2]
+a = (np.clip(p.made(os.path.exists("turning"), max(n, 1), how if n and how in ("copy", "swap", "black") else "")[2], 0, 1) * 1023).astype("<u4")
+a = np.pad(a, ((0, 0), (0, 0), (0, 64))); (a | a << 10 | a << 20).tofile(f"run-rayblaster/{sys.argv[3]}.raw")
+open("last", "w").write(f'"ok {len(a)} {a.shape[2] - 64}x{a.shape[1]} pitch {a.shape[2] * 4} format 24"\n')
+P
+;;
+esac; exit 0
+S
+chmod +x "$T/slot" "$T"/bin/*; export T L HOME=$T/home PATH=$T/bin:$PATH OUT=$T/out SLOT=$T/slot TICK=0 NET_S=1
+at=$HOME/Games/quiver-lab/instances/overlap-long/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2; mkdir -p "$at"
+printf '{\n\t"m_eDLSSFGMode": 0,\n\t"m_eFSRFGMode": 1,\n\t"m_eVSync": 1,\n\t"m_eTargetFrameRate": 0\n}\n' >"$at/renderer.ini"
+run() { rm -rf "$T"/{c,menu,turning} "$OUT"/*; echo "$1" >"$T/how"; echo 0 >"$T/n"; echo 0 >"$T/t"; echo sbs >"$T/mode"; : >"$T/calls"; shift; (cd "$W" && "$L/fg" "$@") >"$T/o" 2>&1; }
+run fine prep; r=$?; ok "prep: 2x, no launch" '((r == 0)) && [[ $(tr -dc "0-9\n" <"$at/renderer.ini" | paste -sd,) == ,1,0,0,60, ]] && ! grep -q launch "$T/calls"'
+run fine after; ok "after: off again" 'grep -q "FGMode\": 0" "$at/renderer.ini"'
+run fine run; r=$?; ok "run: all steps" '((r == 0)) && grep -q "ALL STEPS ok" "$T/o" && [[ $(grep -c "every picture ok" "$T/o") == 10 ]]'
+for f in one refused status copy swap black menu; do
+  run $f run; r=$?; ok "$f: found, and generation off afterwards" '((r != 0)) && grep -q "^BAD" "$T/o" && grep "lab call" "$T/calls" | tail -1 | grep -q " fg 0" && tail -1 "$T/calls" | grep -q "frame_gen=0"'
+done
+run fine hold walk 1; r=$?; ok "hold" '((r == 0)) && grep -q "walk ok" "$T/o"'
+((fails)) && echo "$fails FAILED" || echo PASSED; exit $((fails > 0))
