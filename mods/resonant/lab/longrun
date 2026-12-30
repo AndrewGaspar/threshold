@@ -43,7 +43,7 @@ launch)
      cp -r mod run; [ $how = off ] || sed -i 's/^mode = .*/mode = sbs/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 1/' run/aberrant.ini
      [ ${CAP:-60} = 0 ] || grep -q '^max_fps' run/aberrant.ini || printf '\\n[debug]\\nmax_fps = ${CAP:-60}\\n' >>run/aberrant.ini
      [ -z '${EXTRA:-}' ] || python3 -I night.py ini run/aberrant.ini ${EXTRA:-} || exit 1  # lab/night's
-     echo menu >PART; grep -E '^(mode|ray_tracing|half_width|output) =' run/aberrant.ini" || exit 1
+     echo ${VKCAP:-0} >VKCAP; echo menu >PART; grep -E '^(mode|ray_tracing|half_width|output) =' run/aberrant.ini" || exit 1
   S "$Q edit $I net=quiver-only proton=$PROTON mod_dir=\$HOME/$T/run display=3840x2160@240 display.hdr=on sight=on log_file=run:aberrant.log \
        'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= env.VKD3D_FRAME_RATE=${VKCAP:-} &&
      quiver lab up $I && quiver lab exec $I -- test -w /dev/ntsync" || { echo "the instance isn't ready"; L down $I; exit 1; }

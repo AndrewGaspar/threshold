@@ -253,7 +253,12 @@ def debug_key():
 
 def unlimited(measure):
     """The limit on pictures a second goes only while something is timed. vkd3d's can't go: then nothing is timed."""
-    if "VKD3D_FRAME_RATE" in (lab("show", inst) or ""):
+    try:
+        with open("VKCAP") as f:  # written by the launch
+            vkd3d = f.read().strip() not in ("", "0")
+    except OSError:
+        vkd3d = True
+    if vkd3d:
         return say("FAILED: not timed, this launch is limited by vkd3d")
     cap = conf("max_fps")
     if cap:
