@@ -6,7 +6,9 @@
 #   perf run [ROUNDS]   3D once on and judged, trace off, then `lab bench` on rayblaster under the GPU lock: 2D, 3D (f), 3D (e),
 #                       ROUNDS (5) times 20 s each, about 7 minutes. Pictures before and after: did the camera stand still?
 #   perf report [FILE]  bench.json in numbers. Fails if a limit or noise makes them worthless
-# Needs RELEASE; INSTANCE is overlap-perf unless set.
+#   perf threads        per variant 6 s: which threads of the game are busy, how busy the card is. Is it the processor or the card?
+# Needs RELEASE; INSTANCE is overlap-perf unless set. SIZE=1080: 1920x1080, DLSS from 1280x720. THIRD=trace: the third variant is 3D with
+# our trace on, not stage e.
 set -euo pipefail
 SELF=$(realpath "$0"); L=$(dirname "$SELF"); cd "$L/../../.."
 export INSTANCE=${INSTANCE:-overlap-perf} QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
@@ -14,18 +16,19 @@ export OUT=${OUT:-$PWD/build/slot/perf}; mkdir -p "$OUT"; S=${SLOT:-$L/slot}; HO
  . "$L/net"
 [[ $INSTANCE == overlap* ]] || { echo "not our instance: $INSTANCE"; exit 1; }
 ini="Games/quiver-lab/instances/$INSTANCE/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini"
+read -r X_ Y_ x_ y_ <<<"3840 2160 1920 1080"; [[ ${SIZE:-} != 1080 ]] || read -r X_ Y_ x_ y_ <<<"1920 1080 1280 720"
 case ${1:-} in
 prep)
   c=$("$S" check); echo "$c"; grep -q "person's game: none" <<<"$c" || { echo "STOP: the person may be playing"; exit 1; }
   free=$(X nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); echo "free graphics memory: $free MiB"
-  (( ${free:-0} >= 16000 )) || { echo "STOP: too little for two eyes at 3840x2160"; exit 1; }
+  (( ${free:-0} >= 16000 )) || { echo "STOP: too little for two eyes"; exit 1; }
   grep -q 'instance: exists' <<<"$c" || "$S" create saves-ok
   ! Q list | grep -qE "^$INSTANCE .* up " || { echo "STOP: it is up"; exit 1; }
-  Q edit "$INSTANCE" display=3840x2160@240 sight=on "display.hdr=$([[ ${2:-} == hdr ]] && echo on || echo off)" | tail -1
-  R "$ini" <<'S'
+  Q edit "$INSTANCE" display=${X_}x$Y_@240 sight=on "display.hdr=$([[ ${2:-} == hdr ]] && echo on || echo off)" | tail -1
+  R "$ini" $X_ $Y_ $x_ $y_ <<'S'
 case $(realpath "$1") in */quiver-lab/instances/overlap*/*) ;; *) echo "not our clone: $1"; exit 1;; esac
 s() { grep -q "\"$1\"" "$2" || { echo "no $1 in there"; exit 1; }; sed -i -E "s/(\"$1\": )[^,]*(,?)\$/\1$3\2/" "$2"; }
-s m_iOutputResolutionX "$1" 3840; s m_iOutputResolutionY "$1" 2160; s m_iRenderResolutionX "$1" 1920; s m_iRenderResolutionY "$1" 1080
+s m_iOutputResolutionX "$1" $2; s m_iOutputResolutionY "$1" $3; s m_iRenderResolutionX "$1" $4; s m_iRenderResolutionY "$1" $5
 s m_eVSync "$1" 0; s m_eTargetFrameRate "$1" 0   # 0 = "Uncapped", the first of the game's names [inference]: `report` says if not
 S
   echo "ready: perf start" ;;
@@ -43,11 +46,12 @@ run)
   Q set "$INSTANCE" 'install:overlap.ini:[stereo]mode=sbs' >/dev/null; sleep "${NAP:-5}"
   # On rayblaster by itself, so a dropped connection doesn't end it. A folder of its own per run; nothing is deleted.
   there=.cache/threshold/bench-$INSTANCE/$(date +%m%d-%H%M%S)-$$
-  R "$there" "$INSTANCE" "$n" <<'S'
+  R "$there" "$INSTANCE" "$n" "${THIRD:-e}" <<'S'
 [ ! -e "$1" ] || exit 0   # sent again after a drop: it is running already
-mkdir -p "$1"; cd "$1"; v='install:overlap.ini:[stereo]'
-QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap PATH=$PATH:$HOME/.local/bin setsid nohup sh -c 'quiver lab bench "$@"; echo "exit $?" >done' sh "$2" --gpu --frames --power --rounds "$3" --settle 6 --window 20 --samples 0 --out "$PWD/out" \
-  --variant "2d=${v}mode=off" --variant "3d=${v}mode=sbs;${v}stage=f" --variant "3d-e=${v}mode=sbs;${v}stage=e" >bench.log 2>&1 </dev/null &
+mkdir -p "$1"; cd "$1"; v='install:overlap.ini:[stereo]' t='install:overlap.ini:[trace]enabled'
+a=(--variant "2d=${v}mode=off" --variant "3d=${v}mode=sbs;${v}stage=f" --variant "3d-e=${v}mode=sbs;${v}stage=e")
+[ "$4" != trace ] || a=(--variant "2d=${v}mode=off;$t=0" --variant "3d=${v}mode=sbs;$t=0" --variant "3d-trace=${v}mode=sbs;$t=1")
+QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap PATH=$PATH:$HOME/.local/bin setsid nohup sh -c 'quiver lab bench "$@"; echo "exit $?" >done' sh "$2" --gpu --frames --power --rounds "$3" --settle 6 --window 20 --samples 0 --out "$PWD/out" "${a[@]}" >bench.log 2>&1 </dev/null &
 S
   echo "[$(date +%T)] measuring, $n rounds, in $there"; d=
   for ((i = 0; i < n * 14 + 60; i++)); do
@@ -62,18 +66,29 @@ S
   # A picture that doesn't come (launch P: 90 s without an answer) doesn't cost the result.
   sleep "${NAP:-5}"; Q shot "$INSTANCE" "$OUT/after.png" --settle 0 >/dev/null && echo "before and after, 0 = the same picture: $(magick "$OUT/before.png" "$OUT/after.png" -resize 640x -metric RMSE -compare -format '%[distortion]' info: 2>/dev/null)" || echo "no second picture: take one by hand"
   "$SELF" report ;;
+threads)
+  "$S" live
+  R "$INSTANCE" <<'S'
+export PATH=$PATH:$HOME/.local/bin QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
+p=$(grep -oE 'process up \(pid [0-9]+' ~/Games/quiver-lab/instances/$1/events.jsonl | tail -1 | grep -oE '[0-9]+$')
+for m in off sbs off sbs; do quiver lab set $1 "install:overlap.ini:[stereo]mode=$m" >/dev/null; sleep 4
+  echo "== $m: card $(nvidia-smi --query-gpu=utilization.gpu,clocks.sm,power.draw --format=csv,noheader), load $(cut -d' ' -f1 /proc/loadavg)"
+  top -H -b -d 6 -n 2 -p "$p" -w 200 | awk '/^top/{n++} n==2 && $1 ~ /^[0-9]+$/ && $9 > 8 {printf "%s %s | ", $9, $12} END{print ""}'; done
+S
+  ;;
 report)
-  python3 -I - "${2:-$OUT/bench.json}" <<'PY'
+  python3 -I - "${2:-$OUT/bench.json}" $X_ $Y_ <<'PY'
 import json, sys
 from statistics import mean, median, stdev
 d = json.load(open(sys.argv[1])); r = {x["label"]: x["samples"] for x in d["results"]}; bad = []
 D = d["display"]; print(f"display {D['width']}x{D['height']}@{D['refresh']}, {d['method']['rounds_run']} rounds, medians")
-if (D["width"], D["height"]) != (3840, 2160): bad.append("not at 3840x2160")
+want = tuple(map(int, sys.argv[2:4]))
+if (D["width"], D["height"]) != want: bad.append(f"not at {want[0]}x{want[1]}")
 m = lambda v, k: median(r[v][k]) if r[v].get(k) else float("nan")
-print(f"{'':6}{'fps':>8}{'slowest 1%':>12}{'ms':>8}{'ms p99':>8}{'noise %':>9}{'card W':>8}{'of 2D':>8}")
+print(f"{'':9}{'fps':>8}{'slowest 1%':>12}{'ms':>8}{'ms p99':>8}{'noise %':>9}{'card W':>8}{'of 2D':>8}")
 for v in r:
     f = r[v]["fps"]; cv = 100 * stdev(f) / mean(f) if len(f) > 1 else float("nan")
-    print(f"{v:6}{m(v, 'fps'):8.1f}{m(v, 'fps.low1'):12.1f}{m(v, 'frame_ms'):8.2f}{m(v, 'frame_ms.p99'):8.2f}{cv:9.1f}{m(v, 'nvml_w'):8.0f}{100 * m(v, 'fps') / m('2d', 'fps'):7.0f}%")
+    print(f"{v:9}{m(v, 'fps'):8.1f}{m(v, 'fps.low1'):12.1f}{m(v, 'frame_ms'):8.2f}{m(v, 'frame_ms.p99'):8.2f}{cv:9.1f}{m(v, 'nvml_w'):8.0f}{100 * m(v, 'fps') / m('2d', 'fps'):7.0f}%")
     if not cv <= 3: bad.append(f"{v}: rounds differ by {cv:.1f} %")
     for cap in (30, 60, 120, D["refresh"]):
         if abs(m(v, "fps") - cap) < .01 * cap: bad.append(f"{v} sits at {cap}: a limit, not the cost")
