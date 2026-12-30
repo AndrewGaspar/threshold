@@ -1330,3 +1330,9 @@ Instance `aberrant-fg-pt`, two starts of the frozen package (dxgi.dll c32ef84257
 | No limit, under the GPU lock (intervals between presents, generated ones included) | Standing 10 s: 232 and 235 fps, 1 % low 186 and 191, p99 5.1 and 4.9 ms. Walking and turning, 30 s and 120 s: 229 and 229 fps, 1 % low 170 and 174, p99 5.5 and 5.3 ms. No pause of 300 ms or more. |
 
 Not covered: the mod's page in Quiver (the lab changes aberrant.ini), V-Sync on, a real display, other rooms.
+
+## Where to pick up (stopped 2026-12-30, about 17:00) [none of it run in the game]
+
+- **Core test** (large L3 of the 7950X3D, Resonant and Control): branch `wip/cache-cores`, `tools/lab/cores.d/cores.py` runs on rayblaster against a running game; `cores-test` rehearses it: all but one check pass (the table compares updates where the stand-in only speeds up the frames: give the stand-in's `call` the same factor, or print both). Missing: the wrapper that starts the games (Resonant with `lab/fg-pt launch`, Control as in `tools/lab/fps-ab`), and the two starts with empty shader caches.
+- **Warp** (`where`, `teleport`, `jump`, `travel`): branch `wip/aberrant-next`, commit 8363081; the order of the first start is at the end of `nav.md` there.
+- **Picture without HUD at full width**: in the same branch and the same start, `[debug] without_hud` 0/1 with frame generation on (feasibility.md section 15 there).

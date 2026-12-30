@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Rehearses cores.py on this machine: a small program stands in for the game, scripts for quiver and nvidia-smi. No game, no graphics card.
+# One core busy for about two minutes, at the lowest priority.
+set -uo pipefail
+L=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; T=$(mktemp -d -p ~/.cache/threshold/scratch); fails=0
+export T HOME=$T/home CPUS=$T/cpus SECONDS_='[0, 2, 1]' PATH=$T/bin:$PATH; mkdir -p "$T"/{bin,cpus} "$HOME/Games/quiver-lab/instances/mine"
+ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); sed 's/^/      /' "$T/o" | tail -40; fi; }
+for c in 0 1 2 3; do mkdir -p "$T/cpus/cpu$c/cache/index3"; done
+for c in 0 1 2 3; do ((c < 2)) && z=98304K || z=32768K; echo $z >"$T/cpus/cpu$c/cache/index3/size"; done
+cat >"$T/game.c" <<'C'
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <sched.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+static void* render(void* p) { prctl(PR_SET_NAME, "Render"); for (;;) { for (volatile long i = 0; i < 300000000; i++); } }
+static void* worker(void* p) { prctl(PR_SET_NAME, "Worker"); if (p) { cpu_set_t s; CPU_ZERO(&s); CPU_SET(3, &s); sched_setaffinity(0, sizeof s, &s); } for (;;) usleep(50000); }
+int main() { pthread_t t; pthread_create(&t, 0, render, 0); for (long i = 0; i < 4; i++) pthread_create(&t, 0, worker, (void*)(i == 0 ? 1l : 0l)); for (;;) sleep(1); }
+C
+gcc -O1 -o "$T/bin/CONTROLResonant.exe" "$T/game.c" -lpthread || exit 1
+cat >"$T/bin/nvidia-smi" <<'S'
+#!/bin/sh
+trap 'exit 0' TERM; for i in $(seq 100); do echo "55, 2800, 300"; sleep 1; done
+S
+cat >"$T/bin/quiver" <<'S'
+#!/usr/bin/env python3
+import json, os, sys, time
+a = sys.argv[2:]; T = os.environ["T"]; pid = int(open(T + "/pid").read())
+open(T + "/calls", "a").write(" ".join(a) + "\n")
+if a[0] == "call": print(json.dumps({"presents": int(time.time() * 50), "late": 0, "late_ms": 0, "pair": {"pairs": max(0, int((time.time() - float(open(T + "/world").read())) * 50)) if os.path.exists(T + "/world") else 0}}))
+if a[0] == "bench":
+    if os.path.exists(T + "/nobench"): sys.exit("no lock")
+    out = a[a.index("--out") + 1]; os.makedirs(out); w = float(a[a.index("--window") + 1]); res = []
+    top = max((t for t in os.listdir(f"/proc/{pid}/task")), key=lambda t: int(open(f"/proc/{pid}/task/{t}/stat").read().rsplit(")", 1)[1].split()[11]))
+    fast = os.sched_getaffinity(int(top)) == {0, 1}
+    if os.path.exists(T + "/killgame"): os.kill(pid, 9)
+    for x in [a[i + 1] for i, y in enumerate(a) if y == "--variant"]:
+        v = x.split("=")[0]; time.sleep(w); f = (100 if v == "2d" else 50) * (1.25 if fast else 1) + len(res) * .01
+        open(f"{out}/{v}-r1.samples.jsonl", "w").write('{"t_s":0.0}\n{"t_s":%s}\n' % w)
+        res.append(dict(label=v, samples={"fps": [f], "fps.low1": [f * .8], "frame_ms": [1000 / f]}))
+    json.dump(dict(results=res), open(out + "/bench.json", "w"))
+S
+chmod +x "$T"/bin/*
+start() { setsid nice -n 5 taskset -c 0-3 "$T/bin/CONTROLResonant.exe" & echo $! >"$T/pid"; sleep .3; echo "{\"event\":\"process up (pid $(cat "$T/pid"))\"}" >>"$HOME/Games/quiver-lab/instances/mine/events.jsonl"; }
+masks() { for f in /proc/$(cat "$T/pid")/task/*; do awk '/^Cpus_allowed_list/{print $2}' "$f/status"; done | sort | uniq -c | paste -sd' ' | tr -s ' '; }
+trap 'kill -9 $(cat "$T/pid") 2>/dev/null; rm -rf "$T"' EXIT
+conf() { rm -rf "$T/run"; mkdir "$T/run"; : >"$T/calls"; cat >"$T/run/conf.json" <<J
+{"instance":"mine","game":"CONTROLResonant.exe","rounds":$1,"extra":$2,"after":["x=after"],"poll":{"call":["call","mine","stereo"],"key":["presents"]},
+ "spots":[{"name":"small","wait":0,"arms":["all","big","some"],"before":["m=sbs"],"variants":{"2d":["m=off"],"3d":["m=sbs"]}}]}
+J
+}
+start; before=$(masks)
+conf 3 0; python3 -I "$L/cores.py" run "$T/run/conf.json" >"$T/o" 2>&1; r=$?; cp "$T/o" "$T/o1"
+# This machine is busy: what others.py saw is put to nothing, or no window would count.
+python3 -c 'import json,sys
+l=[json.loads(x) for x in open(sys.argv[1])]
+open(sys.argv[1],"w").write("".join(json.dumps(x | dict(other=[],sum=0,unseen=0))+"\n" for x in l))' "$T/run/others"; python3 -I "$L/cores.py" report "$T/run" >"$T/o"; r2=$?
+ok "three rounds, each arm at each place in turn" '((r == 0)) && [[ $(grep -oE "small-[a-z]+-[0-9]:" "$T/o1" | paste -sd" ") == "small-all-1: small-big-1: small-some-1: small-big-2: small-some-2: small-all-2: small-some-3: small-all-3: small-big-3:" ]]'
+ok "big: every thread; some: the busiest only" '[[ $(grep -cE "small-big-.: 6 on 0-1$" "$T/o1") == 3 && $(grep -cE "small-some-.: 1 on 0-1; 4 on 0-3; 1 on 3$" "$T/o1") == 3 ]] && grep -q "the busiest: Render" "$T/o1"'
+ok "each thread has its own affinity again" '[[ $(masks) == "$before" ]] && grep -q "x=after" "$T/calls"'
+ok "the table: gain, thread, where it ran, what limits" '((r2 == 0)) && grep -qE "2d large L3 only: \+25.0 %" "$T/o" && grep -qE "2d busiest on it: \+25.0 %|2d busiest on it: \+0.0 %" "$T/o" && grep -q "busiest: Render .* 100 % of it on the large L3" "$T/o" && grep -q "2d is limited by one thread" "$T/o"'
+cat "$T/o" | tail -22
+python3 - "$T/run/others" <<'P'
+import json, sys
+l = [json.loads(x) for x in open(sys.argv[1])]
+import glob, os
+f = sorted(glob.glob(os.path.dirname(sys.argv[1]) + "/small-big-2/out/2d-r1.samples.jsonl"))[0]; e = os.path.getmtime(f)
+for x in l:
+    if e - 2.6 < x["t"] - x["s"] / 2 < e + .6: x["other"].append([3.0, "ffmpeg"]); x["sum"] += 3
+open(sys.argv[1], "w").write("".join(json.dumps(x) + "\n" for x in l))
+P
+python3 -I "$L/cores.py" report "$T/run" >"$T/o"; r=$?
+ok "a window with other work in it doesn't count, and is missed" '((r == 1)) && grep -q "TOUCHED small-big-2/2d-r1" "$T/o" && grep -q "ONLY 2 clean rounds" "$T/o"'
+conf 1 0; touch "$T/nobench"; python3 -I "$L/cores.py" run "$T/run/conf.json" >"$T/o" 2>&1; r=$?; rm "$T/nobench"
+ok "a bench that fails ends it, everything put back" '((r == 1)) && grep -q "the bench failed" "$T/o" && [[ $(cat "$T/run/done") == "exit 1" && $(masks) == "$before" ]]'
+conf 1 0; python3 -I "$L/cores.py" run "$T/run/conf.json" >"$T/o" 2>&1 & p=$!; sleep 6; kill $p; wait $p; ok "ended from outside: everything put back" '[[ $(masks) == "$before" ]] && [[ -e $T/run/done ]]'
+conf 1 0; touch "$T/killgame"; python3 -I "$L/cores.py" run "$T/run/conf.json" >"$T/o" 2>&1; r=$?; rm "$T/killgame"; ok "the game gone: said, no table" '((r == 1)) && grep -q "the game is gone" "$T/o"'
+# A start: the watcher first, then the game, then "Continue" and the world.
+rm -rf "$T/cold"; python3 -I "$L/cores.py" cold "$T/cold" mine CONTROLResonant.exe >"$T/o" 2>&1 & p=$!; sleep 1; start; sleep 3
+echo "{\"continue\": $(date +%s.%N)}" >"$T/cold/marks.json"; sleep 1; date +%s.%N >"$T/world"; sleep 5; touch "$T/cold/stop"; wait $p
+python3 -I "$L/cores.py" cold-report "$T/cold" >"$T/o"; r=$?; ok "a start" '((r == 0)) && grep -qE "Continue to the world: [12]\.[0-9] s" "$T/o" && grep -q "4 CPUs, 6 threads" "$T/o"'; cat "$T/o"
+echo 98304K >"$T/cpus/cpu2/cache/index3/size"; echo 98304K >"$T/cpus/cpu3/cache/index3/size"; conf 1 0; python3 -I "$L/cores.py" run "$T/run/conf.json" >"$T/o" 2>&1; r=$?; ok "not where all caches are alike" '((r == 1)) && ! grep -q bench "$T/calls"'
+((fails)) && { echo "$fails FAILED"; exit 1; }; echo PASSED
