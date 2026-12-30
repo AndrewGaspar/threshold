@@ -28,7 +28,7 @@ If something in the picture looks wrong, change *Side-by-side test stage* on the
 
 ## Known limits
 
-- About twice the work for the graphics card. How many frames per second that costs hasn't been measured.
+- About twice the work for the graphics card. Measured in one place (forest, camera still) on an RTX 5090 at 3840x2160 with DLSS from 1920x1080: 110 fps without 3D, 58 with it (version 0.1.6).
 - No 3D with ray tracing, path tracing, Ray Reconstruction or frame generation.
 - Once 3D is on, menus, the loading screen and prerendered videos are flat, the same in both halves.
 - The mouse pointer in the menus belongs to the full-width picture: it isn't where the squeezed entry is. The keyboard or a controller is easier.

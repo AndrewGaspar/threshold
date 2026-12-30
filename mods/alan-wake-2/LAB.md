@@ -545,6 +545,24 @@ a366e72 (0.1.7), GE-Proton11-12-hypxr-aw2 on ntsync, hsbs, f. r1 was taken down 
 **The fix in 0.1.7 hasn't met a fade yet**, nor has the fault in 0.1.6 been seen. Next time straight to places that should have one [not known]: the start of play after a load (Load, the station save), being killed, a change of place in the station save. A test counts only if frames darken in both halves while there are two views.
 Not reached: fight, conversation.
 
+## Results: launch P, `overlap-perf` r1, 2026-12-29 18:25-18:44 [measured, under the GPU lock]
+
+3812be8 (0.1.6, the installed build), GE-Proton11-12-hypxr-aw2 on ntsync, RTX 5090, 3840x2160, DLSS from 1920x1080, hsbs, SDR, RT, PT, RR and FG off, the person's picture effects, vertical sync off, no frame limit. First save's start of play in the forest, camera still. 5 rounds of 20 s, medians; noise 0.1 %.
+
+| | fps | slowest 1 % | ms | ms p99 | card W |
+|---|---|---|---|---|---|
+| 2D (mod loaded, 3D off) | 110.5 | 96.1 | 9.05 | 10.08 | 481 |
+| 3D, f | 57.7 | 52.8 | 17.33 | 18.48 | 515 |
+| 3D, e | 58.9 | 53.9 | 16.98 | 18.07 | 522 |
+
+- 3D costs 8.27 ms a frame, 52 % of the 2D rate; f costs 0.35 ms more than e. At this size and place 3D doesn't hold 60, the person's limit.
+- One place only. Other places, HDR and 0.1.8 aren't measured; nothing in 0.1.7 and 0.1.8 is known to change the cost.
+- 0 as `m_eTargetFrameRate` means no limit: confirmed, 2D ran at 110.
+- 3D on, judged: near -30 px, far +20 px at 3840, two views. No Xid, no fault. Pictures before and after agree (0.016): the camera stood still.
+- `perf run` stopped twice by itself: the bench waits for a config line that a first variant equal to the current state never writes, and a screenshot right after it gave no answer for 90 s. Both handled in the script; the numbers were read from the bench's own file.
+
+Launch G, r3, 18:24:26-18:24:49: closed on request after 25 s, 3D never on. 47cd913 starts, says "mono", no fault. The fade, the fight and the conversation are still open.
+
 ## The next launches, planned 2026-12-29 [not run]
 
 **First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.
@@ -607,7 +625,7 @@ The same instance. The setting must be there at the start: copy the release fold
 - `mode=off`: still two halves, both the game's camera. Pause menu, one load of another save.
 - A swapchain that fails (vkd3d or gamescope error, black screen): stop; the finding is that this Proton doesn't take it.
 
-### P. Frame times at the person's size (was C)
+### P. Frame times at the person's size (done with 3812be8, results above)
 
 Script `lab/perf`, rehearsed with stand-ins (`lab/perf-test`), not yet run in the lab. Its own launch and instance (`overlap-perf`), 47cd913 (0.1.8, meant to replace the installed build), about 20 minutes, **under the GPU lock**, which slows other instances.
 

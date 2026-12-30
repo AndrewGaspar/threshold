@@ -10,7 +10,8 @@
 set -euo pipefail
 SELF=$(realpath "$0"); L=$(dirname "$SELF"); cd "$L/../../.."
 export INSTANCE=${INSTANCE:-overlap-perf} QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
-export OUT=${OUT:-$PWD/build/slot/perf}; mkdir -p "$OUT"; S=${SLOT:-$L/slot}; HOST=rayblaster; . "$L/net"
+export OUT=${OUT:-$PWD/build/slot/perf}; mkdir -p "$OUT"; S=${SLOT:-$L/slot}; HOST=rayblaster; [[ -L $OUT/ref || -e $OUT/ref ]] || ln -s ../ref "$OUT/ref"   # the known menu screens
+ . "$L/net"
 [[ $INSTANCE == overlap* ]] || { echo "not our instance: $INSTANCE"; exit 1; }
 ini="Games/quiver-lab/instances/$INSTANCE/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini"
 case ${1:-} in
@@ -38,6 +39,8 @@ run)
   Q set "$INSTANCE" 'install:overlap.ini:[trace]enabled=0' 'install:overlap.ini:[stereo]mode=off' >/dev/null
   sleep "${NAP:-5}"; Q shot "$INSTANCE" "$OUT/before.png" --settle 0 >/dev/null
   c=$("$S" check); grep -q "person's game: none" <<<"$c" || { echo "STOP: the person may be playing"; exit 1; }
+  # The bench waits for the log to say that a setting changed: its first variant is 2D, so it must not be 2D already.
+  Q set "$INSTANCE" 'install:overlap.ini:[stereo]mode=sbs' >/dev/null; sleep "${NAP:-5}"
   # On rayblaster by itself, so a dropped connection doesn't end it. A folder of its own per run; nothing is deleted.
   there=.cache/threshold/bench-$INSTANCE/$(date +%m%d-%H%M%S)-$$
   R "$there" "$INSTANCE" "$n" <<'S'
@@ -55,9 +58,9 @@ S
   X tail -25 "$there/bench.log"; [[ $d == "exit 0" ]] || { echo "NO RESULT: ${d:-not finished}"; exit 1; }
   # Back to 2D for the second picture, and to what the build ships.
   Q set "$INSTANCE" 'install:overlap.ini:[stereo]mode=off' 'install:overlap.ini:[stereo]stage=f' >/dev/null || true
-  sleep "${NAP:-5}"; Q shot "$INSTANCE" "$OUT/after.png" --settle 0 >/dev/null
   X cat "$there/out/bench.json" >"$OUT/bench.json"; "$S" live
-  echo "before and after, 0 = the same picture: $(magick "$OUT/before.png" "$OUT/after.png" -resize 640x -metric RMSE -compare -format '%[distortion]' info: 2>/dev/null)"
+  # A picture that doesn't come (launch P: 90 s without an answer) doesn't cost the result.
+  sleep "${NAP:-5}"; Q shot "$INSTANCE" "$OUT/after.png" --settle 0 >/dev/null && echo "before and after, 0 = the same picture: $(magick "$OUT/before.png" "$OUT/after.png" -resize 640x -metric RMSE -compare -format '%[distortion]' info: 2>/dev/null)" || echo "no second picture: take one by hand"
   "$SELF" report ;;
 report)
   python3 -I - "${2:-$OUT/bench.json}" <<'PY'
