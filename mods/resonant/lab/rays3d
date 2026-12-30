@@ -76,7 +76,8 @@ PY
 case ${1:-} in
 clear)
   [[ -z ${DRY:-} ]] || exit 0
-  f=$(S "cat $G/CARD-FAULT 2>/dev/null; exit 0") || { echo "no answer: not clear"; exit 1; }
+  # Any of our instances' guards, not only this one's.
+  f=$(S "cat .cache/aberrant*guard/CARD-FAULT 2>/dev/null; exit 0") || { echo "no answer: not clear"; exit 1; }
   [[ -z $f ]] || { echo "a card fault is on record, no launch: $f"; exit 1; }
   p=$(person_plays) && { echo "not clear: ${p:-the person plays}"; exit 1; }
   up=$(quiver --machine $H lab list </dev/null 2>/dev/null) && grep -q "^$I " <<<"$up" || { echo "no list of instances: not clear"; exit 1; }

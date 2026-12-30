@@ -185,6 +185,7 @@ if [[ -n ${RAYS3D:-} ]]; then
   : >"$t/kernel"; printf '#!/bin/sh\ncase " $* " in *" -kf "*) exec tail -f -n0 %s ;; *) cat %s ;; esac\n' "$t/kernel" "$t/kernel" >"$t/.local/bin/journalctl"; chmod +x "$t/.local/bin/journalctl"
   trap 'kill $g $(cat "$t/game" "$t/.cache/aberrant-guard/pid" 2>/dev/null) 2>/dev/null; pkill -f "^tail -f -n0 $t/kernel"; rm -rf "$t"' EXIT
   want 1 clear; touch "$t/down"; want 0 clear; FREE=9000 want 1 clear; echo old >"$f"; want 1 launch; [[ ! -f $t/game ]] && echo "ok: no launch after a card fault" || { echo FAIL; rc=1; }; : >"$f"
+  mkdir -p "$t/.cache/aberrant-fg-guard"; echo theirs >"$t/.cache/aberrant-fg-guard/CARD-FAULT"; want 1 clear; : >"$t/.cache/aberrant-fg-guard/CARD-FAULT"
   want 0 launch; is "$(now mode)$(now rays3d)" off "3D and rays are off"; want 1 refl; want 1 pt
   want 0 half; is "$(cat "$OUT/width")" 1 "half width from here on"
   ALONE=1 want 1 refl 5; is "$(now mode)$(now rays3d)" off "a fault turns 3D and rays off"; want 1 loaded refl
