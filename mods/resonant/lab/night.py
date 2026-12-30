@@ -2,7 +2,7 @@
 """Runs on rayblaster, in ~/.cache/aberrant-long, beside lab/longrun.py: the comparisons of one evening, each a list of settings and pictures of the
 same place. lab/night starts it. The guard and longrun.py's monitor watch it like the long run's parts: at a fault 3D and rays go off and it stops.
   night.py ini FILE SECTION.KEY=VALUE ...   puts values into a settings file; what isn't there is added
-  night.py act INSTANCE PART [ARG ...]      one part; it presses nothing but walking and looking, and in `forms` the one key it is given
+  night.py act INSTANCE PART [ARG ...]      one part; it presses nothing but walking and looking, in `forms` the one key it is given, in `fight` attacks and dodges
   night.py times                            how long the parts take, counted from the same lists (on any machine)
 """
 import json, os, sys, threading, time
@@ -211,8 +211,34 @@ def curtain():
         arm(name, kv, settle=8)
 
 
+def dump():
+    lr.put(ui_dump=2)
+    lr.nap(2)
+    lr.put(ui_dump=0)
+
+
+def watch():
+    """args: N pictures one after the other, nothing pressed."""
+    arm("now", {}, settle=0, pictures=int(args[0]))
+
+
+def fight():
+    """args: N. Each time a dodge and two hits, with a picture meanwhile; the page into the log at the start and at the end."""
+    def go():
+        dump()
+        for i in range(int(args[0])):
+            if lr.ended():
+                return
+            t = threading.Thread(target=lambda: [lr.together(*c) for c in ((lr.key("shift", 120), lr.key("asd"[i % 3], 450)), (lr.click(1),), (lr.click(1),))])
+            t.start()
+            lr.shot()
+            t.join()
+        dump()
+    arm("now", {}, settle=0, pictures=1, then=go)
+
+
 PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
-         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames}
+         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "watch": watch, "fight": fight}
 
 
 def act():
@@ -251,7 +277,7 @@ def times():
     lr.together = lambda *c: nap(each["key"])
     lr.conf = lambda k: values.get(k, "sbs" if k == "mode" else "")
     for part in PARTS:
-        now[0], args = 0.0, {"specks": ["900", "600"], "forms": ["sbs", "Return"], "hallway": ["walk"], "flames": ["11"]}.get(part, [])
+        now[0], args = 0.0, {"specks": ["900", "600"], "forms": ["sbs", "Return"], "hallway": ["walk"], "flames": ["11"], "watch": ["40"], "fight": ["40"]}.get(part, [])
         home.clear()
         act()
         print(f"{part:14} {now[0] / 60:4.1f} min")

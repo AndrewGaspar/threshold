@@ -608,10 +608,10 @@ Not covered: enemies' health bars and a fight, a jump, a travel door, the dialog
 
 Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G **held** for about two seconds.
 
-## The Hiss' flames, and a fight: the plan (one launch, about 15 minutes, waits for a go)
+## The Hiss' flames, and a fight: the plan (about 14 minutes, then about 11 for the fight; waits for a go)
 
-What for: feasibility.md, section 20. The build is `mod-57051d2` (0.4.1 with `debug.hiss_mask`), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the start: `lab/night put saves` (the build is there
-since 30 December, 11:08, dxgi.dll 02370204fec0; the saves' copies were cleaned away); after `down`, `lab/night restore`. The scripts passed `NIGHT=1 lab/rehearse` at 11:13. All stand-in cases pass with the build; 0.4.1's own DLL gives
+What for: feasibility.md, section 20. The build is `mod-57051d2` (0.4.1 with `debug.hiss_mask`), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the start: `lab/night put boss saves` (the build is there
+since 30 December, 11:08, dxgi.dll 02370204fec0; the saves' copies were cleaned away); after `down`, `lab/night restore`. The scripts passed `NIGHT=1 lab/rehearse` at 11:32. All stand-in cases pass with the build; 0.4.1's own DLL gives
 the same checks and the same log lines in all of them but the five that switch the new option on.
 
 | | | min |
@@ -620,7 +620,11 @@ the same checks and the same log lines in all of them but the five that switch t
 | into the Gap | G held for two seconds; walk to the red box until its lit panels fill a sixth of the picture; then nobody touches anything | 2 |
 | `lab/night flames 11` | the eight settings below, 15 pictures each. 11: the metres of the box when its offset is -26 and that of far things -40: 4 / (1 - offset / far) | 4 |
 | the box from far away | step back as far as it goes; `lab/night flames N` again with its offset there, only if the first one showed a gain | 0 or 4 |
-| fight | the other save, see below; only if there is one: load it, a bar's offset against its enemy's by `offsets.py`, bars in dynamic, 1 minute of fighting | 0 or 4 |
+| `lab/night down` | | 1 |
+| *two minutes or more with nothing running* | the pictures of the box looked at meanwhile | 2 |
+| `lab/night start boss` | an extra, only if the first launch had no fault. The save before a boss, the same build | 3 |
+| the way in | up to the picture, F; `lab/night watch 40` over whatever plays, nothing pressed | 2 |
+| `lab/night fight 40` | dodges and hits, a picture with each. **One try, five minutes at most**; if the character dies, that is the end of it | 3 |
 | `lab/night down` | | 1 |
 
 `lab/flames.py BOX game=.. moved=.. game2=.. moved2=.. shared=..` over the flames above the panels; `no-sep` with `no-sep-shared`, and `swapped`, each in a call of its own (their still parts are elsewhere).
@@ -634,7 +638,10 @@ the same checks and the same log lines in all of them but the five that switch t
 | right half stronger in `game`, left in `swapped` | it goes with the eye's place; still the right: with the second render, so it is ours, and `no-sep` shows it too |
 | the state has `hiss_draws` 0 with the option on | the graph's commands aren't as read: nothing was tested. `hiss_made` 0: the texture wasn't taken, the log says why |
 
-**A fight and an enemy's health bar: no save we have gets there.** Those tried (30 December) end in climbs and drops, with the only enemies flying beyond reach. What a save should be from: standing on firm
+**The fight.** Three things to see: 3D holds in a real fight; a cutscene on the way is whole in both halves, no seam, nothing uncomfortably near; the boss's bar, which is part of the HUD at the top of the screen (the user, 30 December), is whole and at the same place
+in both halves, offset 0 by `offsets.py`. It says nothing about bars over ordinary enemies unless some turn up.
+
+**Bars over ordinary enemies: no save we have gets there.** Those tried (30 December) end in climbs and drops, with the only enemies flying beyond reach. What a save should be from: standing on firm
 ground in the open or in a large room, two or more enemies on foot in sight or a few steps ahead that haven't noticed yet, no jump or climb in between, a pillar or car to stand behind, health full, no cutscene or conversation about to begin; saved by hand if the game lets one,
 else by leaving to the title right after the "saving" sign there.
 
