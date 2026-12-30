@@ -2,7 +2,8 @@
 # The comparisons that wait for the game, one command a part. LAB.md, "The evening's parts", has the plan, the order and the times.
 # Only after the coordinator's word, each `start`. Built on lab/longrun: the guard with its end time, the monitor (3D and rays off at a fault) and the
 # parts run on rayblaster; an Xid takes the game down there and leaves CARD-FAULT, and nothing here starts again after it. DRY=1 prints the lab commands.
-#   put                  before the slot, no game: builds, saves (lab copies) and scripts to rayblaster, checked there
+#   put [BUILD ...]      before the slot, no game: builds, saves (lab copies) and scripts to rayblaster, checked there; with names: those builds and the
+#                        scripts only. At most RATE MB a second (5), nice: others may be measuring there
 #   start new|old|hall   a launch: 0.3.1, 0.3.0, or 0.3.1 with the hallway; 3840x2160 HDR, path tracing, 3D on. Then into the world:
 #                        "Continue" is the save for it: no Load Game menu. 60 pictures a second at most but in the timing parts (0.3.0: all through)
 #   shot N, key K        a look before each key; `key` takes the next picture itself
@@ -18,25 +19,40 @@ export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/bui
 T=.cache/aberrant-long
 B=${BUILDS:-$HOME/.cache/threshold/scratch/aberrant} V=${SAVES:-$HOME/.cache/threshold/saves/control-resonant}
 #                 the frozen mod folder; the save; settings on top of "everything on"; minutes for the guard, menus included
-declare -A MODS=([new]=mod-cf1a6d4 [old]=mod-8dc7e0a [hall]=mod-hallway-25b51fc) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway)
+declare -A MODS=([new]=mod-e735509 [old]=mod-8dc7e0a [hall]=mod-hallway-25b51fc) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway)
 # The one of its slots that is wanted; else the last one written. `start` puts it where the game's "Continue" looks, in the lab copy.
 declare -A SLOT=([user-1229-sinkhole]=auto-4)
 declare -A HALF=([new]=0 [old]=1 [hall]=0) END_=([new]=35 [old]=15 [hall]=55)
 bad() { S "cd $T; cat BAD 2>/dev/null; exit 0"; }
+send() {  # COMMAND, there: $OUT/put.tar is its input, one slow stream; again from the start if the connection drops
+  [[ -z ${DRY:-} ]] || return 0
+  local rc n
+  for n in 1 2 3; do
+    python3 -I -c '
+import sys, time
+rate, t0, n = float(sys.argv[2]) * 1e6, time.time(), 0
+with open(sys.argv[1], "rb") as f:
+    while b := f.read(1 << 18):
+        sys.stdout.buffer.write(b); sys.stdout.buffer.flush(); n += len(b); time.sleep(max(0, t0 + n / rate - time.time()))' "$OUT/put.tar" "${RATE:-5}" | "${SSH[@]}" "$1"
+    rc=${PIPESTATUS[1]}; ((rc == 255)) || return $rc; reach || return 1
+  done; return 1
+}
 
 case ${1:-} in
 put)
-  for b in new old hall; do
+  only=("${@:2}")
+  for b in "${only[@]:-new old hall}"; do [[ $b == *' '* || -n ${MODS[$b]:-} ]] || exit 2; done
+  for b in ${only[@]:-new old hall}; do
     m=$B/${MODS[$b]}; (cd "$m" && sha256sum dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml) >"$OUT/$b.sha256" || exit 1
     tar -C "$m" -c dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml >"$OUT/put.tar"
-    S "mkdir -p $T/builds && rm -rf $T/builds/$b && mkdir $T/builds/$b && tar -x -C $T/builds/$b" <"$OUT/put.tar" && S "cd $T/builds/$b && sha256sum -c --quiet -" <"$OUT/$b.sha256" || exit 1
+    send "mkdir -p $T/builds && rm -rf $T/builds/$b && mkdir $T/builds/$b && nice tar -x -C $T/builds/$b" && S "cd $T/builds/$b && nice -n 19 sha256sum -c --quiet -" <"$OUT/$b.sha256" || exit 1
     echo "$b: $(cut -c1-12 "$OUT/$b.sha256" | head -1) there"
   done
   # Whole save folders have `remote`. One with some slots only goes on top of the whole one: nothing the game expects is missing then.
   w=$V/${SAVE[hall]}/remote; trap 'rm -f "$OUT/put.tar"' EXIT
-  for v in $(printf '%s\n' "${SAVE[@]}" | sort -u); do
-    tar -C "$w" -c . >"$OUT/put.tar" && S "umask 077; mkdir -p $T/saves && rm -rf $T/saves/$v && mkdir -p $T/saves/$v/remote && tar -x -C $T/saves/$v/remote" <"$OUT/put.tar" || exit 1
-    [[ $V/$v/remote == "$w" ]] || { tar -C "$V/$v" -c . >"$OUT/put.tar" && S "tar -x -C $T/saves/$v/remote" <"$OUT/put.tar" || exit 1; }
+  [[ ${#only[@]} != 0 ]] || for v in $(printf '%s\n' "${SAVE[@]}" | sort -u); do
+    tar -C "$w" -c . >"$OUT/put.tar" && send "umask 077; mkdir -p $T/saves && rm -rf $T/saves/$v && mkdir -p $T/saves/$v/remote && tar -x -C $T/saves/$v/remote" || exit 1
+    [[ $V/$v/remote == "$w" ]] || { tar -C "$V/$v" -c . >"$OUT/put.tar" && send "tar -x -C $T/saves/$v/remote" || exit 1; }
     have=$([[ -d $V/$v/remote ]] && cd "$V/$v/remote" || cd "$V/$v"; find . -type f -exec sha256sum {} + | sort)
     there=$(S "cd $T/saves/$v/remote && find . -type f -exec sha256sum {} + | sort") || exit 1
     [[ -n $have && -z $(comm -23 <(echo "$have") <(echo "$there")) ]] || { echo "$v isn't there as it is here"; exit 1; }
