@@ -533,6 +533,40 @@ switches of the passes, corrects what doesn't go together, and calls `0x3018de0`
 | `0x634` | Ray Reconstruction (u8); needs path tracing, transparent or direct light | |
 | `0x654` `0x65c` `0x664` | output, back buffer and render size | passed on to `0x3018de0` in this order |
 
+## 17. Markers and the reticle at their depth
+
+`src/markers.cpp`, `src/markers_logic.h` (the rules, tested alone in `test/markers_test.cpp`), stand-in case `markers`. [S] from the exe, the UI library and the
+game's own page; **not run in the game yet** (LAB.md, "Markers and the reticle").
+
+**How the game places them.** One function projects a world position for the HUD: `0x181eed0(out {x, y} 0..1, world, view, clamp)`, matrix at view `+0x1c8`. The result
+goes to the page as a property, and the page puts the element there with a transform. So the page has no depth, but the game had it a moment before. No list of icons:
+
+| On the page | Rule |
+|---|---|
+| points of interest and waypoints, interaction prompts, conversation markers, enemy health bars with their level, reach and execution prompts, ability targets, explosive and warning indicators, timed prompts, localized overlays, call to action, camera lock | placed through `0x181eed0`: the depth of that position |
+| the reticle (dot and ring) | placed by its own system (`0x1f59c00`), in the middle or a little off it: the depth of what lies there |
+| a marker held at the edge of the screen, for a place out of view | not where its place projects to: on the screen |
+| player status, pinned enemy bars, quest log, compass, abilities, messages, damage indicators, threat borders, menus, the map | on the screen |
+
+**Which draw is which.** The UI library (cohtml, Renoir) hands commands to `ui::UIRendererBackend`: `0x3530b70(self, command buffers, n, constants, m)`. A vertex (0x20 bytes) names a row in the
+vertex shader's constants, its element's transform, and one in the pixel shader's, its look. The mod works out where each transform puts its vertices. An element whose origin or middle lies on a projected position (0.0006 of
+the width) belongs to it; smaller things within 0.05 of the width are its parts (number, icon). What stays put while the place moves on isn't a part.
+
+**One picture per eye.** Each call runs twice, the second time into textures of our own (one for every texture the page draws into), with the transforms' x moved by half of the element's disparity and nothing
+else changed. When a marked element shares its constants with one that isn't, the commands are cut in two and the constants written again between them. The page's vertices are written into memory of the mod's first,
+because the game's upload memory is slow to read; the buffers are discarded with each map (type 3 at `+0x58`), so the whole copy at the unmap is right.
+The page is told to paint all of itself (byte `+0x97` of its packet, `cohtml+0x858c`): it redraws only where something changed, and doesn't know what we moved.
+The right eye's panels show the right eye's own backdrop, one pair late.
+
+**Depth.** Its own, 1 / distance. When at least 60 % (35 % once hidden) of the scene right around it, as the right eye saw it, is nearer by over 0.5 m and 5 %, it is hidden: `stereo.ui_hidden` says whether it goes in front of that (0.5 % nearer), fades
+at its own depth, or both. Surfaces nearer than 2 m (`stereo.ui_nearest`) are taken for the player. A new target gets its depth at once; the same one goes nearer at once, and farther only after 0.12 s, then with a time constant of
+0.12 s. A camera cut (2 m, 8 degrees or another zoom in one frame) forgets all. The reticle follows the line from the camera through the scene's depth to the first surface; the sky is far away.
+The scene's depth is the close-up limit's (72 rows, every fourth texel), copied on the GPU and read some pairs later without waiting.
+
+**It gives up** (log: `markers go back to the screen: ...`) when the page is drawn with more than one sample or in pieces that begin without a target. With another UI library it never starts.
+
+**Assumed, for the lab to check:** the projection and the page's transform agree within a texel; every marker is drawn with that vertex; clip rectangles don't cut moved markers; what painting the whole page twice costs at 3840x2160.
+
 ## Not established
 
 Whether 3D holds in cutscenes, combat, other levels and long play; any cost figure; the complete per-eye state; the camera-relative

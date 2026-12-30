@@ -11,7 +11,7 @@
 namespace th::stereo_common {
 namespace {
 
-constexpr int kSlots = 6, kMaxRows = 32;
+constexpr int kSlots = 6, kMaxRows = 96;
 struct Slot {
   ID3D12CommandAllocator* alloc = nullptr;
   ID3D12GraphicsCommandList* list = nullptr;

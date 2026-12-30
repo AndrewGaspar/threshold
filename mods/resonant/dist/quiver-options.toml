@@ -15,7 +15,7 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.ray_tracing", "stereo.half_width", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.ray_tracing", "stereo.half_width", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.ui_markers", "stereo.ui_reticle", "stereo.ui_hidden", "stereo.ui_fade", "stereo.swap_eyes"]
 
 [[page]]
 id = "development"
@@ -110,6 +110,43 @@ step = 0.5
 unit = "%"
 special = [{ value = 0, label = "Off" }]
 default = 3.0
+apply = "live"
+
+[option."stereo.ui_markers"]
+type = "bool"
+label = "Markers at their place"
+help = "Waypoints, interaction and jump markers, enemies' health bars and whatever else the game puts on a place in the world sit at that place's depth. The rest of the HUD stays on the screen."
+default = true
+apply = "live"
+
+[option."stereo.ui_reticle"]
+type = "bool"
+label = "Reticle at its target"
+help = "The reticle sits at the depth of what it points at, and never nearer than two metres. Aiming doesn't change."
+default = true
+apply = "live"
+
+[option."stereo.ui_hidden"]
+type = "enum"
+label = "Markers behind something"
+help = "What a marker does while something hides its place: it comes forward in front of that, or it stays at its own depth and gets fainter, or both."
+values = [
+  { value = "front", label = "In front of what hides them" },
+  { value = "fade", label = "Faded, at their own depth" },
+  { value = "fade_front", label = "Faded and in front" },
+]
+default = "front"
+apply = "live"
+
+[option."stereo.ui_fade"]
+type = "float"
+label = "Fade of hidden markers"
+help = "How much fainter a hidden marker gets, with one of the two faded choices above. 100 % = gone."
+min = 0
+max = 100
+step = 5
+unit = "%"
+default = 60.0
 apply = "live"
 
 [option."stereo.effects_once"]

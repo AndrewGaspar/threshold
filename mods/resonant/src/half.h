@@ -16,6 +16,8 @@ namespace aberrant {
 bool half_wanted();   // the switch
 bool half_install();  // between hook_batch_begin and hook_batch_end, once; false: full width stays
 bool half_ready();    // the hooks are in place
+bool half_ui_install();       // only the HUD's: its composite and its backdrop, for the markers (markers.h) too; may be called again
+void* half_right_backdrop();  // d3d texture: what the right eye saw in the last pair, as wide as the page; null: none
 
 // The renderer's thread. After the game's present, between two updates: from here on half (`want`) or full width.
 void half_settle(void* self, bool want);

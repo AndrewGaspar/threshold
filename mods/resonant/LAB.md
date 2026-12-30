@@ -506,6 +506,30 @@ fault is known to show there; then 0.3.1; then the Gap, for the fog in stage e a
 | live, one at a time: `stereo.effects_once` 0/1, `stereo.stage` e/f, the game's transparent and SSR quality one step down | no change | the switch that changes it names the pass |
 | half width 1, 0, 1 with the effect in view | the effect stops and starts again once, as at a change of resolution | stays gone: the restart |
 
+## Markers and the reticle (waits for a go)
+
+New in 0.3.1, never run in the game. Same launch as the effect graphs, 3840x2160 with HDR, half width on, path tracing as the person has it. Pictures: `quiver lab shot <instance> --hdr`, both halves.
+An element's depth is read off the two halves: `x left - x right` in widths of a half = `m00 * 0.0325 * (1/z - 1/4)`, less when the close-up limit is at work; compare it with the solid thing it marks, by the same measure.
+
+| step | right | wrong means |
+|---|---|---|
+| world, HUD as it is | trace `pair.markers`: `stopped` empty, `calls` and `paints` rising, `projected` above 0 when a marker shows; log: "markers and reticle at their depth available" | `stopped` names it: samples, or a call without a target |
+| `debug.ui_dump = 2` with a waypoint in view | the waypoint is a `marker` with a `place` at the same x, y and a likely distance; its number and icon are `part` with the same place; quest log, player status, abilities `flat` | `flat` for the waypoint: compare its origin with the places. No draws listed: the vertex isn't the one we know |
+| jump points (the reach ability), several in view, the choice moved from one to another | each at its ledge in both eyes, each once; the new one right in the first picture (`burst.py`) | depth slides in: matched to the old target |
+| interaction prompt, "investigation" sign, conversation marker | at the thing; or `flat` for one that turns out to be fixed on the page: note which | |
+| enemy with bar and level | bar, number and icon alike, and at the enemy; two enemies in line keep their own | |
+| reticle at a near wall, a far wall, the sky, past an edge; with the player's body close to the middle | the same x offset as the surface; far away for the sky; never on the player's back | on the back: raise `stereo.ui_nearest` |
+| a marker behind a wall, `stereo.ui_hidden` front, fade, fade_front; `ui_fade` 30, 100 | in front of the wall; faint at its own depth; both. The neighbours keep their brightness | |
+| dialog panel | the right half shows the right eye's scene, no seam, no copy from the other eye | the backdrop's exchange |
+| `stereo.ui_markers` and `ui_reticle` 0, 1; `mode` off, sbs; menu, map and "Forms" | back on the screen at once; 2D as without the mod; menus alike in both halves, reticle rule silent (`playing 0` in the dump) | |
+| frame time, standing still, 30 s each way (GPU lock): both on, both off | the price of the page painted whole and twice: say it in the README if it is over 0.5 ms | |
+
+Then, for the person's other reports:
+
+- **Sliced number in "Forms"**: open an item with "+N" with the mod in 2D, then without the mod, then in 3D (there the page is painted whole). Sliced without the mod: the game's own.
+- **Fog in the Gap**: stage e, then f, still and turning slowly; the glow's offset against the solid thing beside it. f becomes the default only if it is nearer to the solid thing's.
+- **Light on the curtain**: 2D and 3D, path tracing on and off. Ours only if 2D with path tracing doesn't have it.
+
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 
 A saved game, back to the menu, a new game, and its whole opening scene into play: 37489 pairs, `missed`, `undrawn` and `effects lost` 0.

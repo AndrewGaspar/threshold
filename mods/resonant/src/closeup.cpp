@@ -11,6 +11,7 @@
 #include "core/log.h"
 #include "core/present.h"
 #include "game.h"
+#include "markers.h"
 #include "stereo_common/comfort.h"
 #include "stereo_common/rows.h"
 
@@ -40,6 +41,8 @@ uintptr_t hk_cinematics(uint8_t* env, void* a, void* b, void* c) {
 bool cinematic() { return (g_cinematic & 3) && GetTickCount64() - g_cinematic_at < kSignalMs; }
 
 constexpr int kRows = 18, kStep = 32;   // 18 x 60 samples at 1920x1080
+constexpr int kFiner = 4, kFineStep = 4;  // for the markers: four times the rows, eight times the columns, every pair
+markers::Grid g_grid;
 constexpr double kNearFraction = 0.05;  // near over 5 % of the picture
 constexpr double kPollMs = 100;         // between readings; every pair while a new shot has none
 
@@ -103,10 +106,14 @@ double closeup_separation(const stereo_common::Options& o, const uint8_t* view, 
   f.cut = cut;
   f.cinematic = on && cinematic();
   g_limit.s.max_crossed = o.max_crossed / 100;
-  if (on) {
+  if (on || markers_reading()) {
     static std::vector<float> z;
     uint64_t tag = 0;
-    if (stereo_common::rows_result(z, kStep, &tag)) {
+    if (stereo_common::rows_result(g_grid.z, kFineStep, &tag)) {
+      g_grid.rows = kRows * kFiner, g_grid.cols = int(g_grid.z.size()) / g_grid.rows, g_grid.pair = tag;
+      z.clear();
+      for (int r = kFiner / 2; r < g_grid.rows; r += kFiner)
+        for (int c = 0; c < g_grid.cols; c += kStep / kFineStep) z.push_back(g_grid.at(r, c));
       g_limit.measured(tag, stereo_comfort::near_depth(z, kNearFraction));
       g_read++;
       g_lag = uint32_t(f.id - tag);
@@ -119,11 +126,14 @@ double closeup_separation(const stereo_common::Options& o, const uint8_t* view, 
     if (g_limit.waiting() || since >= kPollMs) g_want = f.id, since = 0;
     if (g_limit.snapped()) *step = true, g_steps++;
   }
+  if (markers_reading()) g_want = f.id;
   if (e < f.separation) g_limited++;
   g_near = g_limit.near_m(), g_mm = e * 1000, g_asked = g_limit.requested_disparity() * 100;
   g_cuts = uint32_t(g_limit.cuts());
   return e * 1000;
 }
+
+const markers::Grid& closeup_grid() { return g_grid; }
 
 void closeup_present(IDXGISwapChain* sc) {
   const uint64_t want = g_want;
@@ -131,7 +141,7 @@ void closeup_present(IDXGISwapChain* sc) {
   g_want = 0;
   const void* d = linear_depth();
   if (d && stereo_common::rows_request(kD3dTexture, d, global<uint32_t>(kRenderSize), global<uint32_t>(kRenderSize + 4),
-                        static_cast<ID3D12CommandQueue*>(present_queue(sc)), kRows, want))
+                        static_cast<ID3D12CommandQueue*>(present_queue(sc)), kRows * kFiner, want))
     return;
   g_miss_why = d ? stereo_common::rows_why() : "no linear depth";
   if (!g_missed++) TH_LOG("stereo: the close-up limit has no depth reading: %s", g_miss_why.load());

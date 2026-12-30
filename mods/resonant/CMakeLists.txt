@@ -5,6 +5,8 @@ northlight_mod(aberrant SOURCES ${TH_STEREO_SOURCES}
   src/pair.cpp
   src/fg.cpp
   src/half.cpp
+  src/markers.cpp
+  src/textures.cpp
   src/record.cpp
   src/flares.cpp
   src/effects.cpp
