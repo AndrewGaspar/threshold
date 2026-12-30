@@ -495,7 +495,8 @@ What always differs is taken from a pair in 64 before, and listed once. It has s
 ## Half width: the effect graphs (waits for a go)
 
 What failed in play: in one room a second, wider copy of the scene lay over the picture, with half width only. The cause is known from the code (raytracing.md, "Effect graphs"), not yet seen.
-Needs a save in such a room (a copy of the person's own, made while the game isn't running) or, for lack of one, any place with Hiss haze or distortion. `quiver lab shot <instance> --hdr` for each picture.
+The room is known and copies of the person's saves reach it, one from just before and one from just after (kept outside the repo; lab copies only). Order: the room with 0.3.0 first, so that the
+fault is known to show there; then 0.3.1; then the Gap, for the fog in stage e against f. The fault may show in the Gap too. `quiver lab shot <instance> --hdr` for each picture.
 
 | step | right | wrong means |
 |---|---|---|
