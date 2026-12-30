@@ -623,10 +623,10 @@ line, no stop, no hang. Pictures looked at one by one; numbers from `offsets.py`
 | the sinkhole room, half width off, on, off, at two places | whole, 30 pictures each. 0.3.0 wasn't seen failing there, so this is no proof | by eye |
 | **the infinite hallway**, `feedback` 0, 1, 2 | ceiling lamp of copies 1, 2, 3 in texels of 3840: 0: +19.5, -9.6, +4.2; 1: -18, -8.5, -4.2; **2: -35 to -38, -37, -39: every copy as deep as the opening.** Expected +20, -10, +5; -20, -10, -5; -40, -40, -40 | measured; the few with a likeness under 0.8 are weak |
 | the same: eyes swapped, separation 0, half width, no path tracing | +43, +38; 0.0 everywhere; -37 for copy 1; copies seen, numbers unusable (a moving thing in front) | measured |
-| the same: turning by steps, walking to the opening | the copies stay at one depth, both eyes alike; slight ripples in the frames' upper edges, in both eyes. Not seen in motion | by eye, 11 pictures |
+| the same: turning by steps, walking to the opening | the copies stay at one depth, both eyes alike; slight ripples in the frames' upper edges, in both eyes. Not seen in motion | by eye, 4 pictures |
 | its cost, GPU lock, 3 rounds of 12 s | 24.95, 25.00, 25.20 ms at 0, 1, 2: **0.25 ms**; 18 textures, 197 MB, 102 at half width | measured |
 | the Gap, stage e and f twice, 2D | whole, e and f alike, dots at their depth | by eye |
-| "Forms", the same item (+3) as in the report | **not reproduced:** the number whole in 12 pictures in 3D and 12 in 2D, the first 1.4 s after the key; what comes before that wasn't seen | by eye |
+| "Forms", the same item (+3) as in the report | **not reproduced:** the number whole in 7 pictures in 3D and 12 in 2D, the first 1.4 s after the key; what comes before that wasn't seen | by eye |
 | not covered | waypoint with the fade modes, health bars, jump points, a marker behind a wall, dialog panel, the curtain, the hallway with no rays at all | |
 
 **Black specks on the jacket: ours, and narrowed down.** Seen in two rooms, 0.3.1 and the hallway build. Black are pieces of the figure and the letters, which are geometry of their own on the cloth.
