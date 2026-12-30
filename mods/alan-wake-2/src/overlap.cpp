@@ -32,6 +32,7 @@
 #include "framegen.h"
 #include "pair.h"
 #include "picture_engine.h"
+#include "profile.h"
 #include "refusal.h"
 #include "tape.h"
 #include "stereo_common/calltrace.h"
@@ -226,6 +227,7 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
   const bool log = logged < 3;
   int call = 0;
   bool slow = false;
+  ProfPart both(Part::pair);
   if (log) TH_LOG("stereo: pair %d, stage %c", ++logged, stage);
   const bool both_effects = stage >= 'f';
   const Effects effects(both_effects ? field<uint8_t*>(global_at<uint8_t>(rva::kEffectEngine), 0) : nullptr);
@@ -236,7 +238,10 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
     if (log) TH_LOG("stereo:   call %d, %s eye", call + 1, eye < 0 ? "left" : "right");
     ULONGLONG t = GetTickCount64();
     trace_enter('W');
-    o_world(ri, const_cast<void*>(v), light, capture);
+    {
+      ProfPart part(call ? Part::second : Part::first);
+      o_world(ri, const_cast<void*>(v), light, capture);
+    }
     trace_leave('W');
     uint32_t ms = uint32_t(GetTickCount64() - t);
     if (ms > g_longest[call]) g_longest[call] = ms;
@@ -258,6 +263,7 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
 // ---- hooks
 
 uint64_t frame_hook(void* ri, void* params, void* view, void* captures) {
+  ProfPart part(Part::frame);
   decide_pack(ri);
   if (!trace_active()) return o_frame(ri, params, view, captures);
   uint32_t temporal = global<uint32_t>(rva::kTemporalFrame);
@@ -289,6 +295,7 @@ uint64_t world_hook(void* ri, void* view, void* light, void* capture) {
   if (view) trace_view(view, kView);  // the game's own, before any move
   // The world render returns nothing its caller uses.
   if (view && o.mode == Mode::sbs && render_pair(ri, view, light, capture, o)) return 0;
+  ProfPart part(Part::mono);
   flares_call(0);
   if (field<void*>(ri, kRiMainView) && build().known) g_pair.single(pair_engine(ri));
   if (!view || !eye) {
@@ -310,6 +317,7 @@ uint64_t world_hook(void* ri, void* view, void* light, void* capture) {
 }
 
 uint64_t hud_hook(void* ri) {
+  ProfPart part(Part::hud);
   trace_enter('H');
   if (g_pack) picture_ui_also(g_picture.other(picture_engine(ri, g_layout)));
   uint64_t r = o_hud(ri);
@@ -328,6 +336,7 @@ void announce(bool packed) {
 }
 
 uint64_t end_hook(void* ri) {
+  ProfPart part(Part::end);
   trace_enter('E');
   bool packed = false;
   if (g_pack && (g_on || g_wide)) {
@@ -347,6 +356,7 @@ uint64_t end_hook(void* ri) {
 }
 
 uint64_t present_hook(void* obj) {
+  ProfPart part(Part::present);
   if (!trace_active()) return o_present(obj);
   void* impl = obj ? field<void*>(obj, 0) : nullptr;
   void* sc = impl ? field<void*>(impl, 8) : nullptr;

@@ -267,3 +267,26 @@ Since 0.1.2 the refusal is `src/refusal.cpp`, the log line has every value it re
 - **hsbs**: no 3D while either is on; the game's own full picture, no window tag. Read from the settings, so from the first frame (up to 2429920: DLSS's only, a frame late).
 - **sbs**: the back buffer is twice as wide for the whole run, so frame generation has no picture it could use. `src/framegen.cpp` hooks 0x22368e0 and passes a copy of the settings with both at 0: at launch and when it is switched on later. One log line. The game's menu may go on showing it as on. Without the hook, sbs falls back to hsbs.
 - Not covered: what a driver adds after present (NVIDIA Smooth Motion). Where DLSS-G isn't available the game puts FSR's swapchain around the real one even with frame generation off (0x204bd30); whether that one takes a wider buffer is unknown. With DLSS-G available it doesn't.
+
+## Frame generation for both eyes: can Aberrant's way be used?
+
+2026-12-30. Nothing written or run for this game. Aberrant's (`mods/resonant/src/fg.cpp` on `wip/aberrant-fg-pt`, 345 lines) works in CONTROL Resonant: the game's own DLSS frame generation, one Streamline viewport per eye, each owning half of the back buffer.
+
+**Yes; the game's side is built the same way** [static, import table and disassembly of the exe]:
+
+| Aberrant needs | Here |
+|---|---|
+| A Streamline whose DLSS-G takes several viewports in one back buffer | 2.7.0 instead of 2.12. The shipped `sl.dlss_g.dll` names `evaluateNgxOnAllViewports`, `collectInputsForViewports`, `ViewportData` and `DLSSG.BackbufferSubrect...` [strings]. NVIDIA's guide for 2.7.30 describes both: several viewports into one back buffer, and tag type 53 with only a rectangle. That 2.7.0 really does it for two halves is an inference until it has run |
+| A viewport per eye | The pair does that already (`kSlViewport`, 1 and 2) |
+| The function that sets the options at the present, and the two pointers it calls through | 0x2062590; state 0x3bb31b8, options 0x3bb31d0 (null until its first call); viewport handle 0x377f230 |
+| The import that tags pictures | `slSetTag` (0x2615308): viewport, tags, count, command list. The older call: no frame token, and the tag structures of 2.7 |
+| The game's copies for it, to be held once per eye | At least 0x377f2e0, 0x377f2e8 (depth), 0x377f2f0 (motion), 0x377f2f8, 0x377f300. Which of them are for frame generation, who makes and frees them: to be read |
+| The place after the game's own tags, once per render | In or below 0x22642b0; around 0x2061950 to 0x2062480. To be read |
+
+**Different here**: the older options and state structures (no dynamic mode; the DLL is DLSS-G 310.1, so up to 4x on an RTX 50 [inference]); the user's Quiver setting asks for "dynamic" through the driver's profile, untested with 2.7.0, so begin with a fixed 2x;
+the game frees its pictures after three presents without generation (0x2062764), which has to be done for viewport 2 as well; FSR's frame generation stays refused; `sbs` keeps frame generation off as now.
+Closeup, fades, menus and video: an update without a pair must have it off for both, as in Aberrant (0x377f290, the frame tagged last, against 0x377f268 already does that for the game's one viewport).
+
+**What to expect**: the processor sets the real rate (about 47 pairs a second in the slow place, provisional), and the card is little more than half busy there. 2x would show close to twice that, if the present thread's extra work doesn't fall on the same thread. It makes motion smoother, not the answer to the hand quicker.
+
+**Order**: read the open places; port with the stand-in tests (`fg` case); one lab run at a fixed 2x with Aberrant's picture checks (`lab/pictures_fg.py`: own eye in each half, both halves generated), then 4x, load, menu, cutscene, 3D off and on.

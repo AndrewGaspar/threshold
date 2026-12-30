@@ -24,6 +24,7 @@
 #include "engine.h"
 #include "framegen.h"
 #include "picture_engine.h"
+#include "profile.h"
 #include "tape.h"
 
 using namespace overlap;
@@ -278,6 +279,24 @@ int main() {
   CHECK(both());
   with(r18);
   CHECK(both() && said.empty());
+
+  // The lab's profiler gets every part from the hooks: with 3D both eyes, without it one world.
+  for (const char* mode : {"sbs", "off"}) {
+    config("stereo.mode", mode), updates(2);
+    CHECK(prof_start(1, L"parts.txt"));
+    int n = 0;
+    while (prof_status() == "busy") updates(1), Sleep(1), n++;
+    CHECK(prof_status().rfind("ok: ", 0) == 0 && n > 50 && !g_prof_on);
+    char text[8192]{};
+    if (FILE* f = fopen("parts.txt", "r")) {
+      CHECK(fread(text, 1, sizeof text - 1, f));
+      fclose(f);
+    }
+    const bool sbs = *mode == 's';
+    for (const char* part : {"\n1st eye ", "\n2nd eye ", "\nbetween "}) CHECK(!strstr(text, part) != sbs);
+    for (const char* part : {"\nframe ", "\nHUD ", "\nend ", "\npresent ", "\noutside "}) CHECK(strstr(text, part));
+    CHECK(!strstr(text, "\n2D world ") == sbs);
+  }
 
   printf(fails ? "%d checks FAILED\n" : "PASSED\n", fails);
   if (fails) printf("%s", said.c_str());

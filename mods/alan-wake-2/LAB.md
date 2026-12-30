@@ -588,20 +588,35 @@ For the next time: the pause menu's Load list has Chapter Select (hold space; on
 
 47cd913 (0.1.8), Proton and settings as in r5, but 1920x1080 at 240 Hz, no vertical sync, no frame limit, vkd3d's messages off. Start of chapter "Return 7", nobody moved. `quiver lab bench`, 2D, 3D, 3D with our trace on in turn, 3 rounds of 20 s. Quiver r2840 on rayblaster; `QUIVER_REPLAY_CAPTURE_SOCKET` was not in the game's environment, so no 3D replay was recorded. No Xid or NVRM line.
 
-| Undisturbed rounds | fps | slowest 1 % | ms (median) | ms p99 |
+| Rounds without the film job | fps | slowest 1 % | ms (median) | ms p99 |
 |---|---|---|---|---|
 | 2D (rounds 1 to 3) | 82.5 to 82.8 | 67 to 68 | 12.0 to 12.1 | 14.2 to 14.5 |
 | 3D, f (round 1) | 46.8 | 37.6 | 21.2 | 25.6 |
 | 3D with the trace (round 1) | 46.8 | 39.8 | 21.3 | 24.5 |
 
-- **3D is the cause of the missing 60**: about 9.3 ms more a frame, 57 % of the 2D rate. Only round 1 of 3D is undisturbed, but our log shows the same 46 to 48 updates a second without the bench for 70 s in one go and after two more switches between 2D (82 to 83) and 3D. The trace costs nothing measurable.
+- **3D is the cause of the missing 60**: about 9.3 ms more a frame, 57 % of the 2D rate. Only round 1 of 3D is free of the film job, but our log shows the same 46 to 48 updates a second without the bench for 70 s in one go and after two more switches between 2D (82 to 83) and 3D. The trace costs nothing measurable.
 - **The processor is the limit, not the card** [measured, `perf threads`]: one thread of the game is at 97 % in 2D and in 3D, the card at 48 % and 55 to 60 %. That it is the thread that renders the world, which does it twice in 3D, is an inference. Some 30 workers take 22 to 31 % each, three quarters of it in the kernel, with about 1200 waits a second each.
 - **The other 3D rounds are void** (`perf report` says so): 30.3 and 41.5 fps, with the trace 25.4 and 19.8. In exactly those stretches another session's video analysis ran on rayblaster (four, then five processes at idle priority; 12:13:50-12:14:34 and 12:15:23-12:15:57, 3 min 50 s of processor time each [system journal]). 3D fell to 25 and 16 to 21 updates a second, the card's power from 254 to about 130-170 W. No 2D round fell into them, so how much they cost 2D isn't known. The GPU lock doesn't keep the processor free.
-- **This morning**: the 28 to 49 a second in the load before (10:54:45-10:55:05) fall into such a job as well (10:54:24-10:55:14). The 42 in the chapter itself don't; what separates them from today's 47 (vertical sync and the limit of 60, vkd3d's messages, the rest of the machine's load) isn't measured.
+- **All timings from 12:06 to 12:18 are provisional, 82 and 47 included.** Another session (Quiver's) worked on rayblaster; its own list against our rounds (window ends = the sample files' times, each 20 s long):
+
+  | Round | 2D | 3D | 3D with the trace |
+  |---|---|---|---|
+  | 1 | 12:12:01-12:12:21, **single processes** (stills, one at a time, 12:10:50-12:13:00) | 12:12:27-12:12:47, **single processes** | 12:12:54-12:13:14, single processes for its first 6 s |
+  | 2 | 12:13:21-12:13:41, nothing on the list | 12:13:47-12:14:07, **film job** (4 to 5 processes) from 12:13:50 | 12:14:14-12:14:34, **film job** |
+  | 3 | 12:14:41-12:15:01, **single processes** (12:14:40-12:15:00) | 12:15:08-12:15:28, **film job** from 12:15:23, nothing before | 12:15:35-12:15:55, **film job** |
+
+  So the round 1 called undisturbed above isn't. `perf threads` (12:16:11-12:16:50) had single stills (12:16:15-12:17:45). The 70 s of log (12:17:28-12:18:38) had them for the first 17 s; 46 to 48 updates a second before and after 12:17:45 alike. The two switches between 2D (82 to 83) and 3D (46 to 48) at 12:19:00-12:20:10 lie outside everything on the list, but come from our log, not from the bench. The baseline is to be measured again, three clean rounds each, before the cache test.
+- **This morning**: the 28 to 49 a second in the load before (10:54:45-10:55:05) fall into such a job as well (10:54:24-10:55:14). The 42 in the chapter itself (10:56:47-10:59:20) don't fall into anything on its list; what separates them from today's 47 (vertical sync and the limit of 60, vkd3d's messages, the rest of the machine's load) isn't measured.
 
 ## The next launches, planned 2026-12-29 [not run]
 
-**Added 2026-12-30, in this order:** (1) The slow chapter start again, with the game kept to the 16 threads of the 7950X3D's half with the 96 MB cache, against all 32, nothing else running: costs no code, and one thread is the limit. (2) Timers inside our world hook: what the second render's 9 ms consist of, and which of it (visibility, lists) is the same for both eyes. (3) The fade with 7a98827, still not run.
+**Next slot, 2026-12-30, on the coordinator's word, nothing else running on rayblaster:**
+
+1. New build with the profiler, slow chapter start, 1080p at 240 Hz, no limit: `THIRD=none perf run 3` (three clean rounds of 2D and 3D, the baseline), `perf cache 3` (all 32 logical processors against the 16 with the large cache, live, in turn), `perf profile 10` (last: it slows the game a little).
+2. If the large cache helps: a second launch with `env.PROTON_CPU_TOPOLOGY=16:0,1,2,3,4,5,6,7,16,17,18,19,20,21,22,23`, `THIRD=none perf run 3`. The game then makes its workers for 16 processors, which is what a user could set per game.
+3. The fade with 7a98827, 1080p60, `VKD3D_CONFIG=fault`, `VKD3D_DEBUG=err`.
+
+rayblaster's processor, read 2026-12-30: 7950X3D, 96 MB for logical processors 0-7 and 16-23, 32 MB for 8-15 and 24-31. The driver's mode is "frequency" (`amd_x3d_mode`), and the kernel ranks the cores without the large cache higher (216 against 201): a busy thread is put there first [inference; `perf` now records where it runs]. Nothing pins the game for the person's own starts: no such setting in Quiver's plan for the profile, none for this game in Proton's script.
 
 **First check in the world, in every launch with 3D: `slot on3d`** (3D on, pairs rise, both eyes drawn, and the halves show two views; only once the world is drawn, and it never stops the game), then `slot depths`.
 `effects_once` is off by default since 0.1.3: in Aberrant, where the filter comes from, both halves showed the same view with it, while every counter looked right.
