@@ -112,7 +112,7 @@ pre)
 make)
   person_plays && exit 1
   rm -f "$OUT/ABORT" "$OUT/stalls" "$OUT/same"
-  have=$(DRY= L list) || exit 1; grep -qw "$I" <<<"$have" ||
+  have=$(DRY= L list) || exit 1; grep -q "^$I " <<<"$have" ||
     L create steam:3669870 --name $I --display 1920x1080@60 --exe CONTROLResonant.exe --proton "$PROTON" || exit 1
   L edit $I net=quiver-only "proton=$PROTON" "mod_dir=$MOD" log_file=run:aberrant.log \
     'reload_pattern=config (loaded|reloaded)' 'dll.dxgi=n,b' env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= || exit 1

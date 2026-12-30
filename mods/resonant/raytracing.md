@@ -155,7 +155,10 @@ corridor; how much isn't known.
   bars would be far too large. They read a number of ours instead, twice the width while it is halved. Done the first time it is switched on.
 - **Not solved, to look at:** pixels are twice as wide as high on the screen, so blurs of a fixed size in pixels (bloom, depth of field, motion blur) may look
   stretched sideways, and so may film grain. Memory while both sizes exist is unknown.
-- **With frame generation per eye** the picture without HUD becomes as wide as its half of the back buffer, which is what Streamline asks for (feasibility.md section 15). Not run either.
+- **With frame generation per eye** the picture without HUD becomes as wide as its half of the back buffer, which is what Streamline asks for (feasibility.md section 15). A switch of the width while pictures are generated
+  needs nothing from us [S]: the game compares each of its picture copies with the size wanted, in each render, and makes it anew (`0x1d9e340`, `0x1d9e580`),
+  and the sets change places around the second render, so each eye's is remade in its own. Path tracing and Ray Reconstruction go through the same place that hands over depth and motion
+  (`0x3033530`). Not run either.
 
 If the reference (6) is too slow, in order of risk:
 
