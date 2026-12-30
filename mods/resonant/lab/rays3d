@@ -3,6 +3,7 @@
 # Only after the coordinator's word, each time. The guard runs on rayblaster and ends the game at the first Xid or NVRM line; a card fault leaves
 # CARD-FAULT there, and nothing here launches again until a person or the coordinator has dealt with it.
 #   clear          read-only: nobody plays, no lab instance up, nobody holds the card, no card fault on record, memory free
+#                  (lab/fg-pt launch calls it too, with INSTANCE=aberrant: keep its name and exit code)
 #   launch         the game at 3840x2160 HDR with the person's path tracing settings, 3D OFF; then into the world, a look before each key
 #   half           gate: half width per eye, no rays. A failure is noted and the rest runs at full width
 #   refl           gate: reflections only (a minute)             loaded refl   after a level load with it on
@@ -146,5 +147,5 @@ skip) need "${2:?step}"; note "SKIPPED $2: ${3:?why}"; echo "$2" >>"$OUT/clean" 
 flat) ready; off ;;
 state) state; memory ;;
 shot | key | down) exec "$me/session" "$@" ;;
-*) sed -n 2,22p "$0"; exit 2 ;;
+*) sed -n 2,23p "$0"; exit 2 ;;
 esac
