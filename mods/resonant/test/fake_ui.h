@@ -72,16 +72,14 @@ struct UiWrite {
 static void t_execute(uint8_t* self, const UiCommands* buffers, uint32_t n, const UiWrite* writes, uint32_t m) {
   ui_executes++;
   for (uint32_t i = 0; i < m; i++) ui_constants[writes[i].id].assign((const uint8_t*)writes[i].data, (const uint8_t*)writes[i].data + writes[i].bytes);
-  int vs = -1, ps = -1;
-  // Only the target outlives a call here: what else is bound has to come with it, or with the segment before.
-  static int kept_vs, kept_ps;
-  vs = kept_vs, ps = kept_ps;
+  // A write goes to new memory: what is bound keeps what was in it then. Bindings outlive a call.
+  static std::vector<uint8_t> vs, ps;
   for (uint32_t b = 0; b < n; b++)
     for (uint32_t i = 0; i < buffers[b].count; i++) {
       const auto* p = reinterpret_cast<const uint32_t*>(buffers[b].data + buffers[b].list[i][1]);
       switch (buffers[b].list[i][0]) {
-        case 1: vs = int(p[2]); break;
-        case 2: ps = int(p[2]); break;
+        case 1: vs = ui_constants[int(p[2])]; break;
+        case 2: ps = ui_constants[int(p[2])]; break;
         case 8: {
           const void* depth = nullptr;
           uint8_t view;
@@ -102,8 +100,8 @@ static void t_execute(uint8_t* self, const UiCommands* buffers, uint32_t n, cons
               memcpy(pos, v, 12), memcpy(uv, v + 16, 16);
               const uint32_t row = (v[13] & 15u) << 8 | v[12], look = uint32_t(v[14]) << 4 | v[13] >> 4;
               float r[4][4], l[4];
-              if (ui_constants[vs].size() < (row + 4) * 16 || ui_constants[ps].size() < (look + 2) * 16) { ui_bad++; continue; }
-              memcpy(r, &ui_constants[vs][row * 16], 64), memcpy(l, &ui_constants[ps][(look + 1) * 16], 16);
+              if (vs.size() < (row + 4) * 16 || ps.size() < (look + 2) * 16) { ui_bad++; continue; }
+              memcpy(r, &vs[row * 16], 64), memcpy(l, &ps[(look + 1) * 16], 16);
               auto at_row = [&](int q) { return pos[0] * r[q][0] + pos[1] * r[q][1] + r[q][3]; };
               const double x = at_row(0) / at_row(3);
               lo = std::min(lo, x), hi = std::max(hi, x), y += at_row(1) / at_row(3) / 6;
@@ -116,7 +114,6 @@ static void t_execute(uint8_t* self, const UiCommands* buffers, uint32_t n, cons
         default: break;
       }
     }
-  kept_vs = vs, kept_ps = ps;
 }
 
 // One paint of the page's view, in the order the library does it. `shared` constants: row 0 is the plain transform.

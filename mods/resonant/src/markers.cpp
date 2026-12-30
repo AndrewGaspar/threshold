@@ -276,6 +276,7 @@ struct Key {
 };
 struct Segment {  // commands that run with the same constants
   uint32_t buffer = 0, first = 0;
+  int vs = -1, ps = -1;  // bound there: a write puts them in new memory, so they are bound again after it
   std::map<Key, Change> changes;
 };
 struct Part {  // the vertices of a draw with one transform
@@ -357,7 +358,8 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
       const uint32_t kind = buffers[b].list[i][0];
       switch (kind) {
         case kVsConstants: case kPsConstants:
-          if (u(0) == 0 && u(1) && int(u(2)) != -1) (kind == kVsConstants ? vs : ps) = int(u(2));
+          for (uint32_t k = 0; k < u(1); k++)  // as the backend does it: there is one place for each, whatever the first number says
+            if (int(u(2 + k)) != -1) (kind == kVsConstants ? vs : ps) = int(u(2 + k));
           break;
         case kVertexBuffer: vb = int(u(0)); break;
         case kVertexBuffers: if (u(0) == 0 && u(1)) vb = int(u(2)); break;
@@ -421,7 +423,7 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
               auto& now = plan->segments.back().changes;
               auto [it, added] = now.emplace(key, change);
               if (added || it->second == change) return;
-              Segment next{b, i, now};
+              Segment next{b, i, vs, ps, now};
               next.changes[key] = change;
               plan->segments.push_back(std::move(next));
               g_stats.segments++;
@@ -494,6 +496,8 @@ void run_for(void* self, const Commands* buffers, uint32_t n, const Constants* w
     // From this segment's first command to the next one's.
     const uint32_t end = s + 1 < plan.segments.size() ? plan.segments[s + 1].buffer : n - 1;
     std::vector<Commands> part;
+    const uint32_t bind[6] = {0, 1, uint32_t(seg.vs), 0, 1, uint32_t(seg.ps)}, again[2][2] = {{kVsConstants, 0}, {kPsConstants, 12}};
+    if (s) part.push_back({again, reinterpret_cast<const uint8_t*>(bind), 2, 0});
     for (uint32_t b = seg.buffer; b <= end && b < n; b++) {
       Commands c = buffers[b];
       const uint32_t first = b == seg.buffer ? seg.first : 0;
