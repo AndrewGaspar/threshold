@@ -597,7 +597,7 @@ Instance `aberrant` on rayblaster, the frozen package (dxgi.dll c32ef8425762), 3
 | Marker behind a wall | One of the "eye" markers: the game takes it away itself once a wall covers it. The modes with a wall in front: not seen. |
 | Jump point | The ring stands at its ledge: -32.2 to -34.5, the ledge's edge -33.7 to -35.9, whole in both eyes. Out of reach, so not the state in reach and no jump. |
 | The Gap, half width off and on, `feedback` 2 and 0, still and turning | Whole and the same in both eyes in all four. With 2 faint echoes of the bright windows in the haze, with 0 none. Dark strips in the red haze are shadows of the box's posts, not a split of the picture. |
-| Hiss flames on the red box in the Gap | **Open:** where they flicker they differ in shape and strength between the eyes, mostly stronger in the right one, with `feedback` 2 and 0 alike. Not looked into: the game's own per-view noise, or ours. |
+| Hiss flames on the red box in the Gap | **Open:** where they flicker they differ in shape and strength between the eyes, stronger in the right one in all six still pictures. Whether `feedback` 2 and 0 differ here can't be said from three pictures each (first noted as "alike"). Cause: feasibility.md, section 20; plan below. |
 | Dodge in the Gap at half width, `feedback` 2 and 0 | Whole, no difference seen. Not a dodge in a fight. |
 | Panel over the scene (a tutorial box, not the dialog panel) | Even over its whole width at full width, at half width and in dynamic: no split in the middle. |
 | Cutscene into and out of the Gap; the way in also in dynamic at half width | Whole in both eyes. |
@@ -607,6 +607,34 @@ Instance `aberrant` on rayblaster, the frozen package (dxgi.dll c32ef8425762), 3
 Not covered: enemies' health bars and a fight, a jump, a travel door, the dialog panel itself.
 
 Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G **held** for about two seconds.
+
+## The Hiss' flames, and a fight: the plan (one launch, about 15 minutes, waits for a go)
+
+What for: feasibility.md, section 20. The build is `mod-57051d2` (0.4.1 with `debug.hiss_mask`), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the slot: `lab/night put hiss`.
+
+| | | min |
+|---|---|---|
+| `lab/night start hiss` | Continue, a look before each key | 3 |
+| into the Gap | G held for two seconds; walk to the red box until its lit panels fill a sixth of the picture; then nobody touches anything | 2 |
+| `lab/night flames 11` | the eight settings below, 15 pictures each. 11: the metres of the box when its offset is -26 and that of far things -40: 4 / (1 - offset / far) | 4 |
+| the box from far away | step back as far as it goes; `lab/night flames N` again with its offset there, only if the first one showed a gain | 0 or 4 |
+| fight | the other save, see below; only if there is one: load it, a bar's offset against its enemy's by `offsets.py`, bars in dynamic, 1 minute of fighting | 0 or 4 |
+| `lab/night down` | | 1 |
+
+`lab/flames.py BOX game=.. moved=.. game2=.. moved2=.. shared=..` over the flames above the panels; `no-sep` with `no-sep-shared`, and `swapped`, each in a call of its own (their still parts are elsewhere).
+
+| Outcome | Means |
+|---|---|
+| `no-sep` alike over 0.9 | nothing advances once per view; all of the difference comes from the two eyes' places |
+| `no-sep` clearly lower | something does, or ray noise is enough to part them. `no-sep-shared` tells the two apart: near 1 there means that the input is the same and two fluids part by themselves |
+| `moved` and `moved2` above `game` and `game2` | the pattern is it: on by default at a distance worth choosing, after a look by the user |
+| no gain, `no-sep` over 0.9 | the fluids part by the parallax alone: only one fluid for both eyes helps |
+| right half stronger in `game`, left in `swapped` | it goes with the eye's place; still the right: with the second render, so it is ours, and `no-sep` shows it too |
+| the state has `hiss_draws` 0 with the option on | the graph's commands aren't as read: nothing was tested. `hiss_made` 0: the texture wasn't taken, the log says why |
+
+**A fight and an enemy's health bar: no save we have gets there.** Those tried (30 December) end in climbs and drops, with the only enemies flying beyond reach. What a save should be from: standing on firm
+ground in the open or in a large room, two or more enemies on foot in sight or a few steps ahead that haven't noticed yet, no jump or climb in between, a pillar or car to stand behind, health full, no cutscene or conversation about to begin; saved by hand if the game lets one,
+else by leaving to the title right after the "saving" sign there.
 
 ## The last launches of 2026-12-30: long run, start with frame generation on, half width at the case
 

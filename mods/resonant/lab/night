@@ -4,12 +4,12 @@
 # parts run on rayblaster; an Xid takes the game down there and leaves CARD-FAULT, and nothing here starts again after it. DRY=1 prints the lab commands.
 #   put [BUILD ...]      before the slot, no game: builds, saves (lab copies) and scripts to rayblaster, checked there; with names: those builds and the
 #                        scripts only. At most RATE MB a second (5), nice: others may be measuring there
-#   start new|old|hall   a launch: 0.3.2, 0.3.0, or 0.3.2 with the save in the endless hallway; 3840x2160 HDR, path tracing, 3D on. Then into the world:
+#   start new|old|hall|hiss   a launch: 0.3.2, 0.3.0, 0.3.2 with the save in the endless hallway, or the build with debug.hiss_mask; 3840x2160 HDR, path tracing, 3D on. Then into the world:
 #                        "Continue" is the save for it: no Load Game menu. 60 pictures a second at most but in the timing parts (0.3.0: all through)
 #   save new|old|hall    only that save put in place, no launch: for lab/longrun, which starts with what is there (instance down)
 #   shot N, key K        a look before each key; `key` takes the next picture itself
 #   PART [ARGS]          one part, its pictures and numbers fetched to build/lab/night/PART-TIME, and a verdict on the numbers:
-#                          basics look sinkhole sinkhole-more hallway [walk] hallway-motion hallway-costs costs specks Y H gaps forms MODE KEY gap curtain
+#                          basics look sinkhole sinkhole-more hallway [walk] hallway-motion hallway-costs costs specks Y H gaps forms MODE KEY gap curtain flames METRES
 #   flat, down           3D and rays off, now; the end, with the kernel's lines
 #   restore              the instance's own saves back (instance down)
 #   times                how long each part takes
@@ -20,10 +20,10 @@ export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/bui
 T=.cache/aberrant-long
 B=${BUILDS:-$HOME/.cache/threshold/scratch/aberrant} V=${SAVES:-$HOME/.cache/threshold/saves/control-resonant}
 #                 the frozen mod folder; the save; settings on top of "everything on"; minutes for the guard, menus included
-declare -A MODS=([new]=mod-3026cf2 [old]=mod-8dc7e0a [hall]=mod-3026cf2) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway)
+declare -A MODS=([new]=mod-3026cf2 [old]=mod-8dc7e0a [hall]=mod-3026cf2 [hiss]=mod-57051d2) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway [hiss]=user-1229-sinkhole)
 # The one of its slots that is wanted; else the last one written. `start` puts it where the game's "Continue" looks, in the lab copy.
 declare -A SLOT=([user-1229-sinkhole]=auto-4)
-declare -A HALF=([new]=0 [old]=1 [hall]=0) END_=([new]=35 [old]=15 [hall]=55)
+declare -A HALF=([new]=0 [old]=1 [hall]=0 [hiss]=0) END_=([new]=35 [old]=15 [hall]=55 [hiss]=25)
 bad() { S "cd $T; cat BAD 2>/dev/null; exit 0"; }
 send() {  # COMMAND, there: $OUT/put.tar is its input, one slow stream; again from the start if the connection drops
   [[ -z ${DRY:-} ]] || return 0
@@ -76,12 +76,12 @@ start)
   for f in longrun.py night.py; do S "cat >$T/$f" <"$me/$f" || exit 1; done
   echo "$b" >"$OUT/build"
   [[ $b == old ]] && export CAP=0 VKCAP=60 || export CAP=60 VKCAP=
-  MOD=$B/${MODS[$b]} END=${END:-${END_[$b]} minutes} EXTRA="stereo.half_width=${HALF[$b]} debug.culling=1 debug.renderer= debug.ui_dump=0" \
+  MOD=$B/${MODS[$b]} END=${END:-${END_[$b]} minutes} EXTRA="stereo.half_width=${HALF[$b]} debug.culling=1 debug.renderer= debug.ui_dump=0 debug.hiss_mask=0" \
     "$me/longrun" launch on || exit 1
   echo "$b, the save $v, up to ${END:-${END_[$b]} minutes} from the start" ;;
-basics | look | sinkhole | sinkhole-more | hallway | hallway-motion | hallway-costs | costs | specks | gaps | forms | gap | curtain)
+basics | look | sinkhole | sinkhole-more | hallway | hallway-motion | hallway-costs | costs | specks | gaps | forms | gap | curtain | flames)
   p=$1; shift
-  case $p in hallway*) [[ $(cat "$OUT/build" 2>/dev/null) == hall ]] || { echo "$p needs: $0 start hall"; exit 1; } ;; specks) [[ $# == 2 ]] || exit 2 ;;
+  case $p in hallway*) [[ $(cat "$OUT/build" 2>/dev/null) == hall ]] || { echo "$p needs: $0 start hall"; exit 1; } ;; specks) [[ $# == 2 ]] || exit 2 ;; flames) [[ ${1:-} =~ ^[0-9.]+$ ]] || exit 2 ;;
     forms) [[ $# == 2 && $1 =~ ^(off|sbs)$ ]] || exit 2 ;; esac
   ready; x=$(bad); [[ -z $x ]] || { echo "a fault is on record: $x"; exit 1; }
   S "pgrep -f '[n]ight.py act $I' >/dev/null" && [[ -z ${DRY:-} ]] && { echo "a part is running"; exit 1; }

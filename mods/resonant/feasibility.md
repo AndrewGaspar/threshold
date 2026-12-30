@@ -690,8 +690,8 @@ wide as A/2 at one edge of the kept picture is unmoved.
 
 **What else is affected** [S, by the graphs' nodes; none looked at in the game]: the same fault, cured by 1, should be in the travel doors
 (`fast_travel_door_portal`: the same loop, but turned and scaled by the distance, 2.3 - 0.1 d, so 2 leaves it alone), the trails of a dodge and of double
-exposure (`PlayerBlurredPrevRT`, `ObjectBlurredPrevRT`), and the Hiss (`rmd_hiss`: feedback on the screen, with the picture's motion). The last could be the
-"screen space" look the user reported; not shown. It also ends their taking two steps per update, where all of the state is in textures. Real mirrors
+exposure (`PlayerBlurredPrevRT`, `ObjectBlurredPrevRT`), and the Hiss (`rmd_hiss`: feedback on the screen, with the picture's motion). The last is part of the
+"screen space" look the user reported; section 20 has the other part. It also ends their taking two steps per update, where all of the state is in textures. Real mirrors
 (`glass_mirror_*`) have no such graph: they are the ray-traced or screen-space reflections of sections 10 and 14.
 
 **Denoiser, DLSS:** the copies are a picture, drawn by rasterizing whatever the ray tracing settings, so no ray or denoiser history belongs to them. The surface
@@ -732,6 +732,53 @@ the old ones back after it. Views that a set brings itself (shadow cascades) are
 **In the game** [M, LAB.md, "0.3.2: one short launch"]: 0 specks in the left eye only; 1, 2 and 3 none in 30 pictures each; 1 and 2 take away nothing that 3 shows, in two places. The specks are gone at 1 in a second room too (r23). 2 is no better than 1 there, so 1 stays the default. On the stand-in (`test/fake_cull.h`, case `culling`) the shader's arithmetic is done on numbers.
 
 **Open:** the terrain has the same fault, but its shader takes a matrix the processor makes (`0x31914e0`), so it isn't corrected. Pieces of ground missing beside a near object, in the first eye, would be this. A later fix.
+
+## 20. The Hiss' flames: a fluid on the screen, dissolved by a pattern at screen depth
+
+Seen [L, 2026-12-30, the red box in the Gap, still camera]: the solid parts are alike in both eyes, the flames over the lit panels aren't. The user's
+"screen space or something, not at the expected depth" was said of a build without `feedback`, so both faults below were there.
+
+**How the game draws them** [S: the shaders of `gfxgraphs_hiss.binshader`, disassembled, and `rmd_hiss.gfxgraph`]. Things with the Hiss on them are drawn into
+a small picture with the colours of the engine's picture (the seed). A two-dimensional fluid (velocity, vorticity, pressure) carries that picture
+on from frame to frame, moved along with the camera by the previous camera's matrix; a second small texture carries a depth along with it. The result is laid
+over the picture by that depth. Sizes at 4K with DLSS Performance: colour 1280x720, velocity, pressure and depth 640x360.
+
+**The possible causes, one by one**
+
+| | | |
+|---|---|---|
+| random numbers, noise, frame number, time | the same for both eyes: the shaders have no seed; time and step are numbers in the graph's commands, which run twice unchanged; the frame number is one per update (section 11) and only spreads the last step by a texel | [S] |
+| state shared by the eyes | with `feedback` 0: each eye goes on from the other's flames, the box's offset beside its own, two steps an update. With 1 and 2 every kept texture of this graph is one per eye: the sizes in the log are the graph's | [S], sizes [M] |
+| previous camera of the wrong eye | no: the matrix comes from the view, whose previous camera is each eye's own (section 11, clean in a slow turn) | [S] |
+| **a lookup at the wrong eye's place** | **yes: the pattern below** | [S] |
+| ray reconstruction's noise | can't be the main thing: whole tongues differ, and the lit panels under them don't. As a small difference that the fluid lets grow: not excluded | [L], guess |
+
+**The pattern.** The step that lets the flames fade (`hiss_simulation`) reads `g_tHissMask` at the pixel's place on the screen plus time, and lets them fade up to
+0.3 a unit of time where the pattern is bright, not at all where it is dark; the same number also sets how much they spread and take the scene's colour. The texture is
+`hiss_pattern_01` (512x512; of 38,725 textures the only one whose id is in the graph), stretched once over the screen: hard stripes, about 1 % of the width each. Both eyes read
+it at the same place, so it lies at the depth of the screen while the box is behind it. How much of it still agrees [computed from the texture]:
+
+| offset, of 3840 | -8 | -16 | -26 (the box) | -40 (far away) | -80 |
+|---|---|---|---|---|---|
+| correlation | 0.89 | 0.67 | 0.39 | 0.02 | -0.34 |
+
+So the farther the flames, the less the eyes agree on where they break up, which fits "especially visible in the distance shot". The seeds use the same texture, but by the direction of
+the surface's place from the world's origin (`setView` writes the camera's true position into `g_mViewToWorld`): the same for both eyes, right as it is.
+
+**Is their depth right?** From the shaders, with `feedback` 1 or 2: yes for where they start (each eye's own picture of the thing) and for what hides them (each eye's own carried
+depth); from there they move by each eye's own flow, on the screen, so a tongue has no depth of its own, and the two eyes' tongues drift apart. The pattern that cuts them is at the screen: wrong. With 0: wrong altogether. In the pictures the
+flicker's own offset can't be measured: likeness at the box's place and at the screen's is the same within what six pictures give (`lab/flames.py`).
+
+**What isn't explained.** (1) How much of the difference the pattern makes: two fluids with slightly different input may part by themselves. (2) The flicker was stronger in the right half in all six
+still pictures (1.1 to 3.7 times); nothing above prefers an eye. (3) Whether `feedback` 2 and 0 differ here: likeness 0.58, -0.04, 0.04 against 0.55, 0.58, 0.01, which decides nothing.
+
+**`debug.hiss_mask = N`** (off; needs `feedback` 1 or 2; live) puts the pattern N metres away. The texture is read back once, and the simulation's draw, not the seeds', gets a copy per eye, moved by
+the offset of what is N metres away. It takes effect some updates after switching on. A parameter of type 0x0c is a pointer to a pointer to the engine's
+texture, of which only `+0x188`, the d3d one, is read (`0x31a37aa`); all commands of a graph apply theirs through `0x31a3140`. On the stand-in, with a real BC4 texture: within 0.3 of 1/1024 of the width of the right
+place at all distances, across the edge, with the eyes swapped; the seeds' texture, and both at 0, untouched. **Not run in the game.** One distance for the whole screen: right for the flames that are there, less wrong than the screen for most others. For each pixel its own
+would need another shader. Even right, it can only make the two fluids' input alike, not the fluids.
+
+If the lab shows that they part by themselves: one fluid for both eyes, the second one's picture made from the first one's by the carried depth. Not small, not begun.
 
 ## Not established
 

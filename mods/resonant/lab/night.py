@@ -196,6 +196,14 @@ def gap():
         arm(name, kv, then=slow_turn())
 
 
+def flames():
+    """args: METRES, how far the Hiss flames are. A still camera on them, nobody touches anything. What each outcome means: LAB.md, "The Hiss' flames"."""
+    m = {"hiss_mask": args[0]}
+    for name, kv in (("game", {}), ("moved", m), ("no-sep", {"separation": 0}), ("game2", {}), ("moved2", m), ("shared", {"feedback": 0}), ("swapped", {"swap_eyes": 1}),
+                     ("no-sep-shared", {"separation": 0, "feedback": 0})):
+        arm(name, kv, settle=5, pictures=15)
+
+
 def curtain():
     for name, kv in (("3d-pt", {}), ("2d-pt", {"mode": "off"}), ("2d-no-pt", {"mode": "off", "renderer": "pt0"}), ("3d-no-pt", {"renderer": "pt0"}),
                      ("2d-no-rays", {"mode": "off", "renderer": NO_RAYS}), ("3d-pt-again", {})):
@@ -203,7 +211,7 @@ def curtain():
 
 
 PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
-         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain}
+         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames}
 
 
 def act():
@@ -242,7 +250,7 @@ def times():
     lr.together = lambda *c: nap(each["key"])
     lr.conf = lambda k: values.get(k, "sbs" if k == "mode" else "")
     for part in PARTS:
-        now[0], args = 0.0, {"specks": ["900", "600"], "forms": ["sbs", "Return"], "hallway": ["walk"]}.get(part, [])
+        now[0], args = 0.0, {"specks": ["900", "600"], "forms": ["sbs", "Return"], "hallway": ["walk"], "flames": ["11"]}.get(part, [])
         home.clear()
         act()
         print(f"{part:14} {now[0] / 60:4.1f} min")

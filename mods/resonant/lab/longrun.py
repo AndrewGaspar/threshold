@@ -49,7 +49,7 @@ def put(**kv):
     kv = {k: str(v) for k, v in kv.items() if conf(k) != str(v)}
     if not kv:
         return True
-    lab("set", inst, *(f"install:aberrant.ini:[{'debug' if k in ('renderer', 'ui_dump', 'max_fps', 'culling') else 'stereo'}]{k}={v}" for k, v in kv.items()), "--wait")
+    lab("set", inst, *(f"install:aberrant.ini:[{'debug' if k in ('renderer', 'ui_dump', 'max_fps', 'culling', 'hiss_mask') else 'stereo'}]{k}={v}" for k, v in kv.items()), "--wait")
     ok = all(conf(k) == v for k, v in kv.items())
     say(f"set {kv}{'' if ok else ': NOT WRITTEN'}")
     nap(1)
