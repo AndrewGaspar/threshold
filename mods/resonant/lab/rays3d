@@ -147,5 +147,5 @@ skip) need "${2:?step}"; note "SKIPPED $2: ${3:?why}"; echo "$2" >>"$OUT/clean" 
 flat) ready; off ;;
 state) state; memory ;;
 shot | key | down) exec "$me/session" "$@" ;;
-*) sed -n 2,23p "$0"; exit 2 ;;
+*) sed -n 2,18p "$0"; exit 2 ;;
 esac
