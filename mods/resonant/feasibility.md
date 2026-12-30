@@ -536,7 +536,7 @@ switches of the passes, corrects what doesn't go together, and calls `0x3018de0`
 ## 17. Markers and the reticle at their depth
 
 `src/markers.cpp`, `src/markers_logic.h` (the rules, tested alone in `test/markers_test.cpp`), stand-in case `markers`. [S] from the exe, the UI library and the
-game's own page; [M] from one launch, 2026-12-30 (LAB.md, "Results: markers and half width"). What is marked **new** was written after it and hasn't run in the game.
+game's own page; [M] from one launch, 2026-12-30 (LAB.md, "Results: markers and half width"). What is marked **new** was written after it; in the launches of 02:10 and 02:34 the ring was whole and the slivers were gone [M], the icon was not cured.
 
 **How the game places them.** One function projects a world position for the HUD: `0x181eed0(out {x, y} 0..1, world, view, clamp)`, matrix at view `+0x1c8`. The result
 goes to the page as a property, and the page puts the element there with a transform. So the page has no depth, but the game had it a moment before. No list of icons:
@@ -564,7 +564,8 @@ along and which is what gets cleared. With the byte alone, slivers of a label st
 - Rectangles that cut (command 10, `{on, x, y, w, h}` in texels). A prompt's ring lies in a tight one and lost as much as it was moved, about 6 texels of 3840 [M]. Each eye gets a rectangle of its own: moved along if all under it moves alike,
   else wide enough for both places.
 - Draws with a shader of the page's own (command 7): the transform is in the command (`+0x80`), not in the constants, with the same arithmetic. One a gauge of an ability slot, one the icon of a prompt, by their places in the
-  list [inferred]: seven a paint, as counted [M]. The icon stayed on the screen beside its moved words [M]. It now goes with them; it doesn't fade with `ui_hidden = fade`.
+  list [inferred]: seven a paint, as counted [M]. They now go with their marker. **That doesn't cure the icon beside a prompt's words**, as first thought: it is five draws of path geometry (command 0x12, 16-byte vertices)
+  under a cutting rectangle of their own, which we leave where they are, so it stays on the screen [M, dump of 0.3.1]. Open.
 - Instanced draws (command 0x12) and other vertices are still left where they are. `debug.ui_dump` names each.
 The right eye's panels show the right eye's own backdrop, one pair late.
 

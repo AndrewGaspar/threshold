@@ -607,7 +607,49 @@ Then, for the person's other reports:
 | cost, GPU lock, 3 rounds of 12 s | stage e 19.60 ms (51.0 pairs a second), with the HUD flat 19.19: **0.4 ms**. Stage f 50.97 a second: no difference | measured |
 | not covered | health bars, jump points, a marker behind a wall, dialog panel, the Gap, the curtain, "Forms", specks on the jacket, the hallway | |
 
-The three faults have fixes with stand-in cases (feasibility.md, section 17, "new"); they haven't run in the game. In the next launch: the same prompt with words, still and turning; the ring; `$P look` for its dump.
+The three faults had fixes with stand-in cases (feasibility.md, section 17); in the next launch two of them held and the icon's didn't, below.
+
+## Results: launches a) and b) (2026-12-30, 02:10:20 to 02:32:14 and 02:34 to 03:01:42)
+
+a) is 0.3.1 (e735509), b) the hallway build (b61d925). 3840x2160 with HDR, path tracing and Ray Reconstruction, DLSS Performance, stage e, full width, limited to 60 pictures a second except where a cost is given. No new `Xid` or `NVRM`
+line, no stop, no hang. Pictures looked at one by one; numbers from `offsets.py`.
+
+| Part | Result | How |
+|---|---|---|
+| the ring of a prompt | whole in both eyes, at the object's depth | by eye, measured |
+| the icon beside a prompt's words | **fault, still:** on the screen, its words at 5.2 m. It is path geometry (command 0x12), not the page's own shader (feasibility.md, section 17) | measured, dump |
+| slivers behind the words while turning | none in 20 pictures | by eye |
+| reticle | -12.4 at 5.9 m, -34.2 at 36.2 m, as the formula has it; whole in both eyes | measured |
+| the sinkhole room, half width off, on, off, at two places | whole, 30 pictures each. 0.3.0 wasn't seen failing there, so this is no proof | by eye |
+| **the infinite hallway**, `feedback` 0, 1, 2 | ceiling lamp of copies 1, 2, 3 in texels of 3840: 0: +19.5, -9.6, +4.2; 1: -18, -8.5, -4.2; **2: -35 to -38, -37, -39: every copy as deep as the opening.** Expected +20, -10, +5; -20, -10, -5; -40, -40, -40 | measured; the few with a likeness under 0.8 are weak |
+| the same: eyes swapped, separation 0, half width, no path tracing | +43, +38; 0.0 everywhere; -37 for copy 1; copies seen, numbers unusable (a moving thing in front) | measured |
+| the same: turning by steps, walking to the opening | the copies stay at one depth, both eyes alike; slight ripples in the frames' upper edges, in both eyes. Not seen in motion | by eye, 11 pictures |
+| its cost, GPU lock, 3 rounds of 12 s | 24.95, 25.00, 25.20 ms at 0, 1, 2: **0.25 ms**; 18 textures, 197 MB, 102 at half width | measured |
+| the Gap, stage e and f twice, 2D | whole, e and f alike, dots at their depth | by eye |
+| "Forms", the same item (+3) as in the report | **not reproduced:** the number whole in 12 pictures in 3D and 12 in 2D, the first 1.4 s after the key; what comes before that wasn't seen | by eye |
+| not covered | waypoint with the fade modes, health bars, jump points, a marker behind a wall, dialog panel, the curtain, the hallway with no rays at all | |
+
+**Black specks on the jacket: ours, and narrowed down.** Seen in two rooms, 0.3.1 and the hallway build. Black are pieces of the figure and the letters, which are geometry of their own on the cloth.
+
+| Setting | Specks |
+|---|---|
+| 3D, stage c, d, e, f, path tracing on or off | in the left half |
+| 2D from ten camera angles, 3 pictures each; `mode` right; separation 0 | none |
+| `mode` left (one render, the left camera) | yes |
+| `convergence` 1000, separation 32.5 and 65 (the camera moved, the projection not shifted) | none |
+| `convergence` 8, or separation 16 | none |
+| `convergence` 2, or separation 65 | many more |
+| `swap_eyes`, same angle | none in either half |
+| from the other side of the character: as it is | none in either half |
+| from the other side, `swap_eyes` | in the left half again |
+
+So: only the render that comes first, only by the sideways shift of the projection, on the side it shifts to, from about 32.5 mm / 4 m on. Not histories (stage c), not rays, not the game's own.
+Suspected, not shown: something is culled for the view before we shift it. Begin forgets the culled views once per update and we do so again before the second eye only (`pair.cpp`, `kCullReset`); if the game culls the main view between begin and
+the first render, that eye draws with the unshifted view's list. To try: `kCullReset` before the first eye too. If that isn't it, the meshlets' occlusion test (`main_camera_occlusion`) is next.
+
+**The lab's own faults:** `specks` had an arm with Ray Reconstruction off, which the mod refuses in 3D by design, so the part ended early in a). `2-no-rays` tripped the monitor: with all rays off neither eye builds a scene (`count` stood still, equal to `done`),
+but the second eye's harmless first step counts as `second_alone`. Both arms are out; the monitor now goes by new ones only. It was changed during b), without a rehearsal; the guard wasn't touched.
+Menus: Photo Mode closes, and the Gap opens, only by a key held for 1.5 s and 4 s. The pause menu remembers its last entry.
 
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 

@@ -119,7 +119,6 @@ def hallway():
     arm("2-no-depth", {"feedback": 2, "separation": 0})
     arm("2-half", {"feedback": 2, "half_width": 1}, settle=8)
     arm("2-no-pt", {"feedback": 2, "renderer": "pt0"}, settle=8)
-    arm("2-no-rays", {"feedback": 2, "renderer": NO_RAYS}, settle=8)
     arm("2-again", {"feedback": 2}, settle=8)
     for keys in ("ws" if "walk" in args else ""):  # towards the opening and back; only if there is room
         for _ in range(4):
@@ -149,7 +148,7 @@ def specks():
                 return
             lr.lab("shot", lr.inst, f"shots/{open('PART').read()}-{i:02}.png", "--settle", "0", "--crop", f"3840x{h}+0+{y}")
     for name, kv in (("sbs", {}), ("left", {"mode": "left"}), ("off", {"mode": "off"}), ("right", {"mode": "right"}), ("swapped", {"swap_eyes": 1}),
-                     ("no-depth", {"separation": 0}), ("d", {"stage": "d"}), ("f", {"stage": "f"}), ("no-rr", {"renderer": "rr0"}), ("no-pt", {"renderer": "pt0"}),
+                     ("no-depth", {"separation": 0}), ("d", {"stage": "d"}), ("f", {"stage": "f"}), ("no-pt", {"renderer": "pt0"}),
                      ("sbs-again", {})):
         arm(name, kv, settle=8, pictures=0, then=strip)
 

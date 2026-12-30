@@ -120,6 +120,7 @@ def flat():
 def monitor():
     dumb = refused = 0
     spoke = False  # the mod has answered; before that the game is starting
+    alone = None  # "alone" counts the harmless first step too, once per pair while all rays are off: only new ones are a fault
     while not os.path.exists("STOP") and not os.path.exists(GUARD + "/ABORT"):
         if not guarded():
             say("the guard is gone: down")
@@ -137,6 +138,7 @@ def monitor():
         dumb = dumb + 1 if spoke and s is None else 0
         if s:
             p = s["pair"]
+            alone = p["rays"]["second_alone"] if alone is None else alone
             row = {"t": time.time(), "part": part(), "pairs": p["pairs"], "single": p["single"], "stopped": p["stopped"], "why": p["why"],
                    "restarts": p["restarts"], "late": s["late"], "late_ms": s["late_ms"], "half": p["half"].get("on"), "rays": p["rays"].get("allowed"),
                    "alone": p["rays"]["second_alone"], "done": p["rays"]["done"][2], "skipped": p["rays"]["skipped"][2], "count": p["rays"]["count"],
@@ -146,7 +148,7 @@ def monitor():
                 f.write(json.dumps(row) + "\n")
             on = row["mode"] == "sbs" and row["ray_tracing"] == "1"
             refused = refused + 1 if on and p["why"] not in ("", "-") else 0  # twice: a switch takes a moment
-            why = ("3D stopped itself: " + p["why"] if p["stopped"] else "the right eye built a scene of its own" if row["alone"]
+            why = ("3D stopped itself: " + p["why"] if p["stopped"] else "the right eye built a scene of its own" if row["alone"] > alone
                    else "no 3D: " + p["why"] if refused > 1 else f"graphics memory {card[0]:.0f} MiB" if card and card[0] >= MOST else "")
             if why and not os.path.exists("BAD"):
                 fault(why)
