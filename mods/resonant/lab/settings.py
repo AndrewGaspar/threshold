@@ -1,7 +1,8 @@
 """On rayblaster: gives the lab instance the person's renderer.ini, but for what 3D and the lab need. Theirs is only read.
-  settings.py INSTANCE [WIDTHxHEIGHT [hdr] [rays] [half] [nograin]]
+  settings.py INSTANCE [WIDTHxHEIGHT [hdr] [rays] [half] [nograin] [fg]]
 default 1920x1080, SDR; hdr: HDR as they have it; rays: ray tracing, path tracing and Ray Reconstruction too (3D stays off then, but
-for the option ray_tracing); half: DLSS renders at half the size (Performance), not at two thirds; nograin: without film grain"""
+for the option ray_tracing); half: DLSS renders at half the size (Performance), not at two thirds; nograin: without film grain;
+fg: DLSS frame generation in dynamic mode from the first picture, as after choosing it in the game's menu (needs stereo.frame_gen)"""
 import glob, json, os, sys
 
 os.chdir(os.path.expanduser("~"))
@@ -11,11 +12,13 @@ theirs = json.load(open(f".local/share/Steam/steamapps/compatdata/3669870/pfx/{a
 new = dict(theirs)
 # 3D doesn't work with these.
 for k in theirs:
-    if k in ("m_eFSRFGMode", "m_eDLSSFGMode") or "rays" not in sys.argv and (k.startswith(("m_eRT", "m_ePT")) or k == "m_DLSSRR"):
+    if k == "m_eFSRFGMode" or k == "m_eDLSSFGMode" and "fg" not in sys.argv or "rays" not in sys.argv and (k.startswith(("m_eRT", "m_ePT")) or k == "m_DLSSRR"):
         new[k] = type(theirs[k])(0)
 # The lab's display. DLSS renders at two thirds, as theirs does, or at half.
 w, h = map(int, (sys.argv[2] if len(sys.argv) > 2 else "1920x1080").split("x"))
 part = 1 / 2 if "half" in sys.argv else 2 / 3
+if "fg" in sys.argv:
+    new["m_eDLSSFGMode"] = 6
 if "nograin" in sys.argv:
     new["m_bFilmGrain"] = False
 new.update(m_iOutputResolutionX=w, m_iOutputResolutionY=h, m_iRenderResolutionX=int(w * part), m_iRenderResolutionY=int(h * part),
