@@ -7,6 +7,7 @@ rate DIR WxH+X+Y      How fast does an effect run in 3D? DIR holds off-*, d-*, e
                       the crop is in full-width pixels of the picture with 3D off
 depth FILE            Do the halves show two views? Shift between them by tile; fails if it is 0 everywhere (a menu may be)
 whole OFF ON          Does each half of ON hold the whole picture of OFF (3D off, same place)?
+same A B              Is B the same full-width picture as A (3D off, or refused), not two halves?
 speeds DIR            Which parts of the picture run faster with effects_once 0 than with 1? DIR holds off-*, once0-*, once1-*
 selftest              all on made-up pictures
 """
@@ -119,6 +120,16 @@ def whole(off, on):
         good = full > .8 and full > part and .5 < (h.mean() + 1) / (small(a).mean() + 1) < 2
         ok &= good
         print(f"{side} half: like the whole picture {full:.2f}, like half of it {part:.2f}, brightness {h.mean():.0f} against {small(a).mean():.0f}: {'ok' if good else 'BAD'}")
+    return bool(ok)
+
+
+def same(a, b):
+    im = [Image.open(p).convert("L") for p in (a, b)]
+    small = lambda i: np.asarray(i.resize((128, 72), Image.BOX), dtype=float)
+    a, b = small(im[0]), small(im[1])
+    like = float(np.corrcoef(a.ravel(), b.ravel())[0, 1])
+    ok = im[0].size == im[1].size and like > .8 and .5 < (b.mean() + 1) / (a.mean() + 1) < 2
+    print(f"the whole picture: {like:.2f} alike, brightness {b.mean():.0f} against {a.mean():.0f}: {'ok' if ok else 'BAD'}")
     return bool(ok)
 
 
@@ -247,6 +258,7 @@ def selftest():
         save(d + "/cut.png", a)  # each half shows half the picture
         save(d + "/black.png", np.hstack([a[:, ::2], 0 * a[:, ::2]]))
         assert whole(d + "/off.png", d + "/good.png") and not whole(d + "/off.png", d + "/cut.png") and not whole(d + "/off.png", d + "/black.png")
+        assert same(d + "/off.png", d + "/cut.png") and not same(d + "/off.png", d + "/good.png")
     with tempfile.TemporaryDirectory() as d, open(d + "/times.txt", "w") as f:
         yy, xx = np.mgrid[0:200, 0:400]
         look = lambda t: .4 + .3 * np.sin(xx / 25 + t * .8)  # drifts slowly
@@ -290,6 +302,8 @@ if __name__ == "__main__":
         speeds(a[1])
     elif a[:1] == ["whole"] and len(a) == 3:
         sys.exit(not whole(a[1], a[2]))
+    elif a[:1] == ["same"] and len(a) == 3:
+        sys.exit(not same(a[1], a[2]))
     elif a[:1] == ["depth"] and len(a) == 2:
         sys.exit(not depth(a[1]))
     else:

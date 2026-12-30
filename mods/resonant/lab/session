@@ -22,6 +22,7 @@
 #   cut NAME SECONDS [part=value…]   from now on that long: when a half was black or darker, and what differed; parts as in lab/debug.ini
 #   perf-launch, perf    a launch of its own at 3840x2160 with HDR; in the world, camera still: 2D against 3D under the GPU lock
 #   exact-launch         MOD= as it is, nothing added, in an instance made for it (INSTANCE=): 3840x2160 with HDR; says which file runs
+#   layout               in the world: what Quiver is told (mono, hsbs) with 3D off, on, refused for frame generation, on, off
 #   burst NAME SECONDS   screenshots one after the other, in the background there; then burst-fetch NAME: the halves' brightness
 #   rays-launch, rays [ROUNDS]   a launch of its own, 3D OFF: what ray tracing and path tracing cost one eye (lab/rays.py); rays-fetch: the table
 #   restore              the instance's display and environment as `make` set them (after full, hdr, perf)
@@ -248,6 +249,30 @@ exact-launch)
     [[ $a == "$b" ]] && echo "$f: ${a:0:12}, the file given" || abort "$f in the game isn't the one given"
   done
   conf '[stereo]mode=sbs'; log | grep -aE 'swapchain|game build|engine:' ;;
+layout)
+  ready; rc=0
+  said() {  # the layout our mod last gave Quiver, from the run's sdk.json
+    S "cat \$(ls -td $R/lab/runs/r*/ | head -1)sdk.json" 2>/dev/null | python3 -I -c '
+import json, sys
+def find(x):
+    if isinstance(x, dict) and "stereo" in x: yield x
+    for v in x.values() if isinstance(x, dict) else x if isinstance(x, list) else (): yield from find(v)
+try: c = [d for d in find(json.load(sys.stdin)) if "aberrant" in json.dumps(d)]
+except ValueError: sys.exit(print("unreadable"))
+v = c[0]["stereo"] if len(c) == 1 else f"{len(c)} connections"
+print(v.get("layout") if isinstance(v, dict) else v)'; }
+  expect() {  # WHAT LAYOUT
+    local got i; for ((i = 0; i < 8; i++)); do got=$(said); [[ $got == "$2" ]] && break; sleep 1; done
+    [[ -n ${DRY:-} || $got == "$2" ]] && echo "ok: $1: $2" || { echo "BAD: $1: Quiver was told \"$got\", not $2"; rc=1; }; now_ok; }
+  conf '[stereo]mode=off'; expect "3D off" mono; L shot $I "$OUT/layout-off.png" --settle 1
+  conf '[stereo]mode=sbs'; expect "3D on" hsbs
+  # The exact files have no [debug]; this is only for the lab's copy of the settings, after the launch.
+  S "grep -q '^renderer = ' $R/install/aberrant.ini || printf '\n[debug]\nrenderer = \n' >>$R/install/aberrant.ini" || exit 1; sleep 1
+  conf '[debug]renderer=fg1'; expect "refused for frame generation" mono; L shot $I "$OUT/layout-refused.png" --settle 1
+  run "$here/pictures.py" same "$OUT/layout-off.png" "$OUT/layout-refused.png" || rc=1
+  conf '[debug]renderer='; expect "frame generation off again" hsbs
+  conf '[stereo]mode=off'; expect "3D off again" mono; conf '[stereo]mode=sbs'
+  [[ $rc == 0 ]] && echo "layout: ok" || echo "layout: FAILED, see above"; exit $rc ;;
 burst)
   ready; S "mkdir -p $G && cat >$G/burst.py" <"$here/burst.py" || exit 1
   S "cd $G; rm -rf burst; setsid nohup python3 -I burst.py $I ${3:?seconds} >burst.log 2>&1 </dev/null &" ;;

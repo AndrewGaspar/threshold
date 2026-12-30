@@ -257,6 +257,17 @@ GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, ga
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
+## Before 0.2.1 goes out: the package's exact files, and what Quiver is told (ready, waits for a go)
+
+At most 8 minutes, 3D without rays, nothing new switched on, on `aberrant-fresh` (3840x2160, HDR). Rehearsed with `EXACT=1 lab/rehearse`.
+`INSTANCE=aberrant-fresh MINUTES=8 OUT=build/lab/021 MOD=…; P=mods/resonant/lab/session`; a look before each menu key.
+1. `$P pre; $P exact-launch`: nobody plays; the files in the game's folder are the package's; 3D on as the options page would.
+2. Into the save; `$P hdr-check hdr`: both halves whole, two views, drawn the HDR way.
+3. `$P layout`: what our mod gave Quiver, read from the run's `sdk.json`: `mono` with 3D off, `hsbs` on, `mono` and the whole flat picture when it is
+   refused (frame generation switched on for a moment), `hsbs`, `mono`. Then 3D is on again.
+4. Exit to Menu, a picture; `$P down`, the kernel log.
+Wrong at 2 or 3: it doesn't go out. Only the lab's Quiver hears the mod here; the person's desktop passing the window tag on is Quiver's part.
+
 ## What rays cost one eye (2026-12-29, run r15)
 
 `lab/rays.py`, 3D off, results in [raytracing.md](raytracing.md) section 6. One launch, every setting changed live and accepted, no card fault. The guard
