@@ -503,26 +503,43 @@ pictures of the same place and the mod's counters for each; it runs on rayblaste
 As in the long run: guard with its end time first, monitor, 3D and rays off at a fault. An Xid or `NVRM` line takes the game down on rayblaster and leaves `CARD-FAULT`; `start` refuses after that. So does
 it while anybody plays, an instance is up or the card is in use. Every `start` waits for the coordinator's word. The way into the world and to the place is by hand, a look before each key.
 
+**After the hang of 2026-12-30 (raytracing.md, section 10): how `night` and `longrun` start since.** Precautions, not a diagnosis; rehearsal still to run, never run against the game.
+
+- 60 pictures a second at most, in the menus and in play, and that limit stands next to every result: `debug.max_fps` in the mod, live, put to 0 only while something is timed. 0.3.0 hasn't got it: there vkd3d's limit
+  (`VKD3D_FRAME_RATE=60`) holds for the whole launch, and nothing can be timed. The first menu's rate is measured; if it is over the limit, the instance goes down.
+- `rays3d clear` waits until no lab run on rayblaster, whoever's, has written a file for 2 minutes.
+- Few menus: `start` puts the wanted save where "Continue" looks (lab copy only), so the way in is `Return` four times, with no Load Game screen. Back to a place: the pause menu once, not a tour.
+- `key` takes a picture 1 s after each key (`menu-TIME-KEY.png`), so that the screen at a fault is known.
+- **The wallpaper** (mpvpaper on rayblaster) is paused while a game of ours runs, and then as it was. `lab/wallpaper.py` runs there beside the guard: it notes mpv's `pause`, sets it, reads it back (else no
+  launch) and sets it again if mpvpaper turns it off by itself, which `-p` does when it can be seen again; then "playing" is what is given back. Given back by the end of the launch script when a launch fails, by `down`,
+  by the guard after every take-down (fault, end time, the person's game), and by its own keeper 4 minutes after the guard's end if all else is gone. None of that needs the laptop. The process is never stopped.
+  Times and states: `~/.cache/aberrant-guard/wallpaper.log`, copied to the output folder, and into `fault/` at a fault. Tried against a real mpv, not yet against that mpvpaper.
+- `lab/rays3d fault-seen WHY` renames `CARD-FAULT` with the date, only once the person has decided that it goes on. The next fault locks again.
+- All kernel lines go into a file of ours at the start and the end (`kernel-TIME-start.log`, `-end.log`): rayblaster's journal goes back a few hours. A report says "no Xid since TIME", with the time of the first line there.
+
+Most valuable first: another hang ends the evening. Five launches, at least 2 minutes apart.
+
 | | Command | What | Minutes: part, with the way there and the fetching |
 |---|---|---|---|
 | before | `$P put` | three builds and the saves, checked there; no game | (3, outside the slot) |
-| 1 | `$P start new` | 0.3.1, 3840x2160 HDR, path tracing, full width, 3D on | 5 |
-| | `$P basics` | a waypoint in view: the HUD at its depth and flat, each way of showing what is hidden, 2D, half width | 2.1, 5 |
-| | `$P look`, up to four times | jump point, enemy, prompt or sign, dialog panel | 0.2, 1 each |
-| | `$P costs` | the price of the HUD and of stage f, GPU lock | 3, 4 |
+| a | `$P start new` | 0.3.1, **the package's own files**, 3840x2160 HDR, path tracing, full width, 3D on | 5 |
+| | `$P basics` | a waypoint in view: the HUD at its depth and flat, each way of showing what is hidden, 2D, half width. By hand: the prompt with words, still and turning; its ring | 2.1, 5 |
 | | `$P sinkhole` | in the room: half width on, off, on. `$P sinkhole-more` only if the second picture is still there | 1.5, 4 |
-| 2 | `$P start old` | 0.3.0, half width on | 5 |
-| | `$P sinkhole` | the fault has to show here, or the room proves nothing | 1.5, 4 |
-| 3 | `$P start hall` | 0.3.1 with `stereo.feedback`, at 0 but where said | 5 |
+| | `$P look`, up to four times | jump point, enemy, prompt or sign, dialog panel, marker behind a wall: only what is within reach | 0.2, 1 each |
+| | `lab/longrun do stand:60 stills walk:60` | the long run's second launch, which is this one: everything on from the first picture, film grain off | 4 |
+| b | `$P start hall` | 0.3.1 with `stereo.feedback`, at 0 but where said. Another build: it says nothing about the package | 5 |
 | | `$P hallway walk` | 2D; 0, 1, 2; eyes swapped, no separation, half width, no path tracing, no rays | 3.5, 5 |
 | | `$P hallway-costs` | frame time at 0, 1, 2, GPU lock | 2.6, 3 |
 | | `$P specks Y H` | first an angle that specks; Y H: the strip of the picture with the jacket; then hands off. `specks.py` on the strips | 9.4, 14 |
 | | `$P forms off KEY`, `$P forms sbs KEY` | the page open and looked at, KEY opens the item with the number | 0.5, 2 each |
 | | `$P gap` | stage e, f, e, f, 2D | 2.3, 5 |
 | | `$P curtain` | 3D and 2D, path tracing on and off, no rays | 1.6, 4 |
-| 4 | `lab/longrun` | the two launches of the section on twenty minutes of play | 45 |
+| c | `lab/fg run` | frame generation, its own plan below | up to 35 |
+| d | `lab/longrun` | only the first launch of the section on twenty minutes of play | 33 |
+| e | `$P start old`, `$P sinkhole` | 0.3.0, half width on: the fault has to show here, or the room proves nothing | 5, 4 |
 
-About 23, 10, 45 and 45 minutes: two hours, in four slots that can be on different evenings. `$P down` after each launch; `$P restore` at the end puts the instance's own saves back and removes ours from rayblaster.
+About 25, 45, 35, 35 and 11 minutes with the `down` of each, and 8 between them: 2 hours 40. `$P costs` isn't in it: measured on 2026-12-30. `$P down` after each launch; `$P restore` at the end puts the instance's own
+saves back and removes ours from rayblaster.
 Not known: whether these saves come near the Gap, the curtain, an enemy or a jump point; a part without its content is left out and said so. Not in it: "Forms" without the mod, which is only needed if the number is sliced
 with `forms off` too.
 
@@ -604,6 +621,23 @@ opening's frame, the dark thing on the left. Also which side that dark thing is 
 - Then the same switch at a travel door, at a dodge's trail and on the Hiss' red glow (0 against 1).
 
 What only the person can say: whether 2 reads as a hallway without end, and whether 1 or 2 is nicer. For that the switch goes into the options page once 2 has passed here.
+
+## Results: markers and half width (2026-12-30, 00:39:34 to 00:59:04, one launch, build 547ba17047eb = 0.3.1 of cf1a6d4)
+
+3840x2160 with HDR, path tracing and Ray Reconstruction, DLSS Performance, stage e. No limit on the frame rate. No crash or `NVRM` line. The next launch (0.3.0) ended with a hung card in the menu: raytracing.md, section 10.
+
+| Part | Result | How |
+|---|---|---|
+| waypoint | **at its object**: -24.7 texels of 3840 between the eyes, the object -23.8; 0 with the setting off | measured |
+| interaction prompt | key and ring at the object. **Fault:** the ring cut off at one side by about 6 texels | measured |
+| prompt with words | words at their depth. **Fault:** the icon beside them stayed on the screen; **fault:** slivers of the last letter behind the words while the camera turns, mostly in the right eye | by eye |
+| reticle | -25.8, the wall -25.5, at 11.5 m; comes forward over near things | measured |
+| `ui_hidden` fade, fade_front | shown without a fault, but nothing was hidden at the time | |
+| the room of the wide second picture, half width on and off twice, at two places | whole each time, pause menus too. 0.3.0 wasn't seen failing there, so this is no proof | by eye |
+| cost, GPU lock, 3 rounds of 12 s | stage e 19.60 ms (51.0 pairs a second), with the HUD flat 19.19: **0.4 ms**. Stage f 50.97 a second: no difference | measured |
+| not covered | health bars, jump points, a marker behind a wall, dialog panel, the Gap, the curtain, "Forms", specks on the jacket, the hallway | |
+
+The three faults have fixes with stand-in cases (feasibility.md, section 17, "new"); they haven't run in the game. In the next launch: the same prompt with words, still and turning; the ring; `$P look` for its dump.
 
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 

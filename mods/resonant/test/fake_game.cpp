@@ -1539,6 +1539,17 @@ int main(int argc, char** argv) {
     CHECK(applied == 2 && u32(0x610) == 3 && self_obj[0x634] && u32(0x5fc) == 3 && u32(0x664) == 2560 && u32(0x604) == 1 && u32(0x688) == 77);
     for (const char* bad : {"pt7", "pt", "speed1", "render1920", "pt0,,rr0"}) write_ini((ini + bad + "\n").c_str()), Sleep(600), frame(w);
     CHECK(applied == 2 && u32(0x610) == 3 && count_of(read_log(), "isn't known: nothing changed") == 5);
+    // The lab's limit on pictures a second, there and gone.
+    auto ten = [&] {
+      frame(w);
+      const ULONGLONG t0 = GetTickCount64();
+      for (int i = 0; i < 10; i++) frame(w);
+      return GetTickCount64() - t0;
+    };
+    write_ini((ini + "\nmax_fps = 20\n").c_str()), Sleep(600);
+    const ULONGLONG limited = ten();
+    write_ini((ini + "\nmax_fps = 0\n").c_str()), Sleep(600);
+    CHECK(limited >= 450 && limited < 700 && ten() < 200);
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }
@@ -1644,6 +1655,11 @@ int main(int argc, char** argv) {
         ui_page.push_back({7, 0.5, 0.55, 0.007, 0.012});                   // the reticle, near one
         ui_page.push_back({8, b.x, b.y + 0.01, 0.03, 0.01, 0});            // with the plain transform the flat ones have
         ui_page.push_back({102, a.x, a.y - 0.03, 0.02, 0.02, -1, true});   // drawn into a texture first
+        ui_page.push_back({10, a.x - 0.02, a.y + 0.03, 0.015, 0.02, -1, false, 1});             // cut with a rectangle that fits it
+        ui_page.push_back({11, a.x - 0.02, a.y - 0.02, 0.01, 0.02, -1, false, 0, true});       // the icon beside it, with a shader of its own
+        ui_page.push_back({12, a.x + 0.02, a.y - 0.02, 0.01, 0.02, -1, false, 2, true});       // both, and
+        ui_page.push_back({13, 0.9, 0.2, 0.05, 0.05, -1, false, 2});                           // something that stays under the same one
+        ui_page.push_back({14, 0.8, 0.2, 0.05, 0.05, -1, false, 3, true});                     // a gauge that isn't a marker
         ui_page.push_back({9, 0.7, 0.9, 0.1, 0.05, 0});                    // flat again
       }
       ui_page_step();
@@ -1671,6 +1687,7 @@ int main(int argc, char** argv) {
     update(true), update(true);
     CHECK(ui_whole == 2);  // the page is told to paint all of itself
     CHECK(at_depth(7, 4, 10) && at_depth(7, 5, 10) && at_depth(7, 6, 30) && at_depth(7, 102, 10));
+    CHECK(at_depth(7, 10, 10) && at_depth(7, 11, 10) && at_depth(7, 12, 10) && flat(7, 13) && flat(7, 14));  // all of one marker at one depth
     CHECK(at_depth(7, 8, 30) && flat(7, 1) && flat(7, 2) && flat(7, 9));  // the constants they share are cut in two
     CHECK(flat(7, 7));  // the reticle, with no depth picture to be had: on the screen
     for (size_t c : {7, 8}) {
@@ -1678,6 +1695,7 @@ int main(int argc, char** argv) {
       CHECK(d.size() == ui_page.size());  // each once
       for (const UiDrawn& e : d) if (e.name == 102) CHECK(e.inside == 2);
       CHECK(std::all_of(d.begin(), d.end(), [](const UiDrawn& e) { return e.alpha == 1; }));
+      for (const UiDrawn& e : d) CHECK(e.lost * W < 1);  // nothing of a marker is cut off at its old place
     }
     // Each eye's panels show that eye's picture: the right one's is the pair's before.
     const auto &l = ui_pictures[calls[7].ui_shown], &q = ui_pictures[calls[8].ui_shown];
@@ -1686,6 +1704,11 @@ int main(int argc, char** argv) {
     a.p[0] = 103, a.p[2] = -250;
     update(true);
     CHECK(at_depth(9, 4, 50) && at_depth(9, 6, 30));
+    // It moves on, a little each time: nothing of it stays where it was, in either eye.
+    for (int i = 0; i < 4; i++) {
+      a.p[0] += 0.3f, calls.clear(), update(true);
+      for (size_t c : {0, 1}) CHECK(ui_pictures[calls[c].ui_shown].size() == ui_page.size());
+    }
     // The switches, live.
     write_ini((on + "ui_markers = 0\n").c_str()), Sleep(600), calls.clear(), update(true), update(true);
     CHECK(flat(2, 4) && flat(2, 6) && flat(2, 8) && flat(2, 102));

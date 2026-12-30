@@ -192,6 +192,17 @@ inline int match(const Piece& p, const std::vector<Anchor>& anchors, int last, b
   return best;
 }
 
+// A rectangle the page cuts with, left to right in texels of a target `width` wide, when what lies under it is moved by `lo` to `hi`: it goes
+// along, or is made wide enough for old and new places when they differ or something under it stays. An edge at the target's own stays there.
+struct Span {
+  double x0, x1;
+};
+inline Span cut_for(double x0, double x1, double width, double lo, double hi, bool still) {
+  if (still || hi - lo > 0.01) lo = std::min(lo, 0.0), hi = std::max(hi, 0.0);
+  const double a = x0 <= 0 ? x0 : std::max(0.0, std::floor(x0 + lo)), b = x1 >= width ? x1 : std::min(width, std::ceil(x1 + hi));
+  return {a, std::max(a, b)};
+}
+
 // The same place seen last: an anchor is kept for a few pairs, because the page shows it late.
 inline const Anchor& newest(const std::vector<Anchor>& anchors, size_t i) {
   const Anchor* best = &anchors[i];

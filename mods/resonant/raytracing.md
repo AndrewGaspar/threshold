@@ -208,3 +208,65 @@ dropping the idea in Assassin's Creed, cheap ray tracing without reservoirs, doe
 
 What two eyes really cost, in time and memory; ray tracing without path tracing; path tracing outside one corridor; half width per eye in the game; where the light grids are centred; whether a
 second Ray Reconstruction viewport behaves; whether the headset or display can hide the noise at low resolution.
+
+## 10. A hung graphics card in the game's menu, 2026-12-30, 01:01:17 (Xid 109)
+
+Facts only. One hang proves no cause. All [M], from the logs of the run (`r19`), the guard, quiverd and the kernel; copies are kept outside the repository.
+
+`Xid 109, name=CONTROLResonant, channel 0x0000003c, errorString CTX SWITCH TIMEOUT, Info 0x5c043`. No other `NVRM` line in the kernel log, which begins on 2026-12-29 at 21:59 (the machine started on 2026-12-28, and what was logged before is gone).
+The guard killed the game in the same second, the instance was down at 01:01:19, the card idle and healthy at 01:01:47 (P8, 55 °C, 27654 MiB free).
+
+**The last seconds** (quiverd's log for the key, the mod's log and its file time for the picture)
+
+| time | what |
+|---|---|
+| 01:01:03.6 | Down: "Open" is chosen under the one game on the Load Game screen. A screenshot after it, finished before 01:01:09 |
+| 01:01:12.33 | Return on "Open": the game goes on to that game's list of saves. **No save was being loaded** |
+| about 01:01:12.5 | the last picture (the mod: none for 5360 ms, written at 01:01:17.85), pair 14086. That was 14994 presents after the start |
+| 01:01:17.78 | the kernel's line |
+
+The next screenshot was asked for 2.5 s after the key, so after the last picture: no capture was running at that moment, no config was changed, nothing recorded.
+Whether the list came up isn't known: there is no picture of it.
+
+**What ran, against the trips through the same menu**
+
+| | slot 2, the hang | slot 1, fine | 00:38, cut off by our script after 25 s |
+|---|---|---|---|
+| build | 0.3.0 (8519b2b82efd) | 0.3.1 (547ba17047eb) | 0.3.1 |
+| 3D in the menu | on, `sbs`, stage e | the same | the same |
+| half width per eye | **on**: 960x1080 rendered for each eye | off: 1920x1080 | off |
+| HUD | flat, painted once | painted per eye | painted per eye |
+| pairs a second in the menu | 205 to 229 | 120 to 136 | not measured |
+| power, temperature in the menu | 475 to 500 W, up to 79 °C | 520 to 550 W, up to 81 °C | not measured |
+| Return on "Open" | 93.5 s after the start: the hang | 92.2 s after the start: fine, and the save loaded after it | never got there |
+
+The same in all three: 3840x2160, HDR, DLSS Performance, path tracing with its denoising and Ray Reconstruction, frame generation off, GE-Proton11-19-hypxr-r2 with ntsync, gamescope at 240 Hz, the same saves,
+one build of the ray scene per pair (`alone` 0). The mod had stopped nothing and logged no fault before the hang.
+The hang came in the second start of the evening that got that far, half a minute after the one before was taken down.
+
+**What else used the card**: the video wallpaper (mpvpaper, 710 MiB), SREyeTracker (498 MiB), hypxr-srweave, Hyprland, quickshell, Chrome, quiver-app, Steam. All of them were there in slot 1 too, and mpvpaper is the same process since 2026-12-28.
+**Not known: whether mpvpaper was drawing** in slot 1, or at the hang. It has used 9 % of a processor core on average since its start, and next to nothing (0.08 s in about 90 s) from 01:02 to 01:04, so it plays at some times and not at others. Nothing logs when.
+
+**Against the earlier cases** (all rayblaster, 2026-12-20, local time, CONTROLResonant, Xid 109 CTX SWITCH TIMEOUT, driver 620.85.02, the user's own desktop sessions, not gamescope; taken from the session records of the my-proton-ge project,
+not from a kernel log we have seen; no mod is mentioned, but that wasn't noted for each)
+
+| time | channel | Info |
+|---|---|---|
+| 12:26:28 | 0x38 | 0x21c01c |
+| 12:30:29 | 0x38 | 0x1dc025 |
+| 14:25:14 | 0x19 | 0x8c01a |
+| 14:32:31 | 0x21 | 0xd8028 (at 14:33:36 an Xid 31, MMU fault, from the same process) |
+| 14:42:44 | 0x1c | 0x8c01e |
+| 15:07:12 | 0x1c | 0x8c022 |
+| 15:13:00 | 0x1c | 0x8c022 |
+| 15:19:59 | 0x1c | 0x8c020 |
+| 15:39:34 | 0x1c | 0x2ac020 |
+| 21:25:20 | 0x37 | 0x2c038 |
+
+None is equal to ours (0x3c, 0x5c043), but they also differ among themselves, so the values neither link ours to them nor separate it from them.
+Many of them came within about a second of opening a menu or a dialogue choice with path tracing on; ours came within about half a second of a menu key, with path tracing on.
+That project's leading suspect is the mpvpaper wallpaper (with it paused, the same settings ran about 2 hours without an Xid); not proven. It never got the hang in the lab: 26 menu cycles in gamescope, 30 under headless Hyprland.
+Control's hangs with two scene builds per update were Xid 13 and 109 too [C].
+
+**For contrast, without an Xid**: 137 minutes of the user's own play with 0.3.0, half width on at first and then off (how long isn't noted here); 20 minutes of slot 1 with 0.3.1, in which half width was switched on and off six times, in the world and in the pause menu;
+the runs in LAB.md, among them the long one at half width (df30ae5).

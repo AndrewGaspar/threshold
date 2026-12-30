@@ -538,7 +538,7 @@ switches of the passes, corrects what doesn't go together, and calls `0x3018de0`
 ## 17. Markers and the reticle at their depth
 
 `src/markers.cpp`, `src/markers_logic.h` (the rules, tested alone in `test/markers_test.cpp`), stand-in case `markers`. [S] from the exe, the UI library and the
-game's own page; **not run in the game yet** (LAB.md, "Markers and the reticle").
+game's own page; [M] from one launch, 2026-12-30 (LAB.md, "Results: markers and half width"). What is marked **new** was written after it and hasn't run in the game.
 
 **How the game places them.** One function projects a world position for the HUD: `0x181eed0(out {x, y} 0..1, world, view, clamp)`, matrix at view `+0x1c8`. The result
 goes to the page as a property, and the page puts the element there with a transform. So the page has no depth, but the game had it a moment before. No list of icons:
@@ -558,6 +558,16 @@ the width) belongs to it; smaller things within 0.05 of the width are its parts 
 else changed. When a marked element shares its constants with one that isn't, the commands are cut in two and the constants written again between them. The page's vertices are written into memory of the mod's first,
 because the game's upload memory is slow to read; the buffers are discarded with each map (type 3 at `+0x58`), so the whole copy at the unmap is right.
 The page is told to paint all of itself (byte `+0x97` of its packet, `cohtml+0x858c`): it redraws only where something changed, and doesn't know what we moved.
+**New:** the byte is half of it [S]. The library has a switch for views that are painted anew each time (view `+0x289`): with it, it also adds the whole view to the region of what changed (`cohtml+0x32dc`), which the packet takes
+along and which is what gets cleared. With the byte alone, slivers of a label stayed behind it for some pictures while the camera moved, on the side it had been moved to [M]. Now both.
+
+**New: what else belongs to a marker** [S].
+
+- Rectangles that cut (command 10, `{on, x, y, w, h}` in texels). A prompt's ring lies in a tight one and lost as much as it was moved, about 6 texels of 3840 [M]. Each eye gets a rectangle of its own: moved along if all under it moves alike,
+  else wide enough for both places.
+- Draws with a shader of the page's own (command 7): the transform is in the command (`+0x80`), not in the constants, with the same arithmetic. One a gauge of an ability slot, one the icon of a prompt, by their places in the
+  list [inferred]: seven a paint, as counted [M]. The icon stayed on the screen beside its moved words [M]. It now goes with them; it doesn't fade with `ui_hidden = fade`.
+- Instanced draws (command 0x12) and other vertices are still left where they are. `debug.ui_dump` names each.
 The right eye's panels show the right eye's own backdrop, one pair late.
 
 **Depth.** Its own, 1 / distance. When at least 60 % (35 % once hidden) of the scene right around it, as the right eye saw it, is nearer by over 0.5 m and 5 %, it is hidden: `stereo.ui_hidden` says whether it goes in front of that (0.5 % nearer), fades
@@ -567,7 +577,8 @@ The scene's depth is the close-up limit's (72 rows, every fourth texel), copied 
 
 **It gives up** (log: `markers go back to the screen: ...`) when the page is drawn with more than one sample or in pieces that begin without a target. With another UI library it never starts.
 
-**Assumed, for the lab to check:** the projection and the page's transform agree within a texel; every marker is drawn with that vertex; clip rectangles don't cut moved markers; what painting the whole page twice costs at 3840x2160.
+**Checked** [M]: the projection and the page's transform agree (a waypoint on its object: -24.7 against -23.8 texels of 3840; the reticle on a wall: -25.8 against -25.5). Painting the page twice at 3840x2160: 0.4 ms of 19.6.
+**Not seen yet:** health bars, jump points, a marker behind a wall, a dialog panel, and all that is new above.
 
 ## 18. The infinite hallway: pictures an effect graph feeds back to itself
 

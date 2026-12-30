@@ -9,15 +9,20 @@ struct UiElement {
   double x, y, w, h;  // of the picture, 0..1: where its transform puts its middle
   int row = -1;       // of its transform in the constants; -1: one of its own
   bool layer = false;  // drawn into a texture of its own, which is then drawn into the page
+  int cut = 0;         // cut with a rectangle that fits it tightly; neighbours with the same number share one
+  bool effect = false; // drawn with a shader of the page's own, its transform in the command
 };
 struct UiDrawn {
   int name;
   double x, y, w, alpha;
   const void* backdrop;
   int inside;  // a layer's content, the name in it: 0 none
+  double lost;  // of its width, to the rectangle
 };
 static std::vector<UiElement> ui_page;
 static std::map<const void*, std::vector<UiDrawn>> ui_pictures;  // by d3d texture
+static std::map<int, std::array<double, 4>> ui_was;  // where the page had each name last: x0, y0, x1, y1
+static bool ui_all_changed, ui_clear_all;            // the view's whole area is in what has changed; in the picture painted now
 static int ui_bad;  // something the real backend would choke on
 static int ui_executes, ui_whole;
 
@@ -74,6 +79,7 @@ static void t_execute(uint8_t* self, const UiCommands* buffers, uint32_t n, cons
   for (uint32_t i = 0; i < m; i++) ui_constants[writes[i].id].assign((const uint8_t*)writes[i].data, (const uint8_t*)writes[i].data + writes[i].bytes);
   // A write goes to new memory: what is bound keeps what was in it then. Bindings outlive a call.
   static std::vector<uint8_t> vs, ps;
+  static double cut[2] = {-1e9, 1e9};  // left and right of the rectangle, 0..1
   for (uint32_t b = 0; b < n; b++)
     for (uint32_t i = 0; i < buffers[b].count; i++) {
       const auto* p = reinterpret_cast<const uint32_t*>(buffers[b].data + buffers[b].list[i][1]);
@@ -84,11 +90,25 @@ static void t_execute(uint8_t* self, const UiCommands* buffers, uint32_t n, cons
           const void* depth = nullptr;
           uint8_t view;
           reinterpret_cast<void (*)(void*, int, int, const void**, const void**, uint8_t*)>(base + 0x3532350)(self, int(p[0]), -1, &ui_bound, &depth, &view);
+          cut[0] = -1e9, cut[1] = 1e9;
           break;
         }
-        case 9: ui_pictures[ui_bound].clear(); break;
+        case 9:  // the page's own texture: what has changed. Something of an element that reaches past its place stays behind.
+          std::erase_if(ui_pictures[ui_bound], [&](const UiDrawn& d) {
+            const auto w = ui_was.find(d.name);
+            return ui_clear_all || p[0] != 1 || w == ui_was.end() || (d.x - d.w / 2 > w->second[0] - 1e-6 && d.x + d.w / 2 < w->second[2] + 1e-6);
+          });
+          break;
+        case 10: {
+          float f[5];
+          memcpy(f, p, sizeof f);
+          const double width = at_of<uint32_t>((void*)ui_bound, 0);
+          cut[0] = p[0] & 1 ? int(f[1]) / width : -1e9, cut[1] = p[0] & 1 ? int(f[1] + f[3]) / width : 1e9;
+          break;
+        }
         case 0xe: ui_read = reinterpret_cast<const void* (*)(void*, int)>(base + 0x35342e0)(self, int(p[2])); break;
-        case 6:
+        case 6: case 7:
+          if (buffers[b].list[i][0] == 7 && strcmp(at_of<const char*>((void*)p, 0xd0), "a ring")) ui_bad++;
           for (uint32_t k = p[1]; k < p[1] + p[0]; k += 6) {
             double lo = 1e9, hi = -1e9, y = 0;
             float name = 0, alpha = 0;
@@ -100,15 +120,17 @@ static void t_execute(uint8_t* self, const UiCommands* buffers, uint32_t n, cons
               memcpy(pos, v, 12), memcpy(uv, v + 16, 16);
               const uint32_t row = (v[13] & 15u) << 8 | v[12], look = uint32_t(v[14]) << 4 | v[13] >> 4;
               float r[4][4], l[4];
-              if (vs.size() < (row + 4) * 16 || ps.size() < (look + 2) * 16) { ui_bad++; continue; }
-              memcpy(r, &vs[row * 16], 64), memcpy(l, &ps[(look + 1) * 16], 16);
+              if (buffers[b].list[i][0] == 7) memcpy(r, p + 0x20, 64), l[3] = 1;
+              else if (vs.size() < (row + 4) * 16 || ps.size() < (look + 2) * 16) { ui_bad++; continue; }
+              else memcpy(r, &vs[row * 16], 64), memcpy(l, &ps[(look + 1) * 16], 16);
               auto at_row = [&](int q) { return pos[0] * r[q][0] + pos[1] * r[q][1] + r[q][3]; };
               const double x = at_row(0) / at_row(3);
               lo = std::min(lo, x), hi = std::max(hi, x), y += at_row(1) / at_row(3) / 6;
               name = uv[0], alpha = l[3];
             }
             const auto& read = ui_pictures[ui_read];
-            ui_pictures[ui_bound].push_back({int(name), (lo + hi) / 2, y, hi - lo, alpha, at_of<void*>(self, 0x858), name >= 100 && !read.empty() ? read[0].name : 0});
+            ui_pictures[ui_bound].push_back({int(name), (lo + hi) / 2, y, hi - lo, alpha, at_of<void*>(self, 0x858), name >= 100 && !read.empty() ? read[0].name : 0,
+                                             std::max(0.0, cut[0] - lo) + std::max(0.0, hi - cut[1])});
           }
           break;
         default: break;
@@ -129,7 +151,7 @@ static void ui_paint_page() {
   };
   transform(0, 0, 1, 1);
   uint32_t vertices = 0, indices = 0;
-  auto quad = [&](int name, double x0, double y0, double x1, double y1, uint32_t row) {
+  auto quad = [&](int name, double x0, double y0, double x1, double y1, uint32_t row, bool effect = false) {
     const uint32_t look = uint32_t(looks.size() / 4);
     uint32_t type = name >= 100 ? 3 : 0;
     float first[4]{};
@@ -141,15 +163,35 @@ static void ui_paint_page() {
       vertices++;
     }
     for (uint16_t k : {0, 1, 2, 2, 1, 3}) memcpy(x + 2 * indices++, &k, 2);
-    list.push_back({6, {6, indices - 6, vertices - 4}});
+    if (!effect) return void(list.push_back({6, {6, indices - 6, vertices - 4}}));
+    std::vector<uint32_t> a(0x3a);
+    static const char* const ring = "a ring";
+    a[0] = 6, a[1] = indices - 6, a[2] = vertices - 4;
+    memcpy(&a[0x20], &transforms[row * 4], 64), memcpy(&a[0x34], &ring, 8);
+    list.push_back({7, a});
   };
   const std::pair<uint32_t, std::vector<uint32_t>> page_target{8, {1, ~0u}}, layer_target{8, {2, ~0u}};
   for (const UiElement& e : ui_page)
     if (e.layer) list.push_back(layer_target), list.push_back({9, {2}}), quad(e.name - 100, 0, 0, 1, 1, 0);
   list.push_back(page_target), list.push_back({9, {1}}), list.push_back({0xe, {0, 1, 2}});
-  for (const UiElement& e : ui_page) {
+  auto cut = [&](bool on, double x0, double y0, double x1, double y1) {
+    const float f[4] = {float(x0 * W), float(y0 * H), float((x1 - x0) * W), float((y1 - y0) * H)};
+    std::vector<uint32_t> a(5);
+    a[0] = 0xcccccc00 | on, memcpy(&a[1], f, sizeof f), list.push_back({10, a});
+  };
+  int cutting = 0;
+  for (size_t i = 0; i < ui_page.size(); i++) {
+    const UiElement& e = ui_page[i];
+    if (e.cut != cutting && !e.cut) cut(false, 0, 0, 0, 0);
+    if (e.cut != cutting && e.cut) {
+      double b[4] = {1e9, 1e9, -1e9, -1e9};
+      for (const UiElement& o : ui_page)
+        if (o.cut == e.cut) b[0] = std::min(b[0], o.x - o.w / 2), b[1] = std::min(b[1], o.y - o.h / 2), b[2] = std::max(b[2], o.x + o.w / 2), b[3] = std::max(b[3], o.y + o.h / 2);
+      cut(true, b[0], b[1], b[2], b[3]);
+    }
+    cutting = e.cut;
     if (e.row == 0) quad(e.name, e.x - e.w / 2, e.y - e.h / 2, e.x + e.w / 2, e.y + e.h / 2, 0);
-    else quad(e.name, -e.w / 2 * W, -e.h / 2 * H, e.w / 2 * W, e.h / 2 * H, transform(e.x, e.y, 1.0 / W, 1.0 / H));
+    else quad(e.name, -e.w / 2 * W, -e.h / 2 * H, e.w / 2 * W, e.h / 2 * H, transform(e.x, e.y, 1.0 / W, 1.0 / H), e.effect);
   }
   reinterpret_cast<void (*)(void*, int)>(base + 0x352f300)(ui_backend, 7), reinterpret_cast<void (*)(void*, int)>(base + 0x352f570)(ui_backend, 8);
   list.insert(list.begin(), {{1, {0, 1, 21}}, {2, {0, 1, 22}}, {4, {7}}, {5, {8}}});
@@ -162,17 +204,20 @@ static void ui_paint_page() {
   const UiCommands buffers[2] = {{rows, (const uint8_t*)bytes.data(), half, 0}, {rows + half, (const uint8_t*)bytes.data(), uint32_t(commands.size()) - half, 0}};
   const UiWrite writes[2] = {{21, 0, transforms.data(), int32_t(transforms.size() * 4), 0}, {22, 0, looks.data(), int32_t(looks.size() * 4), 0}};
   reinterpret_cast<void (*)(void*, const UiCommands*, uint32_t, const UiWrite*, uint32_t)>(base + 0x3530b70)(ui_backend, buffers, 2, writes, 2);
+  for (const UiElement& e : ui_page) ui_was[e.name] = {e.x - e.w / 2, e.y - e.h / 2, e.x + e.w / 2, e.y + e.h / 2};
 }
 static void t_paint_view(void*, uint8_t* view, int, int, char) {
   if (view == ui_nodes[1] + 0x28) ui_paint_page();
 }
 // The packet of the page's next picture: byte 0x97 = all of it.
 static uint8_t ui_packet[0x100];
-static void t_packet(void*, uint8_t** out) { memset(ui_packet, 0, sizeof ui_packet), *out = ui_packet; }
+static int ui_view;
+static void t_packet(void*, uint8_t** out) { memset(ui_packet, 0, sizeof ui_packet), *out = ui_packet, ui_clear_all = std::exchange(ui_all_changed, false); }
+static void t_changed_all(void* view) { ui_bad += view != &ui_view, ui_all_changed = true; }
 static void ui_page_step() {
   if (!ui_library) return;
   uint8_t* packet = nullptr;
-  reinterpret_cast<void (*)(void*, uint8_t**)>(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"cohtml.WindowsDesktop.dll")) + 0x858c)(nullptr, &packet);
+  reinterpret_cast<void (*)(void*, uint8_t**)>(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"cohtml.WindowsDesktop.dll")) + 0x858c)(&ui_view, &packet);
   ui_whole += packet[0x97];
 }
 // World to screen, as the game's: 0..1 from the top left.
@@ -226,6 +271,12 @@ static void ui_code(Put put, uint8_t* ret, uint8_t* thunks) {
     put(p, "48 89 5c 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8b ec 48 83 ec 70 45 33 f6 4c 8d b9 38 1e 00 00 4c 89 32 "
            "48 83 c4 70 41 5f 41 5e 41 5d 41 5c 5f 5e 5d ff 25 00 00 00 00");
     void* body = (void*)t_packet;
+    memcpy(p, &body, 8);
+    p = library + 0x32dc;
+    VirtualProtect(p, 0x80, PAGE_EXECUTE_READWRITE, &old);
+    put(p, "48 83 ec 48 8b 81 d8 01 00 00 48 8d 54 24 20 0f 57 c0 48 c7 44 24 20 00 00 00 00 0f 57 c9 c7 44 24 28 00 00 00 00 "
+           "48 83 c4 48 ff 25 00 00 00 00");
+    body = (void*)t_changed_all;
     memcpy(p, &body, 8);
     ui_library = true;
   }

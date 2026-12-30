@@ -93,6 +93,22 @@ std::string rates() {
   return b;
 }
 
+// [debug] max_fps: menus run at over 200 pictures a second otherwise. A lab limit: to the millisecond, no more.
+std::atomic<int> g_max_fps{0};
+void limit() {
+  static int64_t next = 0;
+  const int fps = g_max_fps;
+  if (fps <= 0) {
+    next = 0;
+    return;
+  }
+  LARGE_INTEGER f, now;
+  QueryPerformanceFrequency(&f), QueryPerformanceCounter(&now);
+  const int64_t wait = next - now.QuadPart;
+  if (wait > 0) Sleep(DWORD((wait * 1000 + f.QuadPart - 1) / f.QuadPart));
+  next = std::max<int64_t>(next, now.QuadPart) + f.QuadPart / fps;
+}
+
 void restart_counts() { g_frames = 0, g_since_ms = GetTickCount64(), g_native_since = g_native; }
 
 std::atomic<void*> g_self{nullptr};
@@ -112,13 +128,15 @@ void live_register() {
     g_want = v, g_changed = true;
     g_on = true;
   });
+  cfg_listen("debug.max_fps", [](const std::string&, const std::string& v) { g_max_fps = std::clamp(atoi(v.c_str()), 0, 1000); });
   lab_verb("renderer", verb_renderer);
 }
 
-bool live_wanted() { return g_on; }
+bool live_wanted() { return g_on || g_max_fps > 0; }
 void live_native_present() { g_native++; }
 
 void live_presented(void* self) {
+  limit();
   if (!g_on) return;
   g_self = self;
   g_frames++;
