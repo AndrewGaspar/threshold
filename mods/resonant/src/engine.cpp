@@ -23,6 +23,7 @@
 #include "half.h"
 #include "live.h"
 #include "markers.h"
+#include "nav.h"
 #include "pair.h"
 #include "rays.h"
 #include "record.h"
@@ -114,6 +115,7 @@ uintptr_t hk_render(void* self, const uint8_t* options, void* capture, void* deb
     trace_cut(global<uint8_t>(kCutFlag) != 0);
     if (options[kOptWorld]) trace_view(options + kOptView, kView);  // the game's camera, before any move
   }
+  if (options[kOptWorld]) nav_view(options + kOptView);
   uintptr_t r;
   Frame f{self, options, capture, debugger};
   if (pair_render(f, render_once, &r)) return r;
@@ -337,6 +339,7 @@ void engine_start() {
   }
   update();
   pair_start();
+  if (known_build()) nav_start();
   // stereo.output is read at launch. The list matches dist/quiver-options.toml (test/run compares them).
   if (known_build())
     quiver_live({"stereo.mode", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes",
