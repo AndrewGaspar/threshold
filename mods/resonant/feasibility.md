@@ -435,9 +435,14 @@ more, up to 16 updates old: a light that only one eye sees has its flare in both
 Control's (`src/stereo_common/comfort.h`, `max_crossed`, 3 % of the width in cutscenes, 2.5 times that in play). It works in the game's opening scene [L] (LAB.md, third try of `new`); the
 reading back was tested on a real Direct3D 12 device (vkd3d-proton, AMD) with `src/stereo_common/test/rows_test.cpp`.
 
-- **Near depth:** the linear depth the graph keeps for the next frame (name hash `0xca970354dafdca24`, R16 or R32 float, render size). At
-  Present, 18 rows are copied without waiting, ten times a second, and at every pair while a new shot has no reading. The nearest 5 % count. It holds
+- **Near depth:** the linear depth the graph keeps for the next frame (name hash `0xca970354dafdca24`, R16 or R32 float, render size). After the
+  engine's present, 18 rows are copied without waiting, ten times a second, and at every pair while a new shot has no reading (or, for the markers,
+  72 rows at every pair). The nearest 5 % count. It holds
   metres, to within about 10 % [L]; `near_m` in the lab's `stereo` answer shows it.
+- **On the renderer's thread and the engine's queue** (`0x5ed76a8`), since 0.4.2. Until then it hung on the swapchain's Present. With frame generation Streamline
+  presents on another thread [L: the log of a session with 0.4.1 and dynamic mode: the renderer is thread 668, "no depth reading: no linear depth" came from thread 900,
+  0.45 s after generation began], at any time in the next pair, while the engine makes its list of textures anew. So depth could come from an unfinished picture,
+  and [S, not seen] a list or a buffer just freed could be read. The queue was the one the swapchain was made with, which Streamline chooses. Stand-in case `thread`.
 - **Cutscene signal:** the game's `timeline_cinematics_control` (`0x18c5f20`), run at every update, leaves whether a timeline controls the camera and
   whether it takes the controls away. Either counts as a cutscene. Without word from it for 0.5 s, or on another build, it is play. Whether
   conversations set it isn't known. The renderer's own `g_bCinematicActive` is never written, so it is no use.

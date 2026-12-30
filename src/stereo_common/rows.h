@@ -6,7 +6,7 @@
 struct ID3D12CommandQueue;
 
 // Rows of one of the engine's depth textures (R16 or R32 float), read back without waiting for the GPU.
-// All calls on the thread that presents.
+// All calls on one thread, the one that renders: not in the swapchain's Present if frame generation may call that on another.
 namespace th::stereo_common {
 
 // Byte offsets in the engine's d3d texture, which each game's build has elsewhere.

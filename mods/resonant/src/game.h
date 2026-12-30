@@ -130,6 +130,13 @@ constexpr th::stereo_common::RowsTexture kD3dTexture{.width = 0x00, .height = 0x
                                                      .holder = 0x30, .in_place = 0x30, .value = 8};
 
 // Used by more than one file.
+// The queue the engine renders on. The swapchain's may be another: Streamline makes the swapchain when frame generation is on.
+constexpr uintptr_t kQueue = 0x5ed76a8;  // object with the ID3D12CommandQueue* at +0x10
+inline ID3D12CommandQueue* engine_queue() {
+  ID3D12CommandQueue* queue = nullptr;
+  if (auto* holder = global<const uint8_t*>(kQueue)) memcpy(&queue, holder + 0x10, sizeof queue);
+  return queue;
+}
 // rend::RendererInterface, "apply these settings" (self, settings, force the output mode). The game sends the settings as a packet
 // to the renderer's thread; its handler (0x3247850) only calls this, as begin's, renderFrame's and present's do with theirs.
 constexpr Target kApply{"apply settings", 0x30174f0, "48 8b c4 55 41 56 48 8d a8 98 fe ff ff 48 81 ec 58 02 00 00"};
