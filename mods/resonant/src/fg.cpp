@@ -2,8 +2,11 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
@@ -68,12 +71,16 @@ struct State {
   uint8_t dynamic = 0;
 };
 static_assert(sizeof(State) == 0x58);
-struct GameOptions {  // the start of sl::DLSSGOptions: what we read or change
+struct GameOptions {  // sl::DLSSGOptions, version 5; named: what we read or change
   SlStruct base;
-  uint32_t mode, frames, flags;
+  uint32_t mode, frames, flags, sizes[13];
+  void* on_error;
+  uint32_t reserved, queues, own_hud;
+  float target;  // dynamic mode: pictures per second to aim at; 0: the monitor's refresh rate
 };
+static_assert(offsetof(GameOptions, target) == 0x74 && sizeof(GameOptions) == 0x78);
 constexpr uint32_t kOptionsType = 0xfac5f1cb;
-constexpr uint32_t kModeOff = 0, kOnlyGenerated = 1, kKeepWhenOff = 8;
+constexpr uint32_t kModeOff = 0, kModeDynamic = 3, kOnlyGenerated = 1, kKeepWhenOff = 8;
 using SetTag_t = int (*)(const void* token, const void* viewport, const Tag*, uint32_t count, void* list);
 using GetState_t = int (*)(const Viewport&, State&, const void*);
 using SetOptions_t = int (*)(const Viewport&, GameOptions&);
@@ -91,6 +98,14 @@ bool g_right_used = false;                // viewport 2 has had options
 std::atomic<uint32_t> g_sent[3]{}, g_released{0}, g_tag_errors{0};
 std::atomic<uint32_t> g_status[2]{}, g_presented[2]{}, g_mode{0}, g_frames{0}, g_most{0}, g_memory_mb{0};
 std::atomic<int> g_result[2]{};
+// What Streamline made of it. The count is one for the whole back buffer (feasibility.md section 15), so there is none per eye.
+std::atomic<uint32_t> g_now{0};         // pictures shown for the last present, the rendered one included: the factor
+std::atomic<uint32_t> g_factors[6]{};   // pairs shown with 1, 2, ... 6 pictures
+std::atomic<uint32_t> g_changes{0};     // times that differed from the pair before
+std::atomic<bool> g_dynamic{false};     // Streamline can do dynamic mode here
+// [debug] fg_target: dynamic mode's aim in 3D instead of the game's; "A/B": each for 30 pairs in turn, so that the factor changes.
+std::atomic<float> g_target[2]{};
+std::atomic<float> g_target_sent{0};
 std::atomic<int> g_limit{-1};  // viewports Streamline says it takes; -1: not asked, or no answer
 
 Viewport viewport(uint32_t value) {
@@ -128,7 +143,7 @@ SetOptions_t o_send_options;
 
 int our_get_state(const Viewport& v, State& s, const void* options) {
   const int r = o_get_state(v, s, options);
-  if (!r) g_status[0] = s.status, g_presented[0] += s.presented, g_most = s.most;
+  if (!r) g_status[0] = s.status, g_presented[0] += s.presented, g_most = s.most, g_now = s.presented, g_dynamic = s.dynamic != 0;
   return r;
 }
 
@@ -147,12 +162,33 @@ void say_state(Shown shown) {
            now.mode, now.frames, now.result[0], now.status[0], now.result[1], now.status[1]);
 }
 
+// The present before this one was a pair with frame generation on: with which factor? The game has just asked for the state.
+void count_factor(bool pair) {
+  static bool was_pair = false;
+  static uint32_t was = 0;
+  if (std::exchange(was_pair, pair)) {
+    const uint32_t n = g_now;
+    if (n >= 1 && n <= std::size(g_factors)) g_factors[n - 1]++;
+    if (was && n != was) g_changes++;
+    was = n;
+  } else {
+    was = 0;
+  }
+}
+
+// Both eyes always get the same options in the same present, or neither generates. Streamline then takes one count for the
+// whole back buffer, in dynamic mode too, where it chooses one per present.
 int our_send_options(const Viewport& v, GameOptions& o) {
   if (o.base.type[0] != kOptionsType) return o_send_options(v, o);
   const void* token = global<const void*>(kFrameToken);
   const bool both = token && g_tagged[0].exchange(nullptr) == token;
   const Shown shown = g_tagged[1].exchange(nullptr) == token && both ? kPair : pair_packed() ? kPacked : kOwn;
-  const uint32_t mode = o.mode, flags = o.flags;
+  const uint32_t mode = o.mode, flags = o.flags, frames = o.frames;
+  const bool aims = o.base.version >= 5 && o.mode == kModeDynamic;
+  const float target = aims ? o.target : 0;
+  if (const float t = g_target[g_sent[kPair] / 30 % 2]; aims && shown == kPair && t > 0) o.target = t;
+  g_target_sent = aims ? o.target : 0;
+  count_factor(shown == kPair && mode != kModeOff);
   if (shown == kPacked) o.mode = kModeOff;  // one viewport can't generate for two halves
   if (shown == kPair && g_only_generated) o.flags |= kOnlyGenerated;
   const uint32_t sent = o.mode;
@@ -167,8 +203,13 @@ int our_send_options(const Viewport& v, GameOptions& o) {
     g_right_used = shown != kOwn;
     State s;
     if (!o_get_state(right, s, nullptr)) g_status[1] = s.status, g_presented[1] += s.presented;
+    if (shown == kPair && (r || g_result[1])) {  // one eye refused: the other doesn't generate alone, not even for this present
+      o.mode = kModeOff, o.frames = 1;  // 1: a count it finds too high is refused even with the mode off
+      o_send_options(v, o), o_send_options(right, o);
+    }
   }
-  o.mode = mode, o.flags = flags;
+  o.mode = mode, o.flags = flags, o.frames = frames;
+  if (aims) o.target = target;
   g_mode = sent, g_frames = o.frames, g_sent[shown]++;
   say_state(shown);
   if (shown == kPair && (r || g_result[1]) && !g_failed.exchange(true))
@@ -210,6 +251,12 @@ void fg_register() {
   });
   cfg_listen("debug.", [](const std::string& id, const std::string& v) {
     if (id == "debug.only_generated") g_only_generated = v == "1";
+    if (id == "debug.fg_target") {
+      const size_t slash = v.find('/');
+      auto rate = [](const char* s) { return std::clamp(float(atof(s)), 0.f, 1000.f); };
+      g_target[0] = rate(v.c_str());
+      g_target[1] = slash == std::string::npos ? g_target[0].load() : rate(v.c_str() + slash + 1);
+    }
   });
 }
 
@@ -269,20 +316,23 @@ FgPictures::~FgPictures() {
 void fg_trace(std::vector<std::string>& kv) {
   if (!g_installed) return;
   char b[300];
-  snprintf(b, sizeof b, "fg=%s, mode %u, %u per picture (most %u), status %#x %#x, presented %u %u, sent own %u packed %u pair %u",
-           g_failed ? "refused" : g_running ? "running" : "waiting", g_mode.load(), g_frames.load(), g_most.load(), g_status[0].load(),
-           g_status[1].load(), g_presented[0].load(), g_presented[1].load(), g_sent[0].load(), g_sent[1].load(), g_sent[2].load());
+  snprintf(b, sizeof b, "fg=%s, mode %u, %u per picture (most %u), factor now %u, status %#x %#x, presented %u %u, sent own %u packed %u pair %u",
+           g_failed ? "refused" : g_running ? "running" : "waiting", g_mode.load(), g_frames.load(), g_most.load(), g_now.load(),
+           g_status[0].load(), g_status[1].load(), g_presented[0].load(), g_presented[1].load(), g_sent[0].load(), g_sent[1].load(), g_sent[2].load());
   kv.push_back(b);
 }
 
 std::string fg_json() {
-  char b[420];
+  char b[640];
   snprintf(b, sizeof b,
            "{\"wanted\":%s,\"hooked\":%s,\"running\":%s,\"refused\":%s,\"mode\":%u,\"frames\":%u,\"most\":%u,\"viewports\":%d,\"status\":[%u,%u],"
-           "\"results\":[%d,%d],\"presented\":[%u,%u],\"sent\":{\"own\":%u,\"packed\":%u,\"pair\":%u},\"tag_errors\":%u,\"released\":%u}",
+           "\"results\":[%d,%d],\"presented\":[%u,%u],\"sent\":{\"own\":%u,\"packed\":%u,\"pair\":%u},\"tag_errors\":%u,\"released\":%u,"
+           "\"now\":%u,\"factors\":[%u,%u,%u,%u,%u,%u],\"changes\":%u,\"target\":%.1f,\"dynamic\":%s}",
            fg_wanted() ? "true" : "false", g_installed ? "true" : "false", g_running ? "true" : "false", g_failed ? "true" : "false", g_mode.load(),
            g_frames.load(), g_most.load(), g_limit.load(), g_status[0].load(), g_status[1].load(), g_result[0].load(), g_result[1].load(),
-           g_presented[0].load(), g_presented[1].load(), g_sent[0].load(), g_sent[1].load(), g_sent[2].load(), g_tag_errors.load(), g_released.load());
+           g_presented[0].load(), g_presented[1].load(), g_sent[0].load(), g_sent[1].load(), g_sent[2].load(), g_tag_errors.load(), g_released.load(),
+           g_now.load(), g_factors[0].load(), g_factors[1].load(), g_factors[2].load(), g_factors[3].load(), g_factors[4].load(), g_factors[5].load(),
+           g_changes.load(), double(g_target_sent.load()), g_dynamic ? "true" : "false");
   return b;
 }
 

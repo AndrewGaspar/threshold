@@ -493,10 +493,29 @@ keeps data per viewport and evaluates all at the present. Its text "supports jus
 - The game keeps Streamline's functions in two pointers (`0x5ed7938` state, `0x5ed7940` options). The mod puts its own there: viewport 2 gets the same options
   in the same present. An update without a pair but in halves (a menu) switches both off and keeps their memory. With the game's own picture
   viewport 1 has the whole back buffer again, and viewport 2 is off and lets its memory go.
-- Streamline does the rest as before: generating, pacing, multi frame, dynamic mode.
+- Streamline does the rest as before: generating, pacing, multi frame, dynamic mode (next paragraph).
 - The picture without HUD is as wide as the output, a half is half as wide: Streamline says it ignores one that doesn't match. So the HUD may smear
   in generated pictures [G].
-- If Streamline refuses viewport 2, 3D refuses frame generation as before, and says so.
+- If Streamline refuses either viewport, both are switched off before that same present, then 3D refuses frame generation as before, and says so.
+
+**One factor for both eyes, fixed or dynamic** [S: the shipped `sl.dlss_g.dll` 2.12.130, sha256 abe382a0, its `sl.reflex.dll` and `sl.common.dll`; the mod's
+part on the stand-in; nothing of it run in the game]. RVAs of `sl.dlss_g.dll` unless named:
+- At each present `0x45bc0` makes one record from all viewports' options (`0x49350` once per viewport): the highest count, the highest target rate, and
+  "on" before "dynamic". Every viewport is then evaluated with the count in that record: `0x3e6f0` hands it to `0x5df60`, which sets NGX's
+  `DLSSG.MultiFrameCount` from it. A viewport has no count of its own at that point. So two factors in one picture can't happen, whatever each eye asked for.
+- What can happen is one eye without generated pictures: a viewport whose options are off, whose constants are missing or whose NGX part couldn't be made
+  is left out. The mod sends both the same options or switches both off; the lab's picture checks look for the rest (a half that stands still).
+- Dynamic mode (`0x46460`) chooses the count once per present, in that same record: `n = round(target x frame time - 1)`, kept while the exact value is less
+  than 0.8 from the count in use, at most the driver's maximum (5 generated). It may be 0: nothing is generated when the rate is there already.
+  The frame time is that between the last two frames' "simulation start" markers (`sl.reflex` `0x3cfc0`, `0x3d8a0`; no smoothing): one marker per update,
+  so with two eyes it is the time of a pair. Without markers the count stays as it is, 0 at first.
+- The target: the game's number if it sets one (`0x5cd4a20`), else the refresh rate of the monitor the window is on (`sl.common` `0x6b960`, QueryDisplayConfig).
+  Both halves go to that one display, so its rate is the right aim for pairs too. A dynamic mode of our own would add nothing.
+- Dynamic mode needs a driver with the "required components" (`0x3c4d0`: a number of at least 0x20018; what it counts is not traced); the game asks at start
+  and passes dynamic mode on only then (`0x5cd4a1c`).
+- The state's "pictures presented" is one number for the back buffer (`0x561d0`), so it can't tell the eyes apart. The mod counts pairs by it: `fg.now`, `fg.factors`,
+  `fg.changes` in the lab's `stereo` state.
+- `[debug] fg_target = RATE` replaces the aim in 3D for both eyes alike; `A/B` takes turns, 30 pairs each, so that the factor changes while running.
 
 **Where it is switched, and how the mod keeps it off** [S; the mod's part on the stand-in, `test/run` cases `wide` and `wide-fg`]:
 - `0x30174f0` applies the settings: the renderer's `+0x61c` = DLSS frame generation (0 off, 6 dynamic), `+0x620` = FSR's. It zeroes the first

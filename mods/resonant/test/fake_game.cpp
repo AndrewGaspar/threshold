@@ -312,7 +312,9 @@ struct Texture {
   uint32_t w;
 };
 struct SlView {
-  uint32_t mode = 0, frames = 0, flags = 0, part[4]{};  // part: top, left, width, height; no width: all of it
+  uint32_t mode = 0, frames = 0, flags = 0;
+  float target = 0;
+  uint32_t part[4]{};  // part: top, left, width, height; no width: all of it
   int options = 0;                                      // times the options came
   const void* tagged = nullptr;                         // the frame its pictures were tagged for
   Texture* pictures[5]{};
@@ -339,16 +341,43 @@ static int t_set_tag(const void* token, const uint8_t* viewport, const uint8_t* 
   memcpy(sl[view].part, tag + 0x30, 16);
   return 0;
 }
+// What sl.dlss_g.dll 2.12.130 makes of the viewports at a present (feasibility.md section 15): one count for all of them. Fixed:
+// the highest asked for. Dynamic: from the time since the frame before and the highest target, or the monitor's rate.
+static uint32_t sl_now = 1, sl_dynamic = 0;  // pictures for the last present; dynamic mode's last count
+static float sl_rate = 60, sl_refresh = 240, sl_target;  // pairs per second, as the test says; what was aimed at
+static int sl_apart, sl_alone;               // presents whose viewports disagreed; with one half generated and the other not
+static std::vector<uint32_t> sl_shown;
+static void sl_present() {
+  uint32_t mode = 0, most = 0, on = 0;
+  float target = 0;
+  const SlView* first = nullptr;
+  bool part = false;
+  for (auto& [n, v] : sl) {
+    if (!v.mode) continue;
+    if (first && (v.mode != first->mode || v.frames != first->frames || v.flags != first->flags || v.target != first->target)) sl_apart++;
+    if (!first) first = &v;
+    on++, part |= v.part[2] != 0;
+    most = std::max(most, v.frames), target = std::max(target, v.target);
+    if (mode != 1) mode = v.mode;
+  }
+  sl_alone += part && on != 2;
+  if (mode == 3) {
+    sl_target = target > 0 ? target : sl_refresh;
+    const float x = sl_target / sl_rate - 1;
+    sl_dynamic = std::clamp(fabsf(x - float(sl_dynamic)) < .8f ? int(sl_dynamic) : int(roundf(x)), 0, 5), most = sl_dynamic;
+  }
+  sl_shown.push_back(sl_now = mode ? most + 1 : 1);
+}
 static int t_get_state(const uint8_t*, uint8_t* state, const void*) {
-  state[0x30] = 2, state[0x34] = 5;
+  state[0x30] = uint8_t(sl_now), state[0x34] = 5, state[0x50] = 1;
   return 0;
 }
 static int t_send_options(const uint8_t* viewport, const uint8_t* o) {
   uint32_t view;
   memcpy(&view, viewport + 0x20, 4);
-  if (sl_refuses == int(view)) return 7;
+  if (sl_refuses == int(view) && *reinterpret_cast<const uint32_t*>(o + 0x20)) return 7;  // off is always taken
   SlView& v = sl[view];
-  memcpy(&v.mode, o + 0x20, 12), v.options++;
+  memcpy(&v.mode, o + 0x20, 12), memcpy(&v.target, o + 0x74, 4), v.options++;
   return 0;
 }
 static void t_fg_options() {
@@ -360,6 +389,9 @@ static void t_fg_options() {
   const uint32_t type = 0xfac5f1cb, mode = at<uint8_t>(0x5cd4a1d) ? 3 : at<uint32_t>(0x5cd4a24) != 0,
                  more[] = {mode, std::min(std::max(at<uint32_t>(0x5cd4a24), 1u), 5u), 8};
   memcpy(o + 8, &type, 4), memcpy(o + 0x20, more, 12);
+  const uint64_t version = 5;
+  memcpy(o + 0x18, &version, 8);
+  if (mode == 3) memcpy(o + 0x74, &at<float>(0x5cd4a20), 4);
   if (!send) send = t_send_options;
   send(&at<uint8_t>(0x5cd49b0), o);
 }
@@ -561,6 +593,7 @@ static void fake_present(void*) {
   presents++;
   count_fg();
   if (swapchain_kind == 1) game(0x1d9d5f0);
+  sl_present();
 }
 
 // "Apply settings" as far as it matters here: the block becomes the renderer's own, and one that doesn't fit is corrected.
@@ -1375,6 +1408,56 @@ int main(int argc, char** argv) {
     set_fg(3, 0);
     frame(w);
     CHECK(eyes(1, 3));
+    // The factor changes while it runs: at every present both viewports ask for the same, and there is one count for the picture.
+    for (uint32_t n : {1u, 2u, 3u, 4u, 5u, 3u, 1u, 4u}) {
+      set_fg(n, 0);
+      for (int i = 0; i < 3; i++) {
+        frame(w);
+        CHECK(eyes(1, n) && sl_now == n + 1);
+      }
+    }
+    // Dynamic: the count follows the rate, present by present, and stays one for both. The game's own aim, then the monitor's.
+    auto factors = [&](std::initializer_list<std::pair<float, uint32_t>> steps) {
+      bool ok = true;
+      for (auto [rate, factor] : steps) {
+        sl_rate = rate;
+        for (int i = 0; i < 2; i++) frame(w), ok &= eyes(3, 5) && sl_now == factor;
+      }
+      return ok;
+    };
+    set_fg(6, 0);
+    at<float>(0x5cd4a20) = 160;
+    CHECK(factors({{80, 2}, {55, 3}, {40, 4}, {30, 5}, {33, 5}, {80, 2}, {160, 1}, {53, 3}}) && sl_target == 160);
+    at<float>(0x5cd4a20) = 0;
+    CHECK(factors({{120, 2}, {80, 3}, {60, 4}, {61, 4}, {240, 1}, {60, 4}}) && sl_target == 240);
+    frame(menu);  // in between, nothing is generated for a menu
+    CHECK(sl_now == 1 && sl[1].mode == 0 && sl[2].mode == 0);
+    CHECK(factors({{60, 4}, {120, 2}}));
+    ini("mode = sbs\nframe_gen = 1\n", "fg_target = 100\n");  // the lab's own aim, for both alike
+    CHECK(factors({{50, 2}, {33, 3}, {25, 4}}) && sl_target == 100 && sl[1].target == 100 && sl[2].target == 100);
+    ini("mode = sbs\nframe_gen = 1\n", "fg_target = 100/200\n");  // both in turn, 30 pairs each: always one for both eyes
+    int by[7]{}, turns = 0;
+    bool alike = true;
+    sl_rate = 50;
+    for (int i = 0; i < 121; i++) {
+      const uint32_t was = sl_now;
+      frame(w);
+      alike &= eyes(3, 5);
+      by[std::min(sl_now, 6u)]++, turns += i && sl_now != was;
+    }
+    CHECK(alike && by[2] >= 60 && by[4] >= 60 && by[2] + by[4] == 121 && turns >= 4 && turns <= 5 && !sl_apart && !sl_alone);
+    ini("mode = off\nframe_gen = 1\n", "fg_target = 100\n");  // not in 2D
+    sl_rate = 80, frame(w), frame(w);
+    CHECK(screen.size() == 1 && sl[1].mode == 3 && sl[1].target == 0 && sl[2].mode == 0 && sl_now == 3);
+    ini("mode = sbs\nframe_gen = 1\n", "fg_target = 0\n");
+    frame(w), frame(w);
+    CHECK(factors({{60, 4}, {120, 2}}) && sl_target == 240);
+    set_fg(2, 0), frame(w);
+    CHECK(eyes(1, 2) && sl_now == 3);
+    set_fg(3, 0), frame(w);
+    CHECK(!sl_apart && !sl_alone);
+    const int made3 = textures_made;
+    CHECK(made3 == made);  // no factor needs new pictures
     for (uintptr_t p : kFgPictures) at<void*>(p) = nullptr;  // a new size: the game drops its set
     frame(w);
     CHECK(eyes(1, 3) && textures_ended == 5 && textures_freed == 5 && textures_made == made + 10);
@@ -1399,9 +1482,22 @@ int main(int argc, char** argv) {
     ini("mode = sbs\nframe_gen = 1\n");
     frame(w), frame(w);
     CHECK(eyes(1, 1));
-    sl_refuses = 2;  // Streamline takes one viewport only: the refusal of before
-    frame(w), frame(w);
-    CHECK(screen.size() == 1 && read_log().find("Streamline refused it for two eyes (0, 7)") != std::string::npos);
+    set_fg(3, 0), frame(w);
+    CHECK(eyes(1, 3));
+    // Streamline takes one viewport only: neither eye generates at that present, then the refusal of before.
+    for (int refused : {2, 1}) {
+      sl_shown.clear(), sl_refuses = refused, set_fg(refused, 0);
+      frame(w);
+      sl_refuses = 0;
+      CHECK(sl_now == 1 && sl[1].mode == 0 && sl[2].mode == 0);
+      frame(w), frame(w);
+      CHECK(screen.size() == 1 && sl[1].mode == 1 && sl[2].mode == 0);
+      CHECK(read_log().find(refused == 2 ? "Streamline refused it for two eyes (0, 7)" : "Streamline refused it for two eyes (7, 0)") != std::string::npos);
+      ini("mode = off\nframe_gen = 1\n"), frame(w);
+      ini("mode = sbs\nframe_gen = 1\n"), frame(w), frame(w);
+      CHECK(eyes(1, refused));
+    }
+    CHECK(!sl_apart);
     sl_refuses = 0;
     if (getenv("SHOW")) puts(read_log().c_str());
     puts(fails ? "FAILED" : "PASSED");
@@ -1645,13 +1741,13 @@ int main(int argc, char** argv) {
     };
     // At the present: each viewport on, its half of the screen, pictures of its own render, and those as wide as that half
     // (`wide`: as the whole, which Streamline ignores the picture without HUD for).
-    auto eyes = [&](uint32_t n, bool wide = false) {
+    auto eyes = [&](uint32_t n, bool wide = false, uint32_t mode = 1) {
       const void* token = at<const void*>(0x5cd49e0);
       bool ok = calls.size() > 1 && halves(calls.size() - 2, calls.size() - 1);
       for (int e = 0; ok && e < 2; e++) {
         const SlView& v = sl[1 + e];
         const uint32_t in = calls.back().in[0];
-        ok &= v.mode == 1 && v.frames == n && v.tagged == token && v.part[1] == uint32_t(e * W / 2) && v.part[2] == uint32_t(W / 2) && v.part[3] == uint32_t(H);
+        ok &= v.mode == mode && v.frames == n && v.tagged == token && v.part[1] == uint32_t(e * W / 2) && v.part[2] == uint32_t(W / 2) && v.part[3] == uint32_t(H);
         for (int i = 0; i < 5; i++)
           ok &= v.pictures[i]->call == calls.size() - 2 + e && v.pictures[i]->w == (i == 2 || i == 3 ? in : wide ? uint32_t(W) : v.part[2]);
       }
@@ -1677,6 +1773,22 @@ int main(int argc, char** argv) {
       ini(all, "");
       CHECK(run(1) && eyes(1, true) && run(3) && eyes(1) && !ui_faults);
     }
+    // 3x, 4x and dynamic with the rays: the scene once per pair whatever the factor, one count for both eyes.
+    for (uint32_t n : {2u, 3u, 1u}) {
+      set_fg(n, 0);
+      CHECK(run(3) && eyes(n) && sl_now == n + 1);
+    }
+    set_fg(6, 0);
+    for (auto [rate, factor] : {std::pair{60.f, 4u}, {80.f, 3u}, {120.f, 2u}, {55.f, 4u}}) {
+      sl_rate = rate;
+      CHECK(run(3) && eyes(5, false, 3) && sl_now == factor);
+    }
+    ini("mode = sbs\nray_tracing = 1\nframe_gen = 1\nhalf_width = 0\n", "");  // the width changes in dynamic mode
+    CHECK(run(4) && eyes(5, true, 3));
+    ini(all, "");
+    CHECK(run(4) && eyes(5, false, 3) && !sl_apart && !sl_alone);
+    set_fg(1, 0);
+    CHECK(run(2) && eyes(1));
     ini("mode = off\nray_tracing = 1\nframe_gen = 1\nhalf_width = 1\n", "");
     frame(w), calls.clear(), frame(w);
     CHECK(calls.size() == 1 && screen.size() == 1 && calls[0].out[0] == uint32_t(W) && sl[1].mode == 1 && sl[1].part[2] == 0 && sl[2].mode == 0 && sl[2].flags == 0);
