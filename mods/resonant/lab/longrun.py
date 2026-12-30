@@ -3,11 +3,12 @@
   longrun.py launch INSTANCE        the game with the folder `run`; its last line says "launched: 0" if it went well
   longrun.py monitor INSTANCE       every 3 s: pairs, stops, memory, temperature, with the part's name (samples.jsonl). At the first
                                     fault it turns 3D and rays off and leaves BAD; without a guard it takes the instance down
+  longrun.py flat INSTANCE          3D and rays off, and look that they are; else the instance goes down
   longrun.py act INSTANCE PART[:SECONDS] ...   one part after the other; it presses nothing that opens a menu
   longrun.py report DIR             the table and what isn't covered (on any machine)
 Parts: first (refused without the option, then a minute of path tracing), stand, walk, open (walk, in an open place), turn, fight (attacks, dodges, abilities), scene
 (no input), stills (8 pictures, camera still), switch (path tracing and DLSS sizes changed with 3D on), options (the mod's, with 3D on),
-heavy (frame rates at three DLSS modes under the GPU lock).
+heavy (frame rates at three DLSS modes under the GPU lock), costs (the same for the HUD at its depths and for stage f).
 Ends: STOP here, BAD here, or ABORT in the guard's folder."""
 import glob, json, os, random, statistics, subprocess, sys, time
 
@@ -88,10 +89,31 @@ def fault(why):
     say("BAD: " + why)
     with open("BAD", "a") as f:
         f.write(f"{time.strftime('%F %T')} in {part()}: {why}\n")
-    lab("set", inst, "install:aberrant.ini:[stereo]mode=off", "--wait")
-    lab("set", inst, "install:aberrant.ini:[stereo]ray_tracing=0", "--wait")
     with open("bad-state.json", "w") as f:
         json.dump(state(), f)
+    flat_or_down()
+
+
+def flat_or_down():
+    if flat():
+        return say("3D and rays are off")
+    say("3D doesn't go off: down")
+    for verb in ("kill", "down"):
+        lab(verb, inst, t=90)
+
+
+def flat():
+    """3D and rays off; true only once it is so: in the file, and no more pairs."""
+    for _ in range(3):
+        for k, v in (("mode", "off"), ("ray_tracing", "0")):
+            lab("set", inst, f"install:aberrant.ini:[stereo]{k}={v}", "--wait")
+        nap(2)
+        a = state()
+        nap(1)
+        b = state()
+        if conf("mode") == "off" and conf("ray_tracing") == "0" and a and b and a["pair"]["pairs"] == b["pair"]["pairs"]:
+            return True
+    return False
 
 
 def monitor():
@@ -118,7 +140,7 @@ def monitor():
                    "restarts": p["restarts"], "late": s["late"], "late_ms": s["late_ms"], "half": p["half"].get("on"), "rays": p["rays"].get("allowed"),
                    "alone": p["rays"]["second_alone"], "done": p["rays"]["done"][2], "skipped": p["rays"]["skipped"][2], "count": p["rays"]["count"],
                    "near": p["closeup"]["near_m"], "scene": p["closeup"].get("cinematic"), "mm": p["closeup"].get("separation_mm"),
-                   "mode": conf("mode"), "ray_tracing": conf("ray_tracing"), "renderer": conf("renderer"), "card": card}
+                   "hud": p.get("markers", {}).get("stopped", ""), "mode": conf("mode"), "ray_tracing": conf("ray_tracing"), "renderer": conf("renderer"), "card": card}
             with open("samples.jsonl", "a") as f:
                 f.write(json.dumps(row) + "\n")
             on = row["mode"] == "sbs" and row["ray_tracing"] == "1"
@@ -246,7 +268,8 @@ def first():
 
 
 def options():
-    for kv in ({"half_width": 0}, {"half_width": 1}, {"mode": "off"}, {"mode": "sbs"}, {"ray_tracing": 0}, {"ray_tracing": 1}):
+    for kv in ({"half_width": 0}, {"half_width": 1}, {"mode": "off"}, {"mode": "sbs"}, {"ray_tracing": 0}, {"ray_tracing": 1},
+               {"ui_markers": 0, "ui_reticle": 0}, {"ui_markers": 1, "ui_reticle": 1}, {"ui_hidden": "fade"}, {"ui_hidden": "front"}, {"stage": "f"}, {"stage": "e"}):
         if ended():
             return
         put(**kv)
@@ -278,6 +301,16 @@ def heavy():
     put(renderer="")
 
 
+def costs():
+    """What the HUD in both eyes costs, and stage f: the same place, under the GPU lock."""
+    a = ["bench", inst, "--gpu", "--frames", "--rounds", "3", "--settle", "4", "--window", "15", "--samples", "0", "--out", "costs"]
+    for n, m, e in (("e", 1, "e"), ("e-flat-hud", 0, "e"), ("f", 1, "f")):
+        a += ["--variant", n + "=" + ";".join(f"install:aberrant.ini:[stereo]{k}={v}" for k, v in (("ui_markers", m), ("ui_reticle", m), ("stage", e)))]
+    out = lab(*a, t=600)
+    say("costs " + ("measured" if out is not None else "FAILED"))
+    put(ui_markers=1, ui_reticle=1, stage="e")
+
+
 def stills():
     nap(10)  # the histories are calm
     for _ in range(8):
@@ -293,7 +326,7 @@ def act(parts):
             f.write(name)
         secs = float(secs or 60)
         say(f"part {name}")
-        {"first": first, "options": options, "switch": switch, "heavy": heavy, "stills": stills,
+        {"first": first, "options": options, "switch": switch, "heavy": heavy, "costs": costs, "stills": stills,
          "stand": lambda: loop(secs, lambda: nap(2)), "scene": lambda: loop(secs, lambda: nap(1), 10),
          "walk": lambda: loop(secs, walk), "open": lambda: loop(secs, walk), "turn": lambda: loop(secs, turning), "fight": lambda: loop(secs, fight, 10)}[name]()
         with open("PART", "w") as f:
@@ -302,7 +335,7 @@ def act(parts):
 
 
 # --- the report ------------------------------------------------------------------------------------------------------
-JUMPS = ("load", "options", "switch", "heavy", "first", "between", "menu")  # pictures may come late and histories restart there
+JUMPS = ("load", "options", "switch", "heavy", "costs", "first", "between", "menu")  # pictures may come late and histories restart there
 
 
 def report(d):
@@ -338,14 +371,16 @@ def report(d):
     mem = [r["card"][0] for r in rows if r["card"] and r["mode"] == "sbs"]
     k = max(1, len(mem) // 10)
     print(f"path tracing in both eyes for {tracing / 60:.1f} minutes; graphics memory {statistics.median(mem[:k] or [0]):.0f} MiB at first, {statistics.median(mem[-k:] or [0]):.0f} at the end")
-    for f in glob.glob(d + "/perf/**/bench.json", recursive=True):
+    for f in glob.glob(d + "/perf/**/bench.json", recursive=True) + glob.glob(d + "/costs/**/bench.json", recursive=True):
         for r in json.load(open(f))["results"]:
             ms, hi = (statistics.mean(r["samples"][k]) for k in ("frame_ms", "frame_ms.p99"))
-            print(f"heavy, DLSS {r['label']}: {1000 / ms:.1f} pairs a second, p99 {hi:.1f} ms")
+            print(f"{'costs' if '/costs/' in f else 'heavy, DLSS'} {r['label']}: {1000 / ms:.1f} pairs a second, p99 {hi:.1f} ms")
     if os.path.exists(d + "/BAD"):
         bad.append(open(d + "/BAD").read().strip())
     if tracing < 20 * 60 * QUICK:
         bad.append("less than 20 minutes of path tracing in this launch")
+    if any(r.get("hud") for r in rows):
+        bad.append("markers went back to the screen: " + next(r["hud"] for r in rows if r.get("hud")))
     missing = [p for p in ("first", "walk", "turn", "fight", "scene", "load", "open", "options", "switch", "heavy") if p not in by]
     print("not covered: " + (", ".join(missing) or "nothing") + " (by the parts' names: the pictures say whether there was a fight, an open place, a scene)")
     print("BAD: " + "\n     ".join(bad) if bad else "ok by the numbers: look at the pictures too")
@@ -360,4 +395,4 @@ if __name__ == "__main__":
     os.environ["QUIVER_SOURCE"], os.environ["QUIVER_LAB_OWNER"] = "agent:aberrant", "claude:aberrant"
     os.chdir(HERE)
     os.makedirs("shots", exist_ok=True)
-    {"monitor": monitor, "launch": launch, "act": lambda: act(sys.argv[3:])}[sys.argv[1]]()
+    {"monitor": monitor, "launch": launch, "flat": flat_or_down, "act": lambda: act(sys.argv[3:])}[sys.argv[1]]()

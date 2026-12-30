@@ -66,7 +66,7 @@ flat)
   for w in "path tracing 1," "ray reconstruction 1," "frame generation 0," "render ${PT##*render}," "output $SIZE"; do [[ $is == *"$w"* ]] || bad "3D off: not \"$w\""; done; now_ok ;;
 full)
   begin "3D at full width"; conf "[debug]renderer=fg0$PT" '[stereo]half_width=0' '[stereo]mode=sbs' || bad "the config wasn't read"; sleep 5; ready; now_ok
-  [[ -n ${DRY:-} ]] || for w in 'one scene build for both eyes available' 'frame generation for both eyes available'; do log | grep "$w" >/dev/null || bad "not in the log: $w"; done
+  [[ -n ${DRY:-} ]] || for w in 'one scene build for both eyes available' 'frame generation for both eyes available' 'markers and reticle at their depth available'; do log | grep "$w" >/dev/null || bad "not in the log: $w"; done
   viewports 0 && look full || bad "path tracing for both eyes" ;;
 half)
   begin "half width"; conf '[stereo]half_width=1' || bad "the config wasn't read"; sleep 4; ready; now_ok

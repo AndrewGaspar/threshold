@@ -232,7 +232,7 @@ void ask_limit() {
 
 void (*o_set_options)();
 void hk_set_options() {
-  // Null until the game's first call; the pictures of that one present are the game's own.
+  // Null until the game's first call; fg_takes waits for them, so the picture of that present is the game's own.
   if (auto f = global<GetState_t>(kGetState); f && f != our_get_state) o_get_state = f;
   if (auto f = global<SetOptions_t>(kSendOptions); f && f != our_send_options) o_send_options = f;
   if (o_get_state && o_send_options) {
@@ -280,6 +280,8 @@ bool fg_takes(const void* self, bool on, bool own_viewports, bool half_width, st
   else if (fsr) *reason = "only DLSS frame generation works for two eyes, not FSR's";
   else if (global<uint32_t>(kUpscaler) != 2 || !own_viewports) *reason = "it needs DLSS as the upscaler, and stage d or later";
   else if (!half_width) *reason = "not yet with full side-by-side";
+  // Or a first pair would get the options for one eye only. In the game they are there from its first present on.
+  else if (!global<void*>(kGetState) || !global<void*>(kSendOptions)) *reason = "the game hasn't asked Streamline for it yet";
   else return g_running = true;
   return g_running = false;
 }

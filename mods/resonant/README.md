@@ -1,6 +1,6 @@
 # Aberrant: stereoscopic 3D for CONTROL Resonant
 
-Test version 0.3.0, for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
+Test version 0.3.1, for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
 
 ## Before the first start
 
@@ -31,7 +31,7 @@ The same with `-stereo-hsbs` takes the tag off again. Do that when you turn 3D o
 
 ## Path tracing in 3D
 
-New in 0.3.0, and only tried on an RTX 5090 in the lab. Save your work elsewhere before the first time: it asks a lot more of the graphics card than 3D alone.
+Only tried on one RTX 5090 so far. Save your work elsewhere before the first time: it asks a lot more of the graphics card than 3D alone.
 
 1. On the mod's Options page turn on **Ray tracing in both eyes** and **Half width per eye**.
 2. In the game: path tracing on, Ray Reconstruction on, frame generation off, DLSS on **Performance**.
@@ -62,6 +62,10 @@ On at least one Linux desktop (Hyprland, NVIDIA) the game has hung the graphics 
 | Eye separation | 32.5 mm | Per eye. Less = flatter and easier on the eyes |
 | Screen distance | 4 m | Nearer things come out of the screen, farther ones lie behind it |
 | Close-up limit | 3 % | When a face or object comes closer than that, the whole picture gets less depth until it fits. 0 = no limit |
+| Markers at their place | On | Waypoints, interaction and jump markers, enemies' health bars and the like sit at the depth of what they mark. The rest of the HUD stays on the screen |
+| Reticle at its target | On | It sits at the depth of what it points at, never nearer than 2 m. Aiming doesn't change |
+| Markers behind something | In front | What a marker does while its place is hidden: come forward in front of what hides it, fade at its own depth, or both |
+| Fade of hidden markers | 60 % | For the two faded choices |
 | Swap eyes | Off | If near and far look the wrong way round |
 
 The Development page is for testing; leave it as it is.
@@ -73,6 +77,8 @@ The Development page is for testing; leave it as it is.
 - Tried at 1920x1080, 1280x720 and, briefly, 3840x2160; not on an ultrawide screen.
 - When a scene cuts to an extreme close-up, there can be too much depth for about a third of a second before the limit catches up.
 - Some effects may play too fast.
+- Markers held at the edge of the screen, because their place is out of view, stay at the screen's depth.
+- Markers at their place, the reticle at its target, and the fix for a second, wider copy of an effect with *Half width per eye* are new in 0.3.1.
 - Conversations, videos in the world and long fights in 3D haven't been checked, least of all with path tracing.
 - Saves are the game's own; the mod doesn't touch them.
 

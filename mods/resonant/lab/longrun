@@ -10,7 +10,7 @@
 #   part NAME                   what goes on now, for the table: load, menu, scene
 #   do PART[:SECONDS] ...       parts on rayblaster, one after the other (list in lab/longrun.py); the first one is always `first`, or `stand` after `launch on`
 #   follow                      until those are done; can be cut off and called again
-#   flat                        3D and rays off, now, and no more parts
+#   flat                        3D and rays off, now, and no more parts; if they don't go off, the instance goes down
 #   down                        the end: stop, logs, kernel lines
 #   fetch NAME                  everything there into build/lab/longrun/NAME, pictures as JPEG but for `stills`, and the report
 set -uo pipefail
@@ -35,7 +35,7 @@ launch)
   "$me/session" unwatch 2>/dev/null; rm -f "$OUT/ABORT" "$OUT/stalls"; date +%s >"$OUT/t0"
   "$me/session" settings 3840x2160 hdr rays half $([[ $how == off ]] || echo nograin) || exit 1
   # 3D off is the package's own file. On: the same file with the person's three choices.
-  S "cd $T || exit 1; pkill -f '[l]ongrun.py .*$I'; rm -rf STOP BAD PART samples.jsonl bad-state.json shots perf monitor.log parts.log launch.log run
+  S "cd $T || exit 1; pkill -f '[l]ongrun.py .*$I'; rm -rf STOP BAD PART samples.jsonl bad-state.json shots perf costs monitor.log parts.log launch.log run
      cp -r mod run; [ $how = off ] || sed -i 's/^mode = .*/mode = sbs/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 1/' run/aberrant.ini
      echo menu >PART; grep -E '^(mode|ray_tracing|half_width|output) =' run/aberrant.ini" || exit 1
   S "$Q edit $I net=quiver-only proton=$PROTON mod_dir=\$HOME/$T/run display=3840x2160@240 display.hdr=on sight=on log_file=run:aberrant.log \
@@ -67,13 +67,13 @@ follow)
   while S "pgrep -f '[l]ongrun.py act $I' >/dev/null" 2>/dev/null; do sleep 5; done
   S "cd $T; sed -n '/^== /h;//!H;\${x;p}' parts.log; tail -1 samples.jsonl; cat ~/$G/ABORT 2>/dev/null; exit 0"; x=$(bad); [[ -z $x ]] || { echo "BAD: $x"; exit 1; }; ready ;;
 flat)
-  S "touch $T/STOP; $Q set $I 'install:aberrant.ini:[stereo]mode=off' --wait; quiver lab set $I 'install:aberrant.ini:[stereo]ray_tracing=0' --wait" ;;
+  S "cd $T && touch STOP; QUICK=${QUICK:-1} python3 -I longrun.py flat $I" ;;
 down) S "touch $T/STOP; sleep 1; pkill -f '[l]ongrun.py .*$I'; exit 0"; "$me/session" down ;;
 fetch)
   d=$OUT/${2:?name}; [[ ! -e $d ]] || { echo "$d is there already"; exit 1; }; mkdir -p "$d"
   S "cd $T && for f in shots/*.png; do case \$f in *stills*) ;; *) magick \"\$f\" -resize 50% -quality 88 \"\${f%.png}.jpg\" && rm \"\$f\" ;; esac; done; exit 0"
   [[ -n ${DRY:-} ]] || for try in 1 2 3; do
-    "${SSH[@]}" "cd $T && tar -c samples.jsonl *.log run/aberrant.ini shots \$(ls -d BAD bad-state.json perf 2>/dev/null)" </dev/null | tar -x -C "$d" && [[ ${PIPESTATUS[0]} == 0 ]] && break; reach || exit 1; done
+    "${SSH[@]}" "cd $T && tar -c samples.jsonl *.log run/aberrant.ini shots \$(ls -d BAD bad-state.json perf costs 2>/dev/null)" </dev/null | tar -x -C "$d" && [[ ${PIPESTATUS[0]} == 0 ]] && break; reach || exit 1; done
   log >"$d/aberrant.log"; k=$(kernel "$(cat "$OUT/t0")"); echo "kernel lines since the launch: ${k:-none}"
   python3 -I "$me/longrun.py" report "$d" | tee "$d/report.txt"; [[ ${PIPESTATUS[0]} == 0 && -z $k ]] ;;
 shot | key) exec "$me/session" "$@" ;;

@@ -22,6 +22,7 @@
 #include "engine.h"
 #include "fg.h"
 #include "half.h"
+#include "markers.h"
 #include "flares.h"
 #include "game.h"
 #include "probe.h"
@@ -471,6 +472,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   bool step = false;
   if (stage >= 'c') o.separation_mm = closeup_separation(o, f.options + kOptView, game_cut != 0, &step);
   bool cut = game_cut || !own || !g_live || step;
+  markers_pair_begin(o, f.options + kOptView, game_cut != 0, stage >= 'c');
   if (own && !g_live) g_restarts++;
   bool changed = false;
   uintptr_t r = 0;
@@ -523,6 +525,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
     raise(eye == 1 ? g_first_ms : g_second_ms, ms);
     if (eye == 2 && ms > kSlowMs) trip("the second eye took " + std::to_string(ms) + " ms");
   }
+  markers_pair_end();
   probe_eye(f.self, 0);
   if (own) rays_pair_end();
   g_own_state = false;
@@ -689,6 +692,7 @@ void pair_trace(std::vector<std::string>& kv) {
   kv.push_back("pair.closeup=" + closeup_json());
   fg_trace(kv);
   half_trace(kv);
+  markers_trace(kv);
   if (!why.empty() && why != "-") kv.push_back("pair.why=" + why);
 }
 
@@ -712,7 +716,7 @@ std::string pair_json() {
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
            g_videos_skipped.load(), g_shapes_again.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
   return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"closeup\":" + closeup_json() +
-         ",\"fg\":" + fg_json() + ",\"half\":" + half_json() + ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
+         ",\"fg\":" + fg_json() + ",\"half\":" + half_json() + ",\"markers\":" + markers_json() + ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
          ",\"display\":" + hypr_status() + "}";
 }
 

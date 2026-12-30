@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -58,6 +59,10 @@ static void game(uintptr_t rva, A... a) {
   reinterpret_cast<void (*)(A...)>(base + rva)(a...);
 }
 template <typename T>
+static T& at_of(void* p, size_t offset) {
+  return *reinterpret_cast<T*>(static_cast<uint8_t*>(p) + offset);
+}
+template <typename T>
 static T& at(uintptr_t rva) {
   return *reinterpret_cast<T*>(base + rva);
 }
@@ -87,6 +92,8 @@ struct Call {
   uint32_t out[2] = {}, in[2] = {};      // output and render width and height
   uint32_t shape = 0;                    // the output width that the picture's shape comes from, 0: the reads disagree
   uint32_t ui_width = 0, ui_painted = 0, ui_from = 0;  // of the HUD texture laid over it: width, when painted, painted how wide
+  const void* ui_shown = nullptr;        // the texture itself
+  uint32_t ui_back_width = 0, ui_back_of = 0;  // and the backdrop its panels show: the width the page took it for, the render it is of
 };
 static std::vector<Call> calls;
 
@@ -226,8 +233,9 @@ struct UiTexture {
   const void* d3d = &size;
   uint32_t w, h, pad = 1;
   uint8_t format;
-  uint32_t size[2] = {w, h};
+  uint32_t size[32] = {w, h, 0, 0, 0, format};  // the resource is at 0x58
   uint32_t painted = 0, from = 0;  // which paint, and how wide it was then
+  uint32_t back_width = 0, back_of = 0;  // the backdrop it was painted with: the width the page was told, and whose picture it holds
   bool shader = false;             // what it may be used for now: read by a shader, or drawn into
 };
 struct UiNode {  // of a std::map
@@ -243,11 +251,19 @@ static uint8_t ui_obj[0x100], ui_inner[0x900];
 static UiNode* ui_node(int i) { return reinterpret_cast<UiNode*>(ui_nodes[i]); }
 static std::vector<UiTexture*> ui_taken;  // from the pool, by the mod
 static int ui_faults, ui_draws;
+static UiTexture ui_scene{.w = 1, .h = 1, .format = 0x0a};  // the picture so far; `painted` = the render that made it
+static const uint32_t* ui_backdrop;  // the page's: registered when the texture or its size changes, as the game does it
+static uint32_t ui_back_width, ui_registered;
+static bool ui_library;  // the paint goes through the library (fake_ui.h)
+static UiTexture* ui_layer;
 static UiTexture* ui_of(const void* d3d) {
+  if (d3d == ui_scene.d3d) return &ui_scene;
+  if (ui_library && ui_layer && d3d == ui_layer->d3d) return ui_layer;
   for (UiTexture* t : ui_taken) if (t->d3d == d3d) return t;
   for (int i = 1; i < 5; i++) if (UiTexture* t = ui_node(i)->texture(); t && t->d3d == d3d) return t;
   return nullptr;
 }
+#include "fake_ui.h"
 static void ui_make() {
   UiNode *end = ui_node(0), *n[5] = {end, ui_node(1), ui_node(2), ui_node(3), ui_node(4)};
   end->end = 1, end->left = n[1], end->parent = n[3], end->right = n[4];
@@ -262,17 +278,28 @@ static void t_barrier_shader(void* d3d) { if (UiTexture* t = ui_of(d3d)) t->shad
 static void t_take(void* pool, const uint32_t* desc, const char* name, UiTexture** out) {
   ui_faults += pool != ui_inner || *out || !*name || desc[2] != 1 || desc[3] != 1 || desc[5] != 1 || desc[10] != ~0u;
   ui_taken.push_back(*out = new UiTexture{.w = desc[0], .h = desc[1], .format = uint8_t(desc[4])});
+  if (ui_library) at_of<void*>((void*)(*out)->d3d, 0x58) = ui_resource();
 }
 static void t_draw_gamma(void* from, void* to) {  // binds the target itself, like the game's
   for (UiTexture* t : ui_taken) {
     if (t != to) continue;
-    auto* f = static_cast<UiTexture*>(from);
+    UiTexture* f = ui_of(*static_cast<void**>(from));  // all it reads of the source: the d3d texture
     ui_faults += t->shader || !f->shader, ui_draws++;
-    t->painted = f->painted, t->from = f->from;
+    if (ui_library) ui_pictures[t->d3d] = ui_pictures[f->d3d];
+    t->painted = f->painted, t->from = f->from, t->back_width = f->back_width, t->back_of = f->back_of;
     return;
   }
   game(0x1d70540, (void*)ctx, (void*)src_obj, (void*)nullptr);
   t_draw();
+}
+static void t_backdrop(void*, const uint32_t* d3d) {
+  if (d3d != ui_backdrop || d3d[0] != ui_back_width) ui_registered++;
+  ui_backdrop = d3d, ui_back_width = d3d[0];
+}
+// Where in the picture (0..1) a panel shows it at `x` (0..1) of the page: nowhere past the backdrop's edge.
+static double panel_shows(const Call& c, double x) {
+  const double at = x * c.ui_from / std::max(c.ui_back_width, 1u);
+  return at <= 1 ? at : -1;
 }
 static void t_cull(void*) { culls++; }
 static void t_store() { stores++; }
@@ -283,9 +310,26 @@ static void t_paint(void*, uint32_t w, uint32_t h) {
     if (n->kind()) w = h = 64;
     if (UiTexture*& t = n->texture(); !t || t->w != w || t->h != h) delete t, t = new UiTexture{.w = w, .h = h, .format = 0x0f};
     n->texture()->painted = uint32_t(paints), n->texture()->from = w, n->texture()->shader = true;
+    if (UiTexture* b = ui_of(ui_backdrop)) ui_faults += !b->shader && b != &ui_scene, n->texture()->back_width = ui_back_width, n->texture()->back_of = b->painted;
+    else ui_faults++;
+    if (ui_library) {
+      if (!at_of<void*>((void*)n->texture()->d3d, 0x58)) at_of<void*>((void*)n->texture()->d3d, 0x58) = ui_resource();
+      at_of<const void*>(ui_backend, 0x858) = ui_backdrop;
+      game(0x353d580, (void*)ui_obj, (void*)(ui_nodes[i] + 0x28), int(w), int(h), char(0));
+    }
     if (n->kind()) w = at<uint32_t>(0x6172540) * (ui_node(1)->texture()->w / std::max(at<uint32_t>(0x6172540), 1u)), h = at<uint32_t>(0x6172544);
   }
   ui_worst = std::max(ui_worst, std::exchange(ui_queue, 0));
+}
+
+// The effect graphs' sizes (0x1b252a0): the game's globals into the graphs' resource {render, post, output, .., changed}.
+static uint32_t graph[10];
+static int graph_changes;
+static void t_graph_sizes(void*, const uint8_t* enabled, void*, uint8_t* sizes) {
+  if (!*enabled) return;
+  sizes[0x24] = memcmp(sizes, base + 0x5cb6768, 0x18) != 0;
+  memcpy(sizes, base + 0x5cb6768, 0x18);
+  graph_changes += sizes[0x24];
 }
 
 // Frame generation as the game does it: the settings go into the renderer and two globals (0x30174f0), the
@@ -486,9 +530,11 @@ static void t_composite(void* ui, const uint32_t* target) {
   ui_faults += ui != ui_obj;
   for (int i : {1, 4}) {
     UiTexture* t = ui_node(i)->texture();
-    ui_faults += !t->shader || t->h != target[1] || t->painted != uint32_t(paints);  // this update's
-    if (i == 4) ui_faults += t->w != ui_call->ui_width || t->painted != ui_call->ui_painted;
+    ui_faults += !t->shader || t->h != target[1] || (!ui_library && t->painted != uint32_t(paints));  // this update's
+    if (i == 4 && !ui_library) ui_faults += t->w != ui_call->ui_width || t->painted != ui_call->ui_painted;
     ui_call->ui_width = t->w, ui_call->ui_painted = t->painted, ui_call->ui_from = t->from;
+    if (i == 1) ui_call->ui_shown = t->d3d;
+    ui_call->ui_back_width = t->back_width, ui_call->ui_back_of = t->back_of;
   }
 }
 
@@ -514,6 +560,9 @@ static void fake_render(void* self, const uint8_t* o) {
   memcpy(c.out, &at<uint32_t>(0x6172540), 8), memcpy(c.in, &at<uint32_t>(0x6172548), 8);
   c.shape = shape_width();
   if (o[9]) {
+    ui_scene.w = ui_scene.size[0] = c.out[0], ui_scene.h = ui_scene.size[1] = c.out[1], ui_scene.shader = false;
+    ui_scene.painted = uint32_t(calls.size() + 1);
+    game(0x353dee0, (void*)ui_obj, (void*)ui_scene.d3d);
     game(0x353e010, (void*)ui_obj, (void*)&at<uint32_t>(0x6172540));
     game(0x353e040, (void*)ui_obj, c.out[0], c.out[1], 0, 0);
     ui_call = &c;
@@ -605,6 +654,7 @@ static void t_apply(uint8_t* self, const uint8_t* block, int force) {
   if (!self[0x634] && *reinterpret_cast<uint32_t*>(self + 0x5fc) > 2) *reinterpret_cast<uint32_t*>(self + 0x5fc) = 2;
   at<uint32_t>(0x611a228) = fg_dlss, at<uint8_t>(0x611975a) = fg_dlss == 6;
 }
+static bool ui_wanted;
 static void build_code() {
   uint8_t* scratch = base + 0x2000000;
   uint8_t* ret = scratch;
@@ -661,6 +711,8 @@ static void build_code() {
      "48 81 c4 80 00 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
   fn(0x353e3c0, "48 8b c4 48 89 58 08 4c 89 48 20 48 89 50 10 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 90 48 81 ec 70 01 00 00 "
      "c5 f8 29 70 b8 4c 8b ea", (void*)t_composite, "48 81 c4 70 01 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 08 c3");
+  fn(0x353dee0, "48 85 d2 0f 84 16 01 00 00 57 48 83 ec 20 48 8b f9 48 89 5c 24 30 48 8b 49 50", (void*)t_backdrop,
+     "48 8b 5c 24 30 48 83 c4 20 5f c3");
   fn(0x2ff9af0, "48 89 5c 24 20 4c 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 d9 48 81 ec d0 00 00 00 4d 8b e9 49 8b f0",
      (void*)t_take, "48 81 c4 d0 00 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
   fn(0x1d6d830, "48 89 5c 24 08 57 48 83 ec 40 65 48 8b 04 25 58 00 00 00 48 8b f9 8b 15 00 00 00 00 48 8b 1c d0", (void*)t_barrier_target,
@@ -668,6 +720,10 @@ static void build_code() {
   fn(0x1d6d580, "48 89 5c 24 08 57 48 83 ec 40 65 48 8b 04 25 58 00 00 00 48 8b d9 8b 15 00 00 00 00 48 8b 3c d0", (void*)t_barrier_shader,
      "48 83 c4 40 5f 48 8b 5c 24 08 c3");
   for (uintptr_t r : {0x1d6d830, 0x1d6d580}) rel32(base + r + 24, scratch + 0x900);
+  fn(0x1b252a0, "48 89 5c 24 08 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 81 ec b0 02 00 00 c5 f8 29 b4 24 a0 02 00 00 4d 8b f8 4c 8b e9 "
+     "80 3a 00 0f 84 00 00 00 00", (void*)t_graph_sizes,
+     "c5 f8 28 b4 24 a0 02 00 00 48 81 c4 b0 02 00 00 41 5f 41 5e 41 5d 41 5c 5f 48 8b 5c 24 08 48 8b 74 24 18 c3");
+  if (ui_wanted) ui_code(put, ret, scratch + 0x4000);
   p = base + 0x353e010;
   put(p, "4c 8b 41 50 48 8b 02 49 89 80 48 08 00 00 c3");
   for (auto [r, bytes] : {std::pair{0x2ff6abd, "c5 f2 2a 0d 7b ba 17 03"}, {0x2ff6ce9, "c5 3a 2a 05 4f b8 17 03"}, {0x2ff3301, "c5 ca 2a 35 37 f2 17 03"}})
@@ -1299,6 +1355,7 @@ int main(int argc, char** argv) {
   nt->FileHeader.TimeDateStamp = how == "other-build" ? 1 : 0x6b0f5932;
   nt->OptionalHeader.SizeOfImage = DWORD(image);
   nt->OptionalHeader.CheckSum = 0x619a6e2;
+  ui_wanted = how == "markers";
   build_code();
   uint8_t before[16];
   memcpy(before, base + 0x3012a20, 16);
@@ -1577,21 +1634,36 @@ int main(int argc, char** argv) {
         const Call& c = calls[i];
         ok &= c.out[0] == ow && c.out[1] == H && c.in[0] == iw && c.in[1] == 720 && c.shape == W;
         ok &= c.ui_width == ow && c.ui_from == W;
+        // A dialog's panel across the middle shows what is behind it, on both sides.
+        for (double x : {0.25, 0.49, 0.51, 0.75}) ok &= std::abs(panel_shows(c, x) - x) < 1e-6;
       }
       return ok;
+    };
+    // The effect graphs, run by the game's side before the picture: their sizes, and how often they were started again.
+    uint32_t game_sizes[] = {1280, 720, 1280, 720, W, H};
+    auto graphs = [&](int updates, uint32_t rw, uint32_t ow, int changes, uint8_t enabled = 1) {
+      memcpy(base + 0x5cb6768, game_sizes, sizeof game_sizes);
+      graph_changes = 0;
+      for (int i = 0; i < updates; i++) game(0x1b252a0, nullptr, (void*)&enabled, nullptr, (void*)graph, nullptr, nullptr);
+      const uint32_t want[] = {rw, game_sizes[1], rw, game_sizes[3], ow, game_sizes[5]};
+      return !memcmp(graph, want, sizeof want) && graph_changes == changes && !memcmp(base + 0x5cb6768, game_sizes, sizeof game_sizes);
     };
     write_ini((on + "0\n").c_str());
     CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
     Sleep(1500);
     frame(w), frame(w);
+    CHECK(graphs(3, 1280, W, 1));
     CHECK(calls.size() == 3 && is(0, W, 1280) && applied == 0 && base[0x353e3c0] == 0x48 && base[0x30174f0] == 0x48);  // off: untouched
     write_ini((on + "1\n").c_str()), Sleep(600);
     calls.clear(), frame(w);  // this update as before; the switch comes after its present
     CHECK(is(0, W, 1280) && applied == 1 && at<uint32_t>(0x6172538) == uint32_t(W) && u32(0x65c) == uint32_t(W));
     calls.clear(), frame(w), frame(w), frame(w);
     CHECK(calls.size() == 6 && is(0, W / 2, 640) && halves(4, 5) && applied == 1 && u32(0x688) == 77);
+    CHECK(ui_registered == 2);  // the pages are told of a new backdrop at the switch only: 2D's, then ours
     CHECK(calls[1].cut && !calls[4].cut && !calls[5].cut);
-    CHECK(calls[4].ui_painted == calls[5].ui_painted && ui_draws == 6 && ui_taken.size() == 2 && !ui_faults);  // squeezed once for both
+    CHECK(graphs(3, 1280, W, 0, 0));  // not enabled: left alone
+    CHECK(graphs(5, 640, W / 2, 1) && graphs(5, 640, W / 2, 0));  // half as wide, told of it once
+    CHECK(calls[4].ui_painted == calls[5].ui_painted && ui_taken.size() == 3 && !ui_faults);  // squeezed once for both
     CHECK(ui_node(1)->texture()->w == uint32_t(W) && *reinterpret_cast<int*>(ui_inner + 0x848) == W);
     calls.clear(), frame(menu), frame(menu);  // a menu between two pairs keeps it
     CHECK(calls.size() == 2 && is(0, W / 2, 640) && applied == 1 && screen.size() == 2);
@@ -1600,11 +1672,15 @@ int main(int argc, char** argv) {
     const uint32_t more[] = {1366, 768, 1366, 768, 911, 512};
     memcpy(block + 0xa4, more, sizeof more);
     game(0x30174f0, (void*)self_obj, (void*)block, 0);
+    game_sizes[0] = game_sizes[2] = 911, game_sizes[1] = game_sizes[3] = 512, game_sizes[4] = 1366, game_sizes[5] = 768;
+    CHECK(graphs(4, 456, 684, 1));
     calls.clear(), frame(w), frame(w);
     CHECK(calls[3].out[0] == 684 && calls[3].out[1] == 768 && calls[3].in[0] == 456 && calls[3].in[1] == 512 && calls[3].shape == 1368);
-    CHECK(calls[3].ui_width == 684 && calls[3].ui_from == 1368 && ui_taken.size() == 2 && !ui_faults);
+    CHECK(calls[3].ui_width == 684 && calls[3].ui_from == 1368 && ui_taken.size() == 3 && !ui_faults);
+    CHECK(panel_shows(calls[3], 0.75) == 0.75);
     write_ini(off.c_str()), Sleep(600), applied = 0;
     frame(w), calls.clear(), frame(w);
+    CHECK(graphs(4, 911, 1366, 1) && graphs(2, 911, 1366, 0));
     CHECK(applied == 1 && calls.size() == 1 && calls[0].out[0] == 1366 && calls[0].in[0] == 911 && calls[0].shape == 1366);
     CHECK(calls[0].ui_width == 1366 && ui_taken.empty() && !ui_faults);
     write_ini((on + "1\n[debug]\nrenderer = render1920x1080,output1920x1080\n").c_str()), Sleep(600);  // both change the settings
@@ -1616,6 +1692,107 @@ int main(int argc, char** argv) {
     at<uint8_t>(0x61190f3) = 1;  // refused: the game's own picture, at full width
     frame(w), calls.clear(), frame(w);
     CHECK(calls.size() == 1 && calls[0].out[0] == uint32_t(W) && calls[0].in[0] == 911 && screen.size() == 1 && ui_taken.empty());
+    if (getenv("SHOW")) puts(read_log().c_str());
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "markers") {  // what stands for a place sits there in both eyes, the rest of the page stays
+    for (auto [at, v] : {std::pair{0x654, W}, {0x658, H}, {0x65c, W}, {0x660, H}, {0x664, 1280}, {0x668, 720}}) at_of<uint32_t>(self_obj, size_t(at)) = uint32_t(v);
+    at<uint32_t>(0x6172548) = 1280, at<uint32_t>(0x617254c) = 720;
+    ui_layer = new UiTexture{.w = 64, .h = 64, .format = 0x0f};
+    at_of<void*>((void*)ui_layer->d3d, 0x58) = ui_resource();
+    const std::string on = "[stereo]\nmode = sbs\nseparation = 50\nconvergence = 4\nmax_crossed = 0\n", off = "[stereo]\nmode = off\n";
+    struct Place { float p[3]; double x, y, z; } a{{101, 3, -290}, 0, 0, 0}, b{{98, 2.5f, -270}, 0, 0, 0};
+    Opt w = make_options(true, true);
+    bool aiming = true;
+    // One update: the game projects its places, writes the page, which is painted in the frame.
+    auto update = [&](bool rich) {
+      for (Place* p : {&a, &b}) {
+        float out[2];
+        game(0x181eed0, (float*)out, (const float*)p->p, (const uint8_t*)(w.b + 0x10), uint8_t(0));
+        p->x = out[0], p->y = out[1], p->z = p->p[2] + 300;
+      }
+      uint32_t flag = 8, *state = &flag;
+      float offsets[0x18]{};
+      offsets[12] = 0.5f, offsets[13] = 0.55f;
+      void* components[6] = {offsets, nullptr, nullptr, nullptr, nullptr, (void*)1};
+      if (aiming) game(0x1f59c00, (void*)components, nullptr, (void*)&state, nullptr, nullptr);
+      ui_page = {{1, 0.5, 0.5, 1, 1, 0}, {2, 0.1, 0.9, 0.1, 0.05}, {4, a.x, a.y, 0.02, 0.03}};
+      if (rich) {
+        ui_page.push_back({5, a.x + 0.015, a.y + 0.02, 0.01, 0.01});       // a part of it, with its own transform
+        ui_page.push_back({6, b.x, b.y, 0.05, 0.01});                      // another one
+        ui_page.push_back({7, 0.5, 0.55, 0.007, 0.012});                   // the reticle, near one
+        ui_page.push_back({8, b.x, b.y + 0.01, 0.03, 0.01, 0});            // with the plain transform the flat ones have
+        ui_page.push_back({102, a.x, a.y - 0.03, 0.02, 0.02, -1, true});   // drawn into a texture first
+        ui_page.push_back({9, 0.7, 0.9, 0.1, 0.05, 0});                    // flat again
+      }
+      ui_page_step();
+      frame(w);
+    };
+    // Where a name is in an eye's picture, less where the page put it.
+    auto moved = [&](size_t call, int name) {
+      const UiDrawn* d = nullptr;
+      for (const UiDrawn& e : ui_pictures[calls[call].ui_shown]) if (e.name == name) d = &e;
+      const UiElement* e = nullptr;
+      for (const UiElement& i : ui_page) if (i.name == name) e = &i;
+      return d && e ? d->x - e->x : 99;
+    };
+    auto shift = [](double z) { return 0.5 * 0.9 * 0.05 * (1 / z - 0.25); };  // the left eye's
+    auto at_depth = [&](size_t l, int name, double z) { return std::abs(moved(l, name) - shift(z)) < 1e-5 && std::abs(moved(l + 1, name) + shift(z)) < 1e-5; };
+    auto flat = [&](size_t l, int name) { return std::abs(moved(l, name)) < 1e-6 && std::abs(moved(l + 1, name)) < 1e-6; };
+    write_ini(on.c_str());
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    CHECK(read_log().find("markers and reticle at their depth available") != std::string::npos);
+    update(false), update(false), update(false);
+    CHECK(calls.size() == 5 && halves(3, 4) && calls[3].ui_shown != calls[4].ui_shown);
+    CHECK(at_depth(3, 4, 10) && flat(3, 1) && flat(3, 2) && !ui_bad && !ui_faults);
+    ui_whole = 0;
+    update(true), update(true);
+    CHECK(ui_whole == 2);  // the page is told to paint all of itself
+    CHECK(at_depth(7, 4, 10) && at_depth(7, 5, 10) && at_depth(7, 6, 30) && at_depth(7, 102, 10));
+    CHECK(at_depth(7, 8, 30) && flat(7, 1) && flat(7, 2) && flat(7, 9));  // the constants they share are cut in two
+    CHECK(flat(7, 7));  // the reticle, with no depth picture to be had: on the screen
+    for (size_t c : {7, 8}) {
+      const auto& d = ui_pictures[calls[c].ui_shown];
+      CHECK(d.size() == ui_page.size());  // each once
+      for (const UiDrawn& e : d) if (e.name == 102) CHECK(e.inside == 2);
+      CHECK(std::all_of(d.begin(), d.end(), [](const UiDrawn& e) { return e.alpha == 1; }));
+    }
+    // Each eye's panels show that eye's picture: the right one's is the pair's before.
+    const auto &l = ui_pictures[calls[7].ui_shown], &q = ui_pictures[calls[8].ui_shown];
+    CHECK(l[0].backdrop == (const void*)ui_scene.d3d && q[0].backdrop != l[0].backdrop && ui_of(q[0].backdrop) && ui_of(q[0].backdrop)->painted % 2 == 1);
+    // A new place, farther away: its depth at once. The old one stays where it was.
+    a.p[0] = 103, a.p[2] = -250;
+    update(true);
+    CHECK(at_depth(9, 4, 50) && at_depth(9, 6, 30));
+    // The switches, live.
+    write_ini((on + "ui_markers = 0\n").c_str()), Sleep(600), calls.clear(), update(true), update(true);
+    CHECK(flat(2, 4) && flat(2, 6) && flat(2, 8) && flat(2, 102));
+    write_ini((on + "ui_markers = 0\nui_reticle = 0\n").c_str()), Sleep(600), calls.clear(), ui_executes = 0, update(true), update(true);
+    CHECK(calls[2].ui_shown == calls[3].ui_shown && flat(2, 4) && ui_executes == 2 && ui_taken.empty());  // the game's own paint
+    write_ini((on + "half_width = 1\nui_markers = 1\nui_reticle = 1\n").c_str()), Sleep(600), update(true), update(true), calls.clear(), update(true), update(true);
+    CHECK(calls[2].out[0] == W / 2 && calls[2].ui_width == W / 2 && calls[2].ui_from == W && calls[2].ui_shown != calls[3].ui_shown);
+    CHECK(at_depth(2, 4, 50) && at_depth(2, 6, 30) && flat(2, 2) && flat(2, 9) && !ui_bad && !ui_faults);
+    // With frame generation per eye: each viewport's half has its own eye's HUD, and the pictures of its own render, whatever the factor.
+    for (const char* half : {"half_width = 1\n", "half_width = 0\n"}) {
+      set_fg(1, 0), write_ini((on + "frame_gen = 1\n" + half).c_str()), Sleep(600), update(true), update(true);
+      for (uint32_t fg : {1u, 3u, 6u}) {
+        set_fg(fg, 0), calls.clear(), update(true), update(true);
+        CHECK(calls.size() == 4 && halves(2, 3) && calls[2].ui_shown != calls[3].ui_shown && at_depth(2, 4, 50) && at_depth(2, 6, 30) && flat(2, 2));
+        bool own = true;
+        for (uint32_t e : {1u, 2u}) {
+          const SlView& v = sl[e];
+          own &= v.mode == (fg == 6 ? 3u : 1u) && v.tagged == at<const void*>(0x5cd49e0) && v.part[1] == (e - 1) * W / 2 && v.part[2] == uint32_t(W) / 2;
+          for (Texture* t : v.pictures) own &= t && t->call == 1 + e;
+        }
+        CHECK(own && !sl_apart && !sl_alone && !ui_bad && !ui_faults);
+      }
+    }
+    set_fg(0, 0);
+    write_ini(off.c_str()), Sleep(600), update(true), Sleep(1100), ui_whole = 0, ui_executes = 0, calls.clear(), update(true);
+    CHECK(calls.size() == 1 && ui_whole == 0 && ui_executes == 1 && ui_taken.empty() && std::abs(moved(0, 4)) < 1e-6 && !ui_faults);  // 2D: nothing of ours
+    CHECK(read_log().find("back to the screen") == std::string::npos);
     if (getenv("SHOW")) puts(read_log().c_str());
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;

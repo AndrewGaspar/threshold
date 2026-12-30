@@ -78,18 +78,20 @@ elif a[0] == "launch":
     open(home + "/game", "w").write(str(g.pid))
 elif a[0] == "show": print('sight on')
 elif a[0] == "bench":
-    open(home + "/bench", "w").write(" ".join(a))
+    open(home + "/bench", "a").write(" ".join(a) + "\n")
     names = [x.split("=")[0] for i, x in enumerate(a) if a[i - 1] == "--variant"]
     if os.environ.get("RAYS3D") or os.environ.get("LONG"):
         out = a[a.index("--out") + 1]; os.makedirs(out, exist_ok=True)
         json.dump({"results": [{"label": n, "samples": {"frame_ms": [16.0] * 3, "frame_ms.p99": [19.0] * 3}} for n in names]}, open(out + "/bench.json", "w"))
-    if "rays/bench" in a:
+    out = a[a.index("--out") + 1]
+    if out.startswith("rays/bench"):  # one for each group
         size = lambda n: {"Q": 3.69, "B": 2.79, "P": 2.07, "U": .92}[n.split("-")[1]]
         ms = lambda n: (4 + 5 * size(n)) / (int(n[-2]) if n.endswith("x") else 1)
-        os.makedirs("rays/bench", exist_ok=True)
-        json.dump({"results": [{"label": n, "samples": {"frame_ms": [ms(n)] * 3, "frame_ms.p99": [ms(n)] * 3}} for n in names]}, open("rays/bench/bench.json", "w"))
+        os.makedirs(out, exist_ok=True)
+        json.dump({"results": [{"label": n, "samples": {"frame_ms": [ms(n)] * 3, "frame_ms.p99": [ms(n)] * 3}} for n in names]}, open(out + "/bench.json", "w"))
 elif a[0] == "host": print('{"host":{}}')
 elif a[0] == "mouse": s["px"] += int(a[2])
+elif a[0] == "set" and os.path.exists(home + "/stuck"): sys.exit("Error: no answer")
 elif a[0] == "set":
     text, was = open(ini).read(), conf("effects_once")
     for kv in a[2:]:
@@ -210,7 +212,7 @@ if [[ -n ${LONG:-} ]]; then
   cp "$MOD/dxgi.dll" "$inst/install/"; END=$(in_min 30) want 0 launch; is "$(cmp "$MOD/aberrant.ini" "$inst/install/aberrant.ini" && now mode)" off "the package's own file, 3D off"
   grep -q '"m_iRenderResolutionX": 1920' "$lab" && grep -q '"m_ePTQuality": 3' "$lab" && grep -q '"m_eDLSSFGMode": 0' "$lab" || { echo "FAIL: the lab's settings"; rc=1; }
   want 0 key w; want 0 part load; want 0 do first stills walk:40; want 1 do walk; want 0 follow; is "$(now mode) $(now ray_tracing) $(now half_width)" "sbs 1 1" "as the person would set it"
-  drop 6; want 0 do turn:40 fight:40 scene:20 open:20; want 0 follow; want 0 part load; sleep 1; want 0 do options switch heavy; want 0 follow
+  drop 6; want 0 do turn:40 fight:40 scene:20 open:20; want 0 follow; want 0 part load; sleep 1; want 0 do options switch heavy costs; want 0 follow
   is "$(now mode) $(now ray_tracing) $(now half_width) $(now renderer)|" "sbs 1 1 |" "and so again afterwards"
   QUICK=.0001 want 0 fetch one; grep -q 'not covered: nothing' "$OUT/one/report.txt" || { echo "FAIL: the report's parts"; rc=1; }
   want 1 fetch one; QUICK=1 want 1 fetch two  # not twenty minutes
@@ -220,6 +222,7 @@ if [[ -n ${LONG:-} ]]; then
   want 0 do stand:20 stills; want 0 follow; want 0 flat; is "$(now mode)$(now ray_tracing)" off0 flat
   want 0 down; game_off; END=$(in_min 30) want 0 launch on; kill "$(cat "$g_/pid")"; sleep 2; [[ -f $t/down ]] && echo "ok: no guard, no run" || { echo "FAIL: goes on without a guard"; rc=1; }; game_off
   want 0 down; END=$(date -d '125 seconds' +%H:%M:%S) want 0 launch on; sleep 130; [[ -f $t/down ]] && grep -q 'minutes are over' "$g_/ABORT" && echo "ok: down at the end time" || { echo "FAIL: end time"; rc=1; }; game_off
+  END='30 minutes' want 0 launch on; touch "$t/stuck"; want 0 flat; is "$([[ -f $t/down ]] && echo down)" down "3D that doesn't go off ends the game"; rm "$t/stuck"; want 0 down; game_off
   END='30 minutes' want 0 launch on; want 0 do walk:400; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel"; sleep 6; [[ -f $t/down && -s $g_/CARD-FAULT ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }
   want 1 follow; want 1 fetch xid; game_off; END=$(in_min 30) want 1 launch
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"

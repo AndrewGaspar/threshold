@@ -55,6 +55,8 @@ print(f"  {pairs} pairs; options sent {sent}; mode {g['mode']}, {g['frames']} pe
       f"Streamline counts {shown} pictures; it takes {g['viewports']} viewports")
 print(f"  {rate:.0f} pairs per second, {rate * mean:.0f} pictures; pairs by factor {factors}, {g['changes'] - f['changes']} changes" +
       (f"; aim {g['target'] or 'the display'}, dynamic mode {'supported' if g['dynamic'] else 'NOT supported'}" if g["mode"] == 3 else ""))
+m = b.get("markers", {})
+if m.get("stopped"): print(f"  (the markers went back to the screen: {m['stopped']}; not frame generation's)")
 if b["stopped"]: bad.append("3D stopped itself")
 if g["refused"]: bad.append("Streamline refused it for two eyes")
 if g["tag_errors"]: bad.append(f"{g['tag_errors']} tags refused")

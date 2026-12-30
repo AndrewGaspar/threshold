@@ -298,8 +298,10 @@ bench` writes no `bench.json` when it is cut short; the frame counts are in `abe
 
 ## Twenty minutes of play with path tracing, before 0.3.0 goes to the person: the plan (waits for the coordinator's word)
 
+For 0.3.1 the same, once more, with the HUD options and stage e to f and back among `options`.
+
 The exact package, 3840x2160 HDR, path tracing 3 with Ray Reconstruction, DLSS Performance, half width per eye, no frame generation: what the person will play. Two launches, 45 minutes in
-all. `P=mods/resonant/lab/longrun`, `MOD=` the frozen mod folder for every command. `LONG=1 lab/rehearse` runs it against stand-ins, with a fault, a missing guard, the end time and a made-up Xid.
+all. `P=mods/resonant/lab/longrun`, `MOD=` the frozen mod folder for every command. `LONG=1 lab/rehearse` runs it against stand-ins, with a fault, a missing guard, 3D that will not go off, the end time and a made-up Xid.
 
 **What runs on rayblaster by itself:** the guard with its end time (started before the game, after the upload), the launch, a monitor (every 3 s; at a fault it turns 3D and rays off
 and leaves `BAD`; without a guard it takes the instance down), and the parts. A lost connection stops nothing but menus: those need a look at a picture and a key from here.
@@ -314,7 +316,7 @@ and leaves `BAD`; without a guard it takes the instance down), and the parts. A 
 | 11 | a level load, to the place nearest to a fight or the open (an older entry of Load Game; look what there is) | `$P part load`, keys, `$P do open:180 fight:120` |
 | 17 | a new game: its opening has a scene of some minutes, with talk and close-ups, then play. Stop at any legal prompt | `$P part load`, keys, `$P do scene:300 walk:60` |
 | 24 | what a player changes with 3D on: the mod's options; path tracing off and on, DLSS sizes | `$P do options switch` |
-| 26 | the place with the fewest pairs a second so far (`samples.jsonl`): frame rates under the GPU lock | `$P do heavy` |
+| 26 | the place with the fewest pairs a second so far (`samples.jsonl`): frame rates under the GPU lock | `$P do heavy costs` (costs: the HUD at its depths, and stage f) |
 | 30 | end of the first launch; are there 20 minutes of path tracing? else `do walk` until there are | `$P down`, `$P fetch one` |
 | 33 | **everything on from the first picture**, as it is the next day, and film grain off; the same save | `END='12 minutes' $P launch on`, keys, `$P do stand:60 stills walk:60` |
 | 40 | the end | `$P down`, `$P fetch two`; `pictures.py noise` on the stills of both |
@@ -336,6 +338,10 @@ saves) counts as **not covered**, whatever the table says.
 | game, display settings | resolution 3840x2160 (theirs is 5120x1440 now, another display), DLSS Performance (theirs is Quality), **frame generation off (theirs is on)** | yes: the profile has its own copy of the game's settings folder, `renderer.ini` there (`m_iOutputResolution*`, `m_iRenderResolution*`, `m_eDLSSFGMode` 0). Untested by the lab in a real profile; the same four values are what the lab writes |
 | the same | path tracing 3, Ray Reconstruction, HDR | already so |
 | Quiver | *Play on*: the 3D display | theirs |
+
+`lab/preset.py` does that on the machine with the profile, once 0.3.0 is in it: `show PROFILE` (writes nothing), `apply PROFILE`, `undo PROFILE`; `--3d-on` sets `stereo.mode` too. It changes only those values,
+in the profile's own `renderer.ini`, keeps a backup, refuses while the game runs or the profile shares the game's settings, and undo leaves alone what the player changed since. Tried by `lab/preset-test` on
+made-up and lab files with a stand-in for `quiver`; **setting the options through the real Quiver hasn't been tried**.
 
 ## Path tracing in both eyes: one launch (waits for a word of its own)
 
@@ -487,6 +493,55 @@ What always differs is taken from a pair in 64 before, and listed once. It has s
    The reverse reading (over for the second render, though right in the first) shows as a word in the data or a constant that differs.
 4. `perf-launch`, into the world, still, `perf`: 2D against 3D, 3840x2160 with HDR, the person's settings but for RT, PT, RR and frame
    generation; rayblaster's load before, during and after is kept beside it. Then `restore`.
+
+## Half width: the effect graphs (waits for a go)
+
+What failed in play: in one room a second, wider copy of the scene lay over the picture, with half width only. The cause is known from the code (raytracing.md, "Effect graphs"), not yet seen.
+The room is known and copies of the person's saves reach it, one from just before and one from just after (kept outside the repo; lab copies only). Order: the room with 0.3.0 first, so that the
+fault is known to show there; then 0.3.1; then the Gap, for the fog in stage e against f. The fault may show in the Gap too. `quiver lab shot <instance> --hdr` for each picture.
+
+| step | right | wrong means |
+|---|---|---|
+| build 8dc7e0a (0.3.0), half width on | the wide copy is there | the place doesn't show it: the rest proves nothing |
+| the same, `stereo.half_width` 0, 1 live | gone, back | not a matter of width |
+| the 0.3.1 build, half width on | no copy; both halves alike apart from depth; trace: `effect graphs 1920 wide` | another graph input: next row |
+| live, one at a time: `stereo.effects_once` 0/1, `stereo.stage` e/f, the game's transparent and SSR quality one step down | no change | the switch that changes it names the pass |
+| half width 1, 0, 1 with the effect in view | the effect stops and starts again once, as at a change of resolution | stays gone: the restart |
+
+## Markers and the reticle (waits for a go)
+
+New in 0.3.1, never run in the game. Same launch as the effect graphs, 3840x2160 with HDR, half width on, path tracing as the person has it. Pictures: `quiver lab shot <instance> --hdr`, both halves.
+An element's depth is read off the two halves: `x left - x right` in widths of a half = `m00 * 0.0325 * (1/z - 1/4)`, less when the close-up limit is at work; compare it with the solid thing it marks, by the same measure.
+
+| step | right | wrong means |
+|---|---|---|
+| world, HUD as it is | trace `pair.markers`: `stopped` empty, `calls` and `paints` rising, `projected` above 0 when a marker shows; log: "markers and reticle at their depth available" | `stopped` names it: samples, or a call without a target |
+| `debug.ui_dump = 2` with a waypoint in view | the waypoint is a `marker` with a `place` at the same x, y and a likely distance; its number and icon are `part` with the same place; quest log, player status, abilities `flat` | `flat` for the waypoint: compare its origin with the places. No draws listed: the vertex isn't the one we know |
+| jump points (the reach ability), several in view, the choice moved from one to another | each at its ledge in both eyes, each once; the new one right in the first picture (`burst.py`) | depth slides in: matched to the old target |
+| interaction prompt, "investigation" sign, conversation marker | at the thing; or `flat` for one that turns out to be fixed on the page: note which | |
+| enemy with bar and level | bar, number and icon alike, and at the enemy; two enemies in line keep their own | |
+| reticle at a near wall, a far wall, the sky, past an edge; with the player's body close to the middle | the same x offset as the surface; far away for the sky; never on the player's back | on the back: raise `stereo.ui_nearest` |
+| a marker behind a wall, `stereo.ui_hidden` front, fade, fade_front; `ui_fade` 30, 100 | in front of the wall; faint at its own depth; both. The neighbours keep their brightness | |
+| dialog panel | the right half shows the right eye's scene, no seam, no copy from the other eye | the backdrop's exchange |
+| `stereo.ui_markers` and `ui_reticle` 0, 1; `mode` off, sbs; menu, map and "Forms" | back on the screen at once; 2D as without the mod; menus alike in both halves, reticle rule silent (`playing 0` in the dump) | |
+| frame time, standing still, 30 s each way (GPU lock): both on, both off | the price of the page painted whole and twice: say it in the README if it is over 0.5 ms | |
+
+Then, for the person's other reports:
+
+- **Sliced number in "Forms"**: open an item with "+N" with the mod in 2D, then without the mod, then in 3D (there the page is painted whole). Sliced without the mod: the game's own.
+- **Fog in the Gap**: stage e, then f, still and turning slowly; the glow's offset against the solid thing beside it. f becomes the default only if it is nearer to the solid thing's.
+- **Black specks on a jacket**, in play with 0.3.0 at full width, path tracing and Ray Reconstruction, stage e: small, flickering, at the edges of saturated print, seen in the left eye only; none in 2D, none with the eyes swapped (few
+  pictures), none after turning 30 degrees. Last on the list. First find an angle that specks; then leave camera and character alone, 60 pictures an arm, `lab/specks.py` on the same box. `swap_eyes` gives the first render the
+  right camera and leaves it in the left half, so half and camera come apart:
+
+  | arm | specks where | says |
+  |---|---|---|
+  | `mode` sbs | left half | the fault is there |
+  | `mode` left (2D, the game's one render from the left eye's camera), then off, right | in `left` only | the game's own, from exactly there |
+  | sbs, `swap_eyes` 1 | left half: the first render; right half: the left camera | |
+  | sbs, `separation` 0 | left half only: the first render, whatever it sees; both or none: the place | |
+  | sbs, `stage` d, f; then Ray Reconstruction off; path tracing off (`debug.renderer`) | gone with one of them | which pass |
+- **Light on the curtain**: 2D and 3D, path tracing on and off. Ours only if 2D with path tracing doesn't have it.
 
 ## Results of `new`, third try (2026-12-29, 09:54:31 to 10:00:08, half side-by-side, 1920x1080, build 0fbdd9c)
 

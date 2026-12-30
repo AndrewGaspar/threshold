@@ -14,6 +14,8 @@ trap 'wineserver -k 2>/dev/null || true; rm -rf "$t"' EXIT
 x86_64-w64-mingw32-g++ -std=c++20 -O1 -Wall -static -DUNICODE -D_UNICODE -DNOMINMAX -D__USE_MINGW_ANSI_STDIO=1 \
   -Wl,--image-base,0x140000000 -Wl,--disable-dynamicbase "$here/fake_game.cpp" -o "$t/fake_game.exe"
 cp "$dll" "$t/"
+# The UI library is a DLL of its own: an empty one, that the case "markers" puts its function into.
+echo '__asm__(".text\n.space 0x10000");' | x86_64-w64-mingw32-gcc -shared -nostdlib -Wl,--entry=0 -x c - -o "$t/cohtml.WindowsDesktop.dll"
 rc=0
 # What the mod announces to Quiver as live is what its options page says is live.
 diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-z_.]*"' | tr -d '"' | sort) \
@@ -21,11 +23,13 @@ diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-
   echo "live options: as in the options page" || rc=1
 # Nothing that hasn't run in the game is offered: these keys stay out of what we ship.
 if grep -nE '^(frame_gen|rays3d|renderer)' "$here"/../dist/*; then rc=1; else echo "untested switches: not in the package"; fi
-for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays rays-start half fg-pt}; do
+for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays rays-start half fg-pt markers}; do
   echo "== $how"
   (cd "$t" && timeout 120 wine ./fake_game.exe "$how" 2>/dev/null) || rc=1
   if [[ ${1:-} == -v && $how == main ]]; then cat "$t/aberrant.log"; else grep -E 'game build|engine:|stereo:|rays:' "$t/aberrant.log"; fi
 done
+echo "== markers"
+g++ -std=c++20 -O1 -Wall -I"$here/../src" "$here/markers_test.cpp" -o "$t/markers_test" && "$t/markers_test" || rc=1
 echo "== depth reading"
 proton=$(ls -d ~/.local/share/Steam/compatibilitytools.d/GE-Proton*/files/lib/wine 2>/dev/null | sort -V | tail -1 || true)
 icd=$(ls /usr/share/vulkan/icd.d/{radeon,intel}_*.json 2>/dev/null | grep -v i686 | head -1 || true)

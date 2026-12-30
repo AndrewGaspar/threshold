@@ -19,6 +19,7 @@
 #include "fg.h"
 #include "half.h"
 #include "live.h"
+#include "markers.h"
 #include "pair.h"
 #include "rays.h"
 #include "record.h"
@@ -152,7 +153,7 @@ uintptr_t hk_present(void* self) {
 enum class State { idle, on, refused };
 std::atomic<State> g_state{State::idle};
 std::mutex g_install_mu;
-bool g_started = false, g_pair_tried = false, g_pair_ok = false, g_fg_tried = false, g_half_tried = false, g_ends = false;
+bool g_started = false, g_pair_tried = false, g_pair_ok = false, g_fg_tried = false, g_half_tried = false, g_markers_tried = false, g_ends = false;
 
 // Install the hooks the first time something needs them; the pair's own ones when sbs does.
 void update() {
@@ -201,6 +202,13 @@ void update() {
     const bool ok = half_install();
     hook_batch_end();
     TH_LOG("engine: half width per eye %s", ok ? "available" : "off (a hook is missing)");
+  }
+  if (pair && g_pair_ok && markers_wanted() && !g_markers_tried) {
+    g_markers_tried = true;
+    hook_batch_begin();
+    const bool ok = markers_install();
+    hook_batch_end();
+    TH_LOG("engine: markers and reticle at their depth %s", ok ? "available" : "off (a hook is missing)");
   }
   if (g_pair_ok) rays_install();
 }
@@ -298,6 +306,7 @@ void engine_register() {
   fg_register();
   record_register();
   live_register();
+  markers_register();
   auto changed = [](const std::string&, const std::string&) { update(); };
   cfg_listen("stereo.", changed);
   cfg_listen("trace.", changed);
@@ -317,7 +326,8 @@ void engine_start() {
   // stereo.output is read at launch. The list matches dist/quiver-options.toml (test/run compares them).
   if (known_build())
     quiver_live({"stereo.mode", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes",
-                 "stereo.ray_tracing", "stereo.half_width", "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
+                 "stereo.ray_tracing", "stereo.half_width", "stereo.ui_markers", "stereo.ui_reticle",
+                 "stereo.ui_hidden", "stereo.ui_fade", "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
   if (g_state == State::idle) TH_LOG("engine: nothing is on: no hooks installed");
 }
 
