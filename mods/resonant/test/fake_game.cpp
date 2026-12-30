@@ -1909,12 +1909,13 @@ int main(int argc, char** argv) {
       for (size_t c : {0, 1}) CHECK(ui_pictures[calls[c].ui_shown].size() == ui_page.size());
     }
     // A menu over the paused game: a title near a place, one right on it by chance, with a line beside it. Nothing there has a depth; after it, all has again.
-    menu = {{1, 0.5, 0.5, 1, 1, 0}, {20, a.x + 0.01, a.y + 0.01, 0.08, 0.03}, {21, b.x, b.y, 0.05, 0.02}, {22, b.x + 0.02, b.y + 0.03, 0.05, 0.02}};
+    menu = {{1, 0.5, 0.5, 1, 1, 0}, {20, a.x + 0.01, a.y + 0.01, 0.08, 0.03}, {21, b.x, b.y, 0.05, 0.02}, {22, b.x + 0.02, b.y + 0.03, 0.05, 0.02},
+            {23, a.x + 0.02, a.y + 0.05, 0.07, 0.02}, {24, a.x + 0.09, a.y + 0.05, 0.06, 0.02}, {25, a.x + 0.14, a.y + 0.05, 0.03, 0.02}};  // a line of text in three runs
     Sleep(120), calls.clear(), update(true);
     CHECK(flat(0, 20));  // a tenth of a second after the marker was there last
     aiming = false, Sleep(500), calls.clear();
     for (int i = 0; i < 4; i++) update(true);
-    for (size_t c : {0, 2, 4, 6}) CHECK(flat(c, 20) && flat(c, 21) && flat(c, 22) && flat(c, 1));
+    for (size_t c : {0, 2, 4, 6}) CHECK(flat(c, 20) && flat(c, 21) && flat(c, 22) && flat(c, 1) && flat(c, 23) && flat(c, 24) && flat(c, 25));
     // Not playing, and the page's marker is new: it has its depth once the camera moves (a conversation's).
     menu.clear(), Sleep(400), calls.clear(), update(true);
     CHECK(flat(0, 4) && flat(0, 5));
@@ -1928,6 +1929,16 @@ int main(int argc, char** argv) {
     CHECK(at_depth(0, 4, 50) && at_depth(0, 5, 50));
     menu.clear(), calls.clear(), update(true);
     CHECK(at_depth(0, 4, 50) && at_depth(0, 6, 30) && flat(0, 2));
+    // A health bar over an enemy that walks nearer, the page two pictures late: its frame is drawn before the bar, whose origin is the place; its level beside it.
+    std::vector<std::pair<double, double>> late(3, {a.x, a.y});
+    for (int i = 0; i < 24; i++) {
+      a.p[0] += 0.15f, a.p[2] -= 0.3f;
+      const auto [x, y] = late[late.size() - 2];
+      menu = {{1, 0.5, 0.5, 1, 1, 0}, {31, x - 0.001, y - 0.021, 0.028, 0.011, -1}, {30, x, y, 0.0243, 0.007, -1, false, 0, false, 0, 0.0199}, {32, x + 0.02, y - 0.02, 0.008, 0.013, -1}, {2, 0.1, 0.9, 0.1, 0.05}};
+      calls.clear(), update(true), late.push_back({a.x, a.y});
+      if (i > 2) CHECK(at_depth(0, 30, a.z) && at_depth(0, 31, a.z) && at_depth(0, 32, a.z) && flat(0, 2));
+    }
+    menu.clear(), a.p[0] = 105, a.p[2] = -250, Sleep(500), calls.clear(), update(true), update(true);
     // The switches, live.
     write_ini((on + "ui_markers = 0\n").c_str()), Sleep(600), calls.clear(), update(true), update(true);
     CHECK(flat(2, 4) && flat(2, 6) && flat(2, 8) && flat(2, 102));

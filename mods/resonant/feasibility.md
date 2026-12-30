@@ -608,6 +608,17 @@ along and which is what gets cleared. With the byte alone, slivers of a label st
   from the layout itself [inferred]. They go the same way as other draws now, with the same rules for what belongs to a marker. If the outline was made before we could read it, its cutting rectangle, which fits it, stands in for it.
   In the dumps of 0.3.1 these used them: the icon beside a prompt's words (five draws), and two things that stay on the screen, a round gauge at the top right (four) and a small sign at the lower right (one). The dumps show no waypoint, health bar or jump point.
 - Other vertices are left where they are. `debug.ui_dump` names each.
+
+**A menu's title in front of the screen: 0.4.1's fault, fixed in 0.4.2 on the stand-in** [reported by the user and measured in their picture: 23 texels of 1920 between the eyes, 0 with `ui_markers` off].
+
+- Cause: "smaller things within 0.05 of the width are its parts" didn't ask whether the page has a marker there. The game projects places all the time, 16 to 80 of them in the dumps of play, and shows an element for four at most [M]. A title that lies near one of the others was moved:
+  the user's second picture and its dump show the place at 0.6394, 0.4650, 2.17 m, behind the menu, no marker on it, and three pieces moved as its parts: the title in two, and one run out of the middle of a line of text [M]. The test for what lies there by chance needs the place to move on the screen, and behind a menu nothing moves.
+- It can happen to any element smaller than 0.22 x 0.2 of the picture, on any page during which the game goes on projecting; in one menu's dump it projected nothing [M]. It also happened in play: a marker held at the edge of the screen got the depth of a place 46.8 m away [M, dump of r28]; now it stays on the screen.
+- Now a part needs a marker: an element whose origin or middle lies right on the place, in the same picture (whatever the order: a prompt's icon is drawn before its words) or a tenth of a second ago. In the seven dumps in the game, of prompts, a waypoint, a jump point's ring and a bar, every moved element but that one at the edge has its marker in the same picture [M].
+- While the player doesn't play (the reticle's system is silent: so in the two menus dumped [M]; it may be so in scenes and conversations too), lying on a place isn't enough: the element must have gone along when the place moved, or been a marker 0.35 s before. So a marker that is new in a scene with a camera at rest stays on the screen
+  until the camera moves. A menu isn't recognised as such: no sign of one is certain enough to take the depth from real markers.
+- Health bars, which the user sees right with 0.4.1: an ally's bar in the dump has its origin on the place, so it is a marker by itself [M]. That an enemy's is built the same is inferred. On the stand-in frame, bar and level, moving, behind a wall and with the page two pictures late, get the same depths by the old rule and the new.
+- What can still go wrong: while the reticle's system runs, an element right on a place by chance, about 0.0006 of the width; and in play, something flat close to a real marker while neither moves.
 The right eye's panels show the right eye's own backdrop, one pair late.
 
 **Depth.** Its own, 1 / distance. When at least 60 % (35 % once hidden) of the scene right around it, as the right eye saw it, is nearer by over 0.5 m and 5 %, it is hidden: `stereo.ui_hidden` says whether it goes in front of that (0.5 % nearer), fades

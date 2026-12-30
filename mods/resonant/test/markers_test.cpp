@@ -113,6 +113,13 @@ int main() {
   // A place with nothing of the page on it has no parts; one near it that has a marker gets them.
   CHECK(match(around(0.412, 0.42, 0.01, 0.01), all, -1, &exact, [](const Anchor&) { return false; }) == -1 && !exact);
   CHECK(match(around(0.415, 0.42, 0.01, 0.01), all, -1, &exact, [](const Anchor& o) { return o.z == 10; }) == 0 && !exact);
+  // The user's menu, from its dump: a place 2.17 m away behind it, its title, and a line of text in several runs of which one was near enough to be torn out.
+  const std::vector<Anchor> behind{{{0, 0, 2}, 0.6394f, 0.4650f, 2.17f, 7}};
+  const Piece title[] = {{0.6089, 0.4778, 0.6112, 0.4935, 0, 0}, {0.6123, 0.4778, 0.6482, 0.4940, 0, 0}, {0.6083, 0.5421, 0.6842, 0.5625, 0, 0}};
+  for (const Piece& t : title) {
+    CHECK(match(t, behind, -1, &exact, any) == 0 && !exact);  // what 0.4.1 did
+    CHECK(match(t, behind, -1, &exact, [](const Anchor&) { return false; }) == -1);
+  }
   // Which places have one: at once while the player plays; else only what goes along with its place, or was one just before.
   Markers k;
   bool fresh;
@@ -127,6 +134,43 @@ int main() {
   k.begin(5.1), h.x += 0.003f, CHECK(k.on(h, false, &fresh) && fresh);
   h.world[0] += 0.3f, k.begin(5.15), CHECK(k.marked(h));  // the enemy walks
   h.world[0] += 3, CHECK(!k.marked(h));
+  // The same bar (frame first, then the bar with its origin on the place, then the level) with an enemy that walks behind a wall and out again, the page two
+  // pictures late: the depths with 0.4.1's rule and with this one are the same in every picture.
+  auto walk = [&](bool old) {
+    Depths e;
+    e.eyes = {1.0, 4, -0.0325, 0.0325};
+    Markers m_;
+    std::vector<Anchor> seen;
+    std::vector<double> got;
+    int hidden_ = 0;
+    Grid view = scene(60);
+    box(view, 0.5, 0, 0.6, 1, 5);
+    for (uint64_t i = 1; i <= 120; i++) {
+      const double t = 20 + double(i) * kDt;
+      Anchor n_{{float(i) * 0.05f, 0, 12}, 0.4f + 0.003f * float(i), 0.4f, 12, i};
+      seen.push_back(n_), std::erase_if(seen, [&](const Anchor& o) { return o.pair + 4 < i; });
+      e.begin(i, t, kDt, false), m_.begin(t);
+      const double x = 0.4 + 0.003 * double(i > 2 ? i - 2 : i), y = 0.4;
+      const Piece bar[] = {{x - 0.015, y - 0.027, x + 0.013, y - 0.016, 0, 0}, {x - 0.012, y - 0.0234, x + 0.0122, y - 0.0164, x, y}, {x + 0.016, y - 0.027, x + 0.024, y - 0.013, 0, 0}};
+      double q[3]{};
+      bool fresh_ = false;
+      for (int round = 0; round < 2; round++) {
+        int before = -1;
+        for (int k_ = 0; k_ < 3; k_++) {
+          bool right_on;
+          const int at__ = match(bar[k_], seen, before, &right_on, [&](const Anchor& o) { return old || m_.marked(o); });
+          if (right_on && !old) m_.on(seen[size_t(at__)], true, &fresh_);
+          if (right_on) before = at__;
+          q[k_] = at__ < 0 ? -1 : e.target(newest(seen, size_t(at__)), view).q;
+          hidden_ += at__ >= 0 && e.target(newest(seen, size_t(at__)), view).hidden;
+        }
+      }
+      got.insert(got.end(), q, q + 3);
+    }
+    CHECK(hidden_ > 30 && hidden_ < 500 && std::count(got.begin(), got.end(), -1) == 0);
+    return got;
+  };
+  CHECK(walk(true) == walk(false));
   // A box that stays while the anchor moves past.
   Stills s;
   Anchor m = all[0];

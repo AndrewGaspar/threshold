@@ -12,6 +12,7 @@ struct UiElement {
   int cut = 0;         // cut with a rectangle that fits it tightly; neighbours with the same number share one
   bool effect = false; // drawn with a shader of the page's own, its transform in the command
   int outline = 0;     // a vector picture: 1 its vertices are written with the page's, 2 they were there before we could see them
+  double up = 0;       // its middle lies that far above where its transform puts its origin
 };
 struct UiDrawn {
   int name;
@@ -233,7 +234,7 @@ static void ui_paint_page() {
     cutting = e.cut;
     if (e.outline) outline(e, transform(e.x, e.y, 1.0 / W, 1.0 / H));
     else if (e.row == 0) quad(e.name, e.x - e.w / 2, e.y - e.h / 2, e.x + e.w / 2, e.y + e.h / 2, 0);
-    else quad(e.name, -e.w / 2 * W, -e.h / 2 * H, e.w / 2 * W, e.h / 2 * H, transform(e.x, e.y, 1.0 / W, 1.0 / H), e.effect);
+    else quad(e.name, -e.w / 2 * W, (-e.h / 2 - e.up) * H, e.w / 2 * W, (e.h / 2 - e.up) * H, transform(e.x, e.y, 1.0 / W, 1.0 / H), e.effect);
   }
   reinterpret_cast<void (*)(void*, int)>(base + 0x352f300)(ui_backend, 7), reinterpret_cast<void (*)(void*, int)>(base + 0x352f300)(ui_backend, 9);
   reinterpret_cast<void (*)(void*, int)>(base + 0x352f300)(ui_backend, 10), reinterpret_cast<void (*)(void*, int)>(base + 0x352f570)(ui_backend, 8);
