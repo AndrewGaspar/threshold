@@ -257,7 +257,12 @@ GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, ga
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
-## Before 0.2.1 goes out: the package's exact files, and what Quiver is told (ready, waits for a go)
+## Before 0.2.1 goes out: the package's exact files, and what Quiver is told (passed)
+
+**Passed 2026-12-29, 17:42 to 17:46, run r2** (build bfc2632, DLL 3703d634ec45): the files in the game's folder were the package's; both halves the whole
+picture (0.99 alike, brightness 21 and 21 against 21 in 2D), all 908 draws the HDR way; layout `mono`, `hsbs`, `mono` when refused with the whole flat picture
+(0.96 alike), `hsbs`, `mono`; Exit to Menu fine; no stall, no `Xid` or `NVRM` line. The instance has to be up first (`quiver lab up`): `exact-launch` doesn't do it.
+The plan was:
 
 At most 8 minutes, 3D without rays, nothing new switched on, on `aberrant-fresh` (3840x2160, HDR). Rehearsed with `EXACT=1 lab/rehearse`.
 `INSTANCE=aberrant-fresh MINUTES=8 OUT=build/lab/021 MOD=…; P=mods/resonant/lab/session`; a look before each menu key.
@@ -271,7 +276,7 @@ Wrong at 2 or 3: it doesn't go out. Only the lab's Quiver hears the mod here; th
 ## Half width per eye: the first look (waits for a go)
 
 3D without rays, no frame generation; about 12 minutes, on `aberrant-fresh` (3840x2160, HDR). `half` was rehearsed with `EXACT=1 lab/rehearse`.
-`$P pre; $P exact-launch` with a build that has `src/half.cpp`; into the save, a look before each key.
+`$P pre`, `quiver lab up`, `$P exact-launch` with a build that has `src/half.cpp`; into the save, a look before each key.
 
 | Step | Look at | Wrong means |
 |---|---|---|
