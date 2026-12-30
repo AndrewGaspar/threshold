@@ -5,6 +5,7 @@
 #include "engine.h"
 #include "fg.h"
 #include "framegen.h"
+#include "rays.h"
 
 namespace overlap {
 
@@ -23,10 +24,8 @@ std::string settings_read(const void* ri) {
 std::string settings_refusal(const void* ri, char stage) {
   const std::string now = " [" + settings_read(ri) + "]";
   const char* why = nullptr;
-  if (global<uint8_t>(rva::kPathTracing)) why = "path tracing is on: turn it off";
-  else if (global<uint8_t>(rva::kRtScene)) why = "ray tracing is on: turn it off";
-  else if (global<uint8_t>(rva::kRayRecon)) why = "Ray Reconstruction is on: turn it off";
-  else if (std::string fg = framegen_on(ri) ? fg_refusal(ri, stage) : ""; !fg.empty()) return "frame generation is on: " + fg + now;
+  if (std::string rays = rays_refusal(ri); !rays.empty()) return rays + now;
+  if (std::string fg = framegen_on(ri) ? fg_refusal(ri, stage) : ""; !fg.empty()) return "frame generation is on: " + fg + now;
   else if (stage >= 'b' && global<int32_t>(rva::kAaMode) != 2) why = "the upscaler isn't DLSS: choose it";
   if (!why) return {};
   return why + std::string(" in the game's display settings") + now;

@@ -14,7 +14,7 @@ void Pair::restart(const PairEngine& e) {
 }
 
 void Pair::swap_lighting(const PairEngine& e) {
-  for (int i = 0; i < 2; i++)
+  for (int i = 0; i < kHistories; i++)
     if (e.lighting[i]) std::swap(*e.lighting[i], other_lighting_[i]);
   if (e.blur_camera) std::swap_ranges(e.blur_camera, e.blur_camera + kBlurCamera, other_blur_camera_);
 }
@@ -34,6 +34,9 @@ void Pair::run(const PairEngine& e, int shown, char stage, bool fresh, const std
   const bool live = !fresh && own_ && own && shown_ == shown && stage_ == stage && e.frame == frame_ + 1;
   if (!live && (own || own_)) restart(e);
   if (!live || reset) drop_lighting(e);
+  // The engine let its own one go, or it isn't split any more: ours goes too.
+  for (int i = 0; i < kHistories; i++)
+    if (other_lighting_[i] && (!e.lighting[i] || (had_[i] && !*e.lighting[i]))) e.release(std::exchange(other_lighting_[i], nullptr));
   if (own) {
     memcpy(camera, e.view + kPrevious, sizeof camera);
     if (live) memcpy(e.view + kPrevious, other_camera_, sizeof camera);
@@ -58,6 +61,7 @@ void Pair::run(const PairEngine& e, int shown, char stage, bool fresh, const std
     resets_repeated++;
   }
   render(shown, moved);
+  for (int i = 0; i < kHistories; i++) had_[i] = e.lighting[i] && *e.lighting[i];
   own_ = own, shown_ = shown, stage_ = stage, frame_ = e.frame;
   pairs++;
 }

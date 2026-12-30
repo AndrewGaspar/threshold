@@ -61,8 +61,9 @@ struct Model {
     reset = 0;
   }
   void roll() { previous() = current(), view[kPreviousValid] = 1; }
+  int unsplit = 0;
   PairEngine engine() {
-    return {view, &reset, &mode_changed, &viewport, &kept, {&light[0], &light[1]}, blur_camera, frame,
+    return {view, &reset, &mode_changed, &viewport, &kept, {&light[0], unsplit ? nullptr : &light[1]}, blur_camera, frame,
             [this] { jobs_open = 0; }, [this] { roll(); }, [this](void* t) { delete static_cast<Hist*>(t), live_textures--; }};
   }
   void update(int shown, char stage, bool fresh = false) {
@@ -152,6 +153,17 @@ int main() {
     CHECK(d.seen[1 - shown].reset && d.seen[1 + shown].reset);
     d.update(0, 'd');
     CHECK(d.live_textures == 2);
+
+    Model r;  // the engine lets its own go: the other eye's goes too. Then one that isn't split any more.
+    r.update(shown, 'd'), r.update(shown, 'd');
+    for (auto& l : r.light) delete static_cast<Model::Hist*>(l), l = nullptr, r.live_textures--;
+    r.update(shown, 'd');
+    CHECK(r.live_textures == 4 && r.seen[1 - shown].light_eye == 9 && r.seen[1 + shown].light_eye == 9);
+    r.update(shown, 'd');
+    CHECK(r.seen[1 - shown].light_eye == -shown);
+    r.unsplit = 1;
+    r.update(shown, 'd');
+    CHECK(r.live_textures == 3);
   }
   printf(fails ? "%d checks FAILED\n" : "PASSED\n", fails);
   return fails != 0;

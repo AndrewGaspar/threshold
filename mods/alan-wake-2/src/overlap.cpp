@@ -34,6 +34,7 @@
 #include "pair.h"
 #include "picture_engine.h"
 #include "profile.h"
+#include "rays.h"
 #include "refusal.h"
 #include "tape.h"
 #include "stereo_common/calltrace.h"
@@ -182,6 +183,7 @@ PairEngine pair_engine(void* ri) {
     e.lighting[1] = reinterpret_cast<void**>(light + kVolumetricHistory);
     e.blur_camera = light + kVolumetricCamera;
   }
+  rays_histories(e.lighting + 2);
   e.release = pool_release;
   e.frame = global<uint64_t>(rva::kFrameCount);
   e.join_jobs = [ri] { join_jobs(ri); };
@@ -215,7 +217,7 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
     std::lock_guard lk(g_mu);
     if (why != g_no_pair) {
       static int said = 0;
-      if (said++ < 30) TH_LOG("stereo: %s: %s", why.empty() ? "3D is possible now" : "no 3D", why.empty() ? settings_read(ri).c_str() : why.c_str());
+      if (said++ < 60) TH_LOG("stereo: %s: %s", why.empty() ? "3D is possible now" : "no 3D", why.empty() ? settings_read(ri).c_str() : why.c_str());
       g_no_pair = why;
     }
   }
@@ -240,6 +242,7 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
     ULONGLONG t = GetTickCount64();
     trace_enter('W');
     {
+      const RaysCall rays(ri, call + 1);
       const FgEye fg(g_pack ? eye : 0, g_pack ? kShown : 0);
       ProfPart part(call ? Part::second : Part::first);
       o_world(ri, const_cast<void*>(v), light, capture);
@@ -422,6 +425,7 @@ void extra(std::vector<std::string>& kv) {
   if (pair_wanted() && g_stage >= 'c') kv.push_back("closeup=" + closeup_status());
   if (uint32_t n = framegen_refused()) add("frame generation=kept off %u times", n);
   if (std::string f = fg_status(); !f.empty()) kv.push_back("fg=" + f);
+  if (std::string r = rays_status(); !r.empty()) kv.push_back("rays=" + r);
   if (pair_wanted() && g_stage >= 'f') kv.push_back("effects=" + effects_status());
   if (g_wide || (pair_wanted() && g_stage >= 'e')) {
     std::string why;
@@ -493,6 +497,7 @@ void prepare_pair() {
 
 void pair_config(const std::string& id, const std::string& v) {
   fg_config(id, v);
+  rays_config(id, v);
   if (id == "stereo.mode") {
     g_longest[0] = g_longest[1] = 0;
     std::lock_guard lk(g_mu);
@@ -511,6 +516,7 @@ void hook_if_wanted() {
   if (trace_active() || options().mode != Mode::off) hook_engine();
   if (pair_wanted()) {
     prepare_pair();
+    rays_prepare();
     if (g_stage >= 'c') closeup_prepare();
     if (g_stage >= 'e') picture_prepare(), fg_prepare();
     if (g_stage >= 'f' && !effects_prepare()) TH_LOG("stereo: distortion, glow and particles stay in one eye");

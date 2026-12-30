@@ -12,7 +12,7 @@ The goal: 3D with path tracing, Ray Reconstruction (RR) and frame generation, 38
 | RR needs nothing but its own Streamline viewport per eye | Same (viewports 1 and 2, 0x377f250) |
 | NRD refused: one instance for both eyes | **NRD doesn't run while RR is on**, whatever `m_ePTDenoisingQuality` says (below). Refuse it without RR |
 | Half width per eye: apply-settings gets a copy with half the output and render width; HUD squeezed once | Same place exists: 0x22368e0 (copy at `RI+0x5d0`). The rest must be looked up again |
-| The engine's occlusion test forgets the projection's sideways shift: small patches missing in one eye. Fixed by moving the shift into world-to-view for the test | **Not checked here.** The test is on the card too (0x22f0a70, 0x22f07b0, 0x22f0280). It would already show in 3D without rays |
+| The engine's occlusion test forgets the projection's sideways shift: small patches missing in one eye. Fixed by moving the shift into world-to-view for the test | **Likely the same, not proven.** The shader has the same name (`gpupipe_culling_meshlet`) and tests against `main_camera_occlusion` too (0x2255630, 0x22e37d0). `g_vOcclusionProjectionScale` is no evidence: it is the depth chain's size against a power of two. The answer is in the shader. It would already show in 3D without rays, as black specks in the eye drawn first (the right one) |
 | 4K HDR, path tracing with RR: one eye 74.9 fps; two eyes at half width 65.5 pairs/s, at full width 32 to 39 with frame generation | A hint, not a forecast: another game, another scene |
 
 ## One scene build per pair
@@ -29,15 +29,16 @@ but only if the first render ran them. Never filter lists, never repeat a build:
 | The frame number the refits compare (0x2285550) | 0x3b6f3c0, set by a packet once per update (0x226b6e0), not by a render |
 
 **Open, before the first launch:**
-- Object uploads (0x22f5340), GPU skinning (0x22b1400) and dynamic descriptors (0x22ff820) still run twice in the same pass. Does the first render's top level refer to anything they replace?
-- The second skinning writes the same vertices again. Can that overlap with a build on another queue? The switch 0x3773243 is set in 0x2258680 when ray tracing is on; what it selects isn't established.
+- Object uploads (0x22f5340) and dynamic descriptors (0x22ff820) still run twice in the same pass. Does the first render's top level refer to anything they replace?
+- The second skinning (0x22b1400) writes the same vertices again. The builds may be on the asynchronous queue (switch 0x3773243, read by the build jobs), but before any tracing the first render makes the main queue wait for them, and the second skinning comes
+  after that on the main queue [inference; whether skinning can itself be asynchronous isn't read].
 - **The cluster path.** With NVIDIA's cluster structures (capability +0xaf of 0x38a6cc8) prepare fills other buffers. Our Proton branch `ge11-19` has a commit that adds that support (e88c00fe), so the Proton build decides which path the game takes.
   Log the byte at the start. The exe has an option `noclusters`; whether it is honoured isn't known.
 - Who reads the counts that prepare clears at its start (`builder+0x2e8` to `+0x318`) after 0x224df50?
 
 ## Which passes run, and whose history they keep
 
-The flags are worked out in 0x2268550 (whether once per render or per update is open). The passes and their owners, from the graph's declaration (0x225ab60, twin 0x2261000):
+The flags are worked out in 0x2268550, once per update: its two callers (0x23a9330, 0x23a9390) are frame packets. The passes and their owners, from the graph's declaration (0x225ab60, twin 0x2261000):
 
 | Owner | Pass | Runs when | Its history |
 |---|---|---|---|
@@ -54,7 +55,20 @@ The flags are worked out in 0x2268550 (whether once per render or per update is 
 - **NRD and RR exclude each other**: 0x2268550 clears the NRD flag 0x38a4957 whenever RR (0x377f29f) is on. So for the wanted settings NRD needs no second instance.
 - The path tracer is told about the mode at 0x3790748 (values 1 and 3 matter). Its link to the settings file isn't established.
 - `g_rwbRtxdiGIReservoirBuffer` is a **buffer**, not a texture: if it is in use, looking for textures given back won't find it.
-- Still to be placed: 0x2387b80, 0x236c500, 0x233a030, 0x2388e80, 0x2385ff0 (`m_pColorHistory`, 0x3ae39c8), GI 0x22a7520, specular 0x2293850, fog volume `RI+0x1b8`.
+- Still to be placed: specular 0x2293850, fog volume `RI+0x1b8`, the owners marked open.
+
+**Textures kept outside the graph's list**, complete by one criterion: every global that has an exit function giving it back to the texture pool (0x22271d0; the functions are 0x25f6c50, 0x25faaf0 to 0x25fda50, 0x2608460 to 0x2608550). There are 17:
+
+| Pass | Globals |
+|---|---|
+| Denoiser 0x236c500 | 0x3ae3bf0, bf8, c00, c08, c10; and 0x3c23388, 3680, 3410, 3ea0, 3690, 3658 (function statics: whether they last beyond a render isn't known) |
+| 0x233a030 | 0x3ae3c40 |
+| Denoiser 0x2388e80 | 0x3ae39d0, 39d8 |
+| GI 0x22a7520 | 0x3ae3a88 |
+| 0x2387b80, 0x2385ff0 (`m_pColorHistory`) | 0x3ae39c8 |
+| SSAO variant 0x238b2f0, also from the GI pass | 0x3ae3720 |
+
+A pass makes the one it misses (null), and 0x2388e80 replaces one of the wrong size. So the second eye's set can start empty. Members of the owners above and buffers don't show up this way.
 - Every history goes by update, not by render (0x3b6f3c0), so exchanging pointers per eye keeps the two sides in step.
 
 ## Steps
@@ -64,8 +78,8 @@ Each has its own option, **off by default**; off means the refusal stays as in 0
 | Step | Option | What | Stand-in case |
 |---|---|---|---|
 | 0 | - | Static: the open questions above, a list of every history with its owner, the occlusion test | `test/engine_test.cpp`: signatures, each unique in the exe |
-| 1 | `stereo.ray_tracing` | One build per pair; lifts the refusal for ray tracing without path tracing, NRD refused. Counters: done, skipped, second render alone | A stand-in builder with the real state machine (build, size two steps later, free one later). Must fail on a second step, a dropped build, a list submitted twice, a skip after a first render that built nothing |
-| 2 | the same, `debug.rays_parts` as a bit mask | The histories outside the kept list, exchanged by pointer | Every owner gets its own eye's object back; a size change drops both; switching off leaves the engine its own |
+| 1 | `stereo.ray_tracing` (`src/rays.cpp`) | One build per pair; lifts the refusal for ray tracing without path tracing. NRD and cluster structures refused (`stereo.ray_clusters = 1` allows the second). Counters: built, left out, second render alone. Two steps of the builder in one update switch 3D off | A stand-in builder with the real state machine (build, size two steps later, free one later). Must fail on a second step, a dropped build, a list submitted twice, a skip after a first render that built nothing |
+| 2 | the same; `stereo.ray_histories = 0` shares them again, for comparison | The 17 textures outside the kept list, exchanged by pointer with the two of stage d (`src/pair.cpp`) | Every owner gets its own eye's object back; a size change drops both; switching off leaves the engine its own |
 | 3 | `stereo.path_tracing` | Path tracing with RR, transparency 3 | Refused without RR; RR's viewport and inputs change with the eye |
 | 4 | `stereo.half_width` | Half the width per eye, hsbs only | Every size the engine reads is the half one, the back buffer and HUD the whole one; switching during play |
 | 5 | `stereo.frame_gen` (exists) | All together, 2x to 4x | The frame generation cases again, with half-width pictures and with rays |
@@ -87,10 +101,17 @@ On top of the two planned (timing, frame generation without rays). Stop at the f
 
 | Slot | Content | Passes when |
 |---|---|---|
-| A | 2D with path tracing as the reference; then step 1, reflections only | 10 min in 3D with area changes, no Xid, one build per update in the counters |
+| A | Clusters off. 2D with path tracing as the reference; then step 1, reflections only; clusters on at the very end, as a run of its own | 10 min in 3D with area changes, no Xid, one build per update in the counters |
 | B | Step 2: all ray tracing, transparency 3, at separation 0 and then real | Eyes equal but for noise |
 | C | Step 3: path tracing with RR, 1080p output, then 4K | 10 min with area changes |
 | D | Step 4: half width without rays, then with path tracing | Picture, HUD and cutscene bars right; times under the GPU lock |
 | E | Step 5: 4K HDR, 2x then 4x, then a long run of 25 min | No Xid; memory steady; times under the GPU lock |
+
+**Proton** [from the proton-ge project's session, 2026-12-30; its measurements, not ours]:
+- `GE-Proton11-19-hypxr-r2` for these slots: it has the reordering fix (b7fc6e66), the fsync fix and cluster support. Path tracing in this game hasn't run on it; a build from the same commits was fine in a short run.
+- The user plays on `GE-Proton11-12-hypxr-aw2`: the fix as an earlier commit (623c11ae), **no cluster support**, and the fsync freeze (LAB.md). So "clusters off" is closest to their game, and **one run on exactly that build comes before anything goes to them.**
+- Clusters off: `VKD3D_DISABLE_EXTENSIONS=VK_NV_cluster_acceleration_structure,VK_NV_partitioned_acceleration_structure` (used in Resonant, not in this game yet). `DXVK_NVAPI_LOG_LEVEL=info` shows what the game asks for.
+- 2D reference: path tracing with RR, 1080p internal, one still view, short runs: 77 to 78 fps on three builds, no Xid.
+- Unexplained so far: the black screen on -r2 (LAB.md, r12), and Xid 109 in Resonant with path tracing on several builds.
 
 **Five slots if all goes well; count on seven or eight**, since two or three will find a fault. B can join A, and D can join C, if the first half passes early.

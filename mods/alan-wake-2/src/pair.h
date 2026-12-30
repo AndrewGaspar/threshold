@@ -22,13 +22,16 @@ constexpr size_t kBlurCamera = 0x30;
 // rend::View: the previous camera, up to and including its valid flag (written by 0x21befc0).
 constexpr size_t kPrevious = 0x3c0, kPreviousValid = 0x4a0, kPreviousSize = kPreviousValid + 1 - kPrevious;
 
+// The histories that are pointers to textures: the shadow filter's, the volumetric light's, and ray tracing's (rays.h).
+constexpr int kRayHistories = 17, kHistories = 2 + kRayHistories;
+
 struct PairEngine {
   uint8_t* view = nullptr;          // the renderer's main rend::View
   uint8_t* history_reset = nullptr;  // used up by a render
   const uint8_t* mode_changed = nullptr;  // used up too, and raises the one above
   uint32_t* viewport = nullptr;      // Streamline's viewport id
   KeptList* kept = nullptr;
-  void** lighting[2] = {};           // the pointers to the shadow filter's and the volumetric light's history
+  void** lighting[kHistories] = {};  // where the engine keeps them; null = not split
   uint8_t* blur_camera = nullptr;    // goes with the second
   uint64_t frame = 0;                // the update's number
   std::function<void()> join_jobs;   // the jobs a render starts and the end of the frame waits for
@@ -67,7 +70,8 @@ class Pair {
   uint64_t frame_ = 0;
   KeptList other_kept_;
   uint8_t other_blur_camera_[kBlurCamera] = {};
-  void* other_lighting_[2] = {};  // null: the engine makes or does without it
+  void* other_lighting_[kHistories] = {};  // null: the engine makes or does without it
+  bool had_[kHistories] = {};              // the shown eye had one after the last pair
   uint8_t other_camera_[kPreviousSize] = {};
 };
 

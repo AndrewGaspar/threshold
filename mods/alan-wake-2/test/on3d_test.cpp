@@ -43,13 +43,13 @@ alignas(16) static uint8_t ri[0x1000], main_view[0x800], game_view[kViewSize];
 template <typename T> static T& at(void* p, size_t off) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(p) + off); }
 template <typename T> static T& var(uintptr_t rva) { return at<T>(image, rva); }
 
-struct Settings { int hdr = 0, aa = 0, pt = 0, rt = 0, dlss_fg = 0, fsr_fg = 0; bool rr = false; };
+struct Settings { int hdr = 0, aa = 0, pt = 0, rt = 0, dlss_fg = 0, fsr_fg = 0; bool rr = false; int denoiser = 0; };
 
 // renderer.ini to the struct: 0x12c38e0
 static std::vector<uint8_t> block(const Settings& s) {
   std::vector<uint8_t> b(0xbc);
   at<int>(b.data(), 0x44) = 1;  // vertical sync, on in r18
-  at<int>(b.data(), 0x48) = s.rt, at<int>(b.data(), 0x60) = s.pt, at<int>(b.data(), 0x68) = s.aa, at<int>(b.data(), 0x74) = s.hdr;
+  at<int>(b.data(), 0x48) = s.rt, at<int>(b.data(), 0x58) = s.denoiser, at<int>(b.data(), 0x60) = s.pt, at<int>(b.data(), 0x68) = s.aa, at<int>(b.data(), 0x74) = s.hdr;
   at<bool>(b.data(), 0x7c) = s.rr, at<int>(b.data(), 0x80) = s.dlss_fg, at<int>(b.data(), 0x84) = s.fsr_fg;
   at<float>(b.data(), 0x88) = 2.5f;  // HDR paper white
   return b;
@@ -70,7 +70,7 @@ static D3d d3d_of_pictures[8];
 static Pooled pictures[8];
 static Pooled* next_picture() {
   const int i = picture_no++ % 8;
-  pictures[i].d3d = &d3d_of_pictures[i], d3d_of_pictures[i].what[0] = d3d_of_pictures[i].what[1] = picture_no;
+  pictures[i].d3d = &d3d_of_pictures[i], d3d_of_pictures[i].what[0] = d3d_of_pictures[i].what[1] = 1 + picture_no % 900;  // from 1000 on: frame generation's
   return &pictures[i];
 }
 
@@ -137,11 +137,64 @@ static void g_set_options() {  // 0x2062590
   options(&var<uint8_t>(0x377f230), o);
 }
 static void (*set_options)() = g_set_options;
+
+// Ray tracing's scene: the builder (RI+0x310), its two calls and the pass that submits. A mesh's structure is built, its size
+// read back exactly two of the builder's steps later, its first memory freed one after that. The card needs two real updates to
+// write the size; a build that is listed must be queued, and a list submitted once.
+static uint8_t scene[0x600];
+struct Mesh { int state = 0; uint64_t step = 0, update = 0; };
+static std::vector<Mesh> meshes;
+static int listed, queued, tops, builds = 1, first_builds = 1;       // first_builds 0: the update's first render has no scene update
+static uint64_t top_of;                                   // the update the top level is of
+static std::vector<std::pair<uint64_t, int>> traced;      // by each world render: the update of its scene, and how many there were
+static std::string scene_fault;
+static void bad(const char* why) { if (scene_fault.empty()) scene_fault = why; }
+static void g_prepare(void* b) {  // 0x227ba90 with 0x2280e70, 0x2282a80
+  if (listed) bad("builds listed and never queued");
+  const uint64_t n = at<uint64_t>(b, 0x520), now = var<uint64_t>(0x3b6f3c0);
+  meshes.push_back({});
+  for (Mesh& m : meshes) {
+    if (!m.state) m = {1, n, now}, listed++;
+    else if (m.state == 1 && n == m.step + 2) {
+      if (now < m.update + 2) bad("a size read before the card wrote it");
+      m.state = 2, listed++;
+    } else if (m.state == 1 && n > m.step + 2) bad("a size never read");
+    else if (m.state == 2) m.state = 3;
+  }
+  at<int>(b, 0x308) = listed;
+}
+static void g_queue(void* b, void*) {  // 0x227b6d0
+  if (queued) bad("jobs overwritten");
+  at<uint64_t>(b, 0x520)++, queued = 1 + std::exchange(listed, 0);
+  if (top_of == var<uint64_t>(0x3b6f3c0)) bad("two top levels in one update");
+  top_of = var<uint64_t>(0x3b6f3c0), tops++;
+}
+static void (*prepare)(void*) = g_prepare;
+static void (*queue)(void*, void*) = g_queue;
+struct Hist { int eye; uint64_t update; };
+static int hists, mixed;  // alive; read by the other eye, or old
+static void scene_update(void* r, int eye) {  // 0x22584c0, then 0x224df50
+  static uint64_t last;
+  const bool first = std::exchange(last, var<uint64_t>(0x3b6f3c0)) != last;
+  if (!var<uint8_t>(0x38a494f)) return;
+  if (!first || first_builds) {
+    for (int i = 0; i < builds; i++) prepare(at<void*>(r, 0x310)), queue(at<void*>(r, 0x310), nullptr), queued = 0;
+  }
+  traced.push_back({top_of, tops});
+  for (uintptr_t where : {0x3ae3bf0, 0x3ae39d8, 0x3ae3a88, 0x3ae39c8}) {  // a denoiser's texture: made if missing, whose is it?
+    auto& t = var<Hist*>(where);
+    if (t && (t->eye != eye || t->update + 1 != var<uint64_t>(0x3b6f3c0))) mixed++;
+    if (!t) t = new Hist, hists++;
+    *t = {eye, var<uint64_t>(0x3b6f3c0)};
+  }
+}
+
 static uint64_t g_world(void* r, void* view, void*, void*) {  // 0x2267230
   if (var<uint8_t>(0x3b6f7e7)) var<int>(0x38a6fa8) = var<int>(0x38a6fa4), var<uint8_t>(0x3b6f7e7) = 0, var<uint8_t>(0x3b6f3cb) = 1;
   double d = 0;
   for (int i = 0; i < 3; i++) d += (at<double>(view, 0x70 + 72 + 8 * i) - at<double>(game_view, 0x70 + 72 + 8 * i)) * at<double>(game_view, 0x70 + 8 * i);
   eyes.push_back(d), worlds++;
+  scene_update(r, d > 1e-6 ? 1 : d < -1e-6 ? -1 : 0);
   memcpy(main_view, view, kViewSize);
   at<void*>(r, 0x598) = main_view, at<void*>(r, 0x448) = next_picture();
   if (var<int>(0x377f2c8)) {
@@ -176,6 +229,7 @@ static uint64_t g_frame(void* r, void* params, void* view, void*) {  // 0x223b87
   var<uint8_t>(0x38a494e) = var<int>(0x3ae3d30) == 1;                               // 0x2268550
   var<uint8_t>(0x38a494f) = var<int>(0x3ae3d30) || at<int>(r, 0x618);
   var<uint8_t>(0x377f29f) = var<uint8_t>(0x377f29e) && var<int>(0x3b6ff44);
+  var<uint8_t>(0x38a4957) = var<uint8_t>(0x38a494f) && at<int>(r, 0x628) && !var<uint8_t>(0x377f29f);  // 0x2268550
   var<int>(0x377f2c8) = var<int>(0x3b6ff40);                                        // 0x2060130
   if (at<bool>(params, 8)) return world(r, view, nullptr, nullptr);
   return at<void*>(r, 0x448) = next_picture(), 0;
@@ -225,6 +279,7 @@ template uint8_t global<uint8_t>(uintptr_t);
 template int32_t global<int32_t>(uintptr_t);
 template uint32_t global<uint32_t>(uintptr_t);
 template uint64_t global<uint64_t>(uintptr_t);
+template const uint8_t* global<const uint8_t*>(uintptr_t);
 template <typename T> T* global_at(uintptr_t r) { return &var<T>(r); }
 template uint8_t* global_at<uint8_t>(uintptr_t);
 template uint32_t* global_at<uint32_t>(uintptr_t);
@@ -243,6 +298,8 @@ bool install(uintptr_t r, void* d, void** o) {
     case 0x22368e0: return take(apply, d, o);
     case 0x205f2e0: return take(tag, d, o);
     case 0x2062590: return take(set_options, d, o);
+    case 0x227ba90: return take(prepare, d, o);
+    case 0x227b6d0: return take(queue, d, o);
   }
   return false;
 }
@@ -256,7 +313,7 @@ bool picture_prepare_wide() { return true; }
 std::string picture_refusal(void*) { return {}; }
 void picture_ui_also(Texture*) {}
 void picture_wide_end(bool) {}
-void pool_release(Texture*) {}
+void pool_release(Texture* t) { delete reinterpret_cast<Hist*>(t), hists--; }
 void tape_register() {}
 PictureEngine picture_engine(void* r, th::stereo_common::Output) {
   static D3d d3d[8];
@@ -325,12 +382,15 @@ static bool half(uint32_t v) {
 int main(int argc, char**) {
   setvbuf(stdout, nullptr, _IONBF, 0);
   overlap::renderer = GetCurrentThreadId();
-  image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x3c00000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+  image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x3e6c000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
   camera();
   var<uint8_t>(0x377f29e) = 1;  // DLSS is there
   var<int>(0x3ae46b8) = 1920, var<int>(0x3ae46bc) = 1080;
   var<uint32_t>(0x377f250) = 1, var<uint64_t>(0x377f268) = 0x100;
   var<decltype(&sl_set_tag)>(0x2615308) = sl_set_tag;
+  at<void*>(ri, 0x310) = scene;
+  static uint8_t caps[0x100];
+  var<void*>(0x38a6cc8) = caps;
   const Settings r18{.hdr = 1, .aa = 2};
   auto tells = [&](const char* what) {
     if (told != what) printf("FAIL: want \"%s\", told \"%s\"\n", what, told.c_str()), fails++;
@@ -479,6 +539,53 @@ int main(int argc, char**) {
   fsr.fsr_fg = 1, with(fsr); CHECK(one());
   config("stereo.frame_gen", "0"), with(r18);
   CHECK(both() && none(false));
+
+  // Ray tracing with its option: both eyes trace this update's scene, which is built once, and the builder steps as in 2D.
+  auto one_scene = [&](int renders) {  // since the last with()
+    bool ok = scene_fault.empty() && !traced.empty() && traced.back().first == var<uint64_t>(0x3b6f3c0);
+    for (size_t i = traced.size() - traced.size() % renders; ok && i >= size_t(renders); i -= renders)
+      for (int k = 0; k < renders; k++) ok &= traced[i - 1 - k] == traced[i - 1];
+    return ok && at<uint64_t>(scene, 0x520) == uint64_t(tops) && tops == int(traced.size()) / renders;
+  };
+  auto fresh = [&] { traced.clear(), tops = 0, at<uint64_t>(scene, 0x520) = 0, meshes.clear(), scene_fault.clear(); };
+  config("stereo.mode", "sbs");
+  Settings rt = r18;
+  rt.rt = 1;
+  fresh(), with(rt); CHECK(one() && one_scene(1) && prepare == g_prepare);  // the option is off: nothing hooked, 3D ruled out
+  config("stereo.ray_tracing", "1");
+  fresh(), updates(20); CHECK(one_scene(2) && worlds == 50 && prepare != g_prepare);
+  with(rt); CHECK(both() && one_scene(2) && said.empty());
+  // Each eye's denoisers read their own last picture, and the other eye's textures go when 3D does.
+  mixed = 0, updates(10); CHECK(!mixed && hists == 8);
+  config("stereo.ray_histories", "0"), updates(3); CHECK(mixed && hists == 4);
+  config("stereo.ray_histories", "1"), updates(3), mixed = 0, updates(5); CHECK(!mixed && hists == 8);
+  config("stereo.mode", "off"), updates(1); CHECK(hists == 4);
+  config("stereo.mode", "sbs"), updates(1);
+  // 3D off and on, and a menu, without a missed step.
+  config("stereo.mode", "off"), fresh(), updates(5); CHECK(one_scene(1));
+  traced.clear(), tops = 0, at<uint64_t>(scene, 0x520) -= 5;
+  for (Mesh& m : meshes) m.step -= 5;
+  config("stereo.mode", "sbs"), updates(5); CHECK(one_scene(2));
+  in_world = false, updates(3), in_world = true, updates(1); CHECK(one_scene(2));
+  // An update whose first render builds nothing: the second does it.
+  fresh(), first_builds = 0, updates(5); CHECK(scene_fault.empty() && tops == 5 && at<uint64_t>(scene, 0x520) == 5);
+  first_builds = 1, updates(5); CHECK(scene_fault.empty() && tops == 10);
+  // Two builds in one update after all: no 3D with ray tracing until the option is set again.
+  with(rt), builds = 2, updates(1), builds = 1, worlds = 0, said.clear(), updates(2);
+  CHECK(worlds == 2 && said.find("its scene was built 2 times in one update") != std::string::npos);
+  config("stereo.ray_tracing", "1"), with(rt); CHECK(both() && said.empty());
+  // Ray Reconstruction with it; the shared denoiser, clusters and path tracing are refused.
+  rt.rr = true, with(rt); CHECK(both() && said.empty());
+  rt.denoiser = 1, with(rt); CHECK(both());
+  rt.rr = false, refused(rt, "no 3D: ray tracing is on, with a denoiser", "ray tracing 1");
+  rt.denoiser = 0, caps[0xaf] = 1, refused(rt, "no 3D: ray tracing is on, with NVIDIA's cluster", "ray tracing 1");
+  config("stereo.ray_clusters", "1"), with(rt); CHECK(both());
+  caps[0xaf] = 0;
+  Settings pt = rt;
+  pt.pt = 1, refused(pt, "no 3D: path tracing is on", "path tracing 1 (setting 1)");
+  config("stereo.ray_tracing", "0"), refused(rt, "no 3D: ray tracing is on: turn it off", "ray tracing 1");
+  fresh(), with(r18);
+  CHECK(both() && !tops);
 
   // The lab's profiler gets every part from the hooks: with 3D both eyes, without it one world.
   for (const char* mode : {"sbs", "off"}) {

@@ -15,12 +15,12 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes", "stereo.frame_gen"]
+options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes", "stereo.frame_gen", "stereo.ray_tracing"]
 
 [[page]]
 id = "development"
 title = "Development"
-options = ["stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"]
+options = ["stereo.stage", "stereo.effects_once", "stereo.ray_clusters", "stereo.ray_histories", "trace.enabled", "trace.interval_ms"]
 
 [option."stereo.mode"]
 type = "enum"
@@ -118,6 +118,29 @@ type = "bool"
 label = "Frame generation in 3D (untested)"
 help = "Lets the game's DLSS frame generation run for both eyes, with half side-by-side only. The game's own setting switches it on and chooses 2x to 4x. Off: there is no 3D while it is on. FSR's frame generation doesn't work in 3D."
 default = false
+apply = "live"
+
+[option."stereo.ray_tracing"]
+type = "bool"
+label = "Ray tracing in 3D (untested)"
+help = "3D also while ray tracing is on, not path tracing. Without Ray Reconstruction some denoiser settings are still refused; the log says so. Not tested: a fault here can hang the graphics card. Off: there is no 3D while ray tracing is on."
+default = false
+apply = "live"
+
+[option."stereo.ray_clusters"]
+type = "bool"
+label = "Ray tracing in 3D with clusters"
+help = "Also when the game uses NVIDIA's cluster structures, which some Proton builds offer. Untested."
+default = false
+level = "debug"
+apply = "live"
+
+[option."stereo.ray_histories"]
+type = "bool"
+label = "Ray tracing's histories per eye"
+help = "Off: the denoisers of ray tracing keep one history for both eyes, as a comparison."
+default = true
+level = "debug"
 apply = "live"
 
 [option."trace.enabled"]

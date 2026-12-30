@@ -49,12 +49,27 @@ constexpr uintptr_t kResetBatches = 0x1356a30;  // (batch table*): empties it. C
 constexpr uintptr_t kVideos = 0x21c18f0;        // (VideoStreamerFactory*, u8 location, float seconds): next pictures. The world's have location 1
 constexpr uintptr_t kTimelineCameras = 0x1e18ca0;  // coregame::timelinecamera::update_cameras (entity*, world, world, time*, share*)
 constexpr uintptr_t kApplySettings = 0x22368e0;    // (RI*, const settings*, u32 flags): copies them to RI+0x5d0
+// Ray tracing (rays.h): the scene builder's two calls in each render's scene update (0x22584c0, twin 0x2233b20). Both hooked.
+constexpr uintptr_t kRaysPrepare = 0x227ba90;  // (builder*): lists this update's builds and compactions
+constexpr uintptr_t kRaysQueue = 0x227b6d0;    // (builder*, fence*): counts the update, starts the jobs that record them
+// The textures its denoisers keep from frame to frame, outside the kept list: pointers to pooled ones. Every such global there
+// is: each has an exit function that gives it back (0x25f6c50 to 0x2608550). A pass makes the one it misses.
+constexpr uintptr_t kRayTextures[] = {
+    0x3ae3bf0, 0x3ae3bf8, 0x3ae3c00, 0x3ae3c08, 0x3ae3c10,                       // 0x236c500
+    0x3c23388, 0x3c23680, 0x3c23410, 0x3c23ea0, 0x3c23690, 0x3c23658,            // 0x236c500; whether they last isn't established
+    0x3ae3c40,                                                                   // 0x233a030
+    0x3ae39d0, 0x3ae39d8,                                                        // 0x2388e80
+    0x3ae3a88,                                                                   // 0x22a7520
+    0x3ae39c8,                                                                   // 0x2387b80, 0x2385ff0: m_pColorHistory
+    0x3ae3720};                                                                  // 0x238b2f0, one variant of SSAO
 // Globals
 constexpr uintptr_t kTemporalFrame = 0x39271d4;  // u32, one value for all of a frame
 constexpr uintptr_t kFrameCount = 0x3b6f3c0;     // u64
 constexpr uintptr_t kCameraCut = 0x38a4962;      // u8
 constexpr uintptr_t kPathTracing = 0x38a494e;    // u8: PathTracing::realTimePathTrace runs
 constexpr uintptr_t kRtScene = 0x38a494f;        // u8: ray-tracing structures are kept up to date
+constexpr uintptr_t kNrd = 0x38a4957;           // u8: the NRD denoiser runs; never with Ray Reconstruction (0x2268550)
+constexpr uintptr_t kDeviceCaps = 0x38a6cc8;     // pointer to bytes
 constexpr uintptr_t kDlssReady = 0x377f29e;      // u8
 constexpr uintptr_t kRayRecon = 0x377f29f;       // u8: Ray Reconstruction this frame
 constexpr uintptr_t kFgMode = 0x377f2c8;         // i32: 0 = the game's frame generation is off
@@ -146,6 +161,7 @@ constexpr size_t kTlasStaticBuilds = 0x308;   // u32
 constexpr size_t kTlasCompactions = 0x318;    // u32
 constexpr size_t kTlasSkinnedBuilds = 0x4c0;  // u32
 constexpr size_t kTlasUpdates = 0x520;        // u64, counts updates (compaction is timed in these)
+constexpr size_t kCapsClusters = 0xaf;        // u8 of kDeviceCaps: NVIDIA's cluster structures are in use
 // rt_renderFrame's params
 constexpr size_t kParamsWorld = 8, kParamsHud = 9;  // u8
 
