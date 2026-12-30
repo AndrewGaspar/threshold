@@ -95,6 +95,8 @@ is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
 if [[ $rays ]]; then
   want 0 pre
   FREE=9000 want 1 pre; FREE=9000 want 1 launch; FAULT=plays want 1 launch; SIZE=3840x2160 FREE=16000 want 1 launch
+  XID=1 want 1 launch
+  mkdir -p "$t/.cache/aberrant-guard"; echo "an older fault" >"$t/.cache/aberrant-guard/CARD-FAULT"; want 1 launch; rm "$t/.cache/aberrant-guard/CARD-FAULT"
   [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
   want 1 flat  # no guard
   SHOW=8 want 0 launch
