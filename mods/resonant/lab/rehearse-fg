@@ -16,7 +16,7 @@ if [[ -z ${PART:-} ]]; then
 fi
 t=$(mktemp -d -p ~/.cache/threshold/scratch)
 stop() { kill $(cat "$t/game" "$t/.cache/$name-guard/pid" 2>/dev/null) 2>/dev/null; }
-trap 'stop; rm -rf "$t"' EXIT
+trap 'stop; off_wall; rm -rf "$t"' EXIT
 rays=${PT:+1}; unset PT; name=aberrant-fg${rays:+-pt}
 export NAME=$name
 export HOME=$t FAKE=$t LAB=$here MOD=$t/mod OUT=$t/out PATIENCE=5 COUNT=96 GAP=0  # GAP: no two minutes between launches here
@@ -116,6 +116,11 @@ elif a[0] == "call":
 elif a[0] == "shot": open(a[2], "w").write("x")
 json.dump(s, open(f + str(os.getpid()), "w")); os.replace(f + str(os.getpid()), f)  # the guard asks at the same time
 Q
+# The wallpaper's stand-in is lab/rehearse's. Only the part `run` has one: without WALLPAPER_SOCKET the pause does nothing.
+eval "$(sed -n '/^cat >"$t\/wall.py"/,/^wall() /p' "$here/rehearse")"; declare -F wallpaper_on wall >/dev/null || { echo "FAIL: no stand-in for the wallpaper"; exit 1; }
+off_wall() { kill $(cat "$t/wall.pid" "$t/.cache/$name-guard/wallpaper.pid" 2>/dev/null) 2>/dev/null; }
+unset WALLPAPER_SOCKET; export VK_DRIVER_FILES=/dev/null  # nothing here needs a graphics card
+deaf() { touch "$t/wall-deaf"; want 1 launch; rm "$t/wall-deaf"; wall playing "as it was, and no launch without the pause"; }
 : >"$t/fault"; chmod +x "$t"/.local/bin/*; export PATH=$t/.local/bin:$PATH
 P=$here/$([[ $rays ]] && echo fg-pt || echo fg); rc=0; export INSTANCE=
 unset INSTANCE
@@ -127,8 +132,10 @@ again() { "$P" full >"$t/again" 2>&1 </dev/null && "$P" half >>"$t/again" 2>&1 <
 why() { grep -q "$1" "$t/said" && echo "ok: for that reason" || { echo "FAIL: not \"$1\""; cat "$t/said"; rc=1; }; }
 # The parts with faults start from a game in the world and the recording that the checks compare with.
 [[ $PART == run ]] || { want 0 launch; [[ -z $rays ]] || again; want 0 control; }
+[[ $PART != run ]] || wallpaper_on playing
 if [[ $rays && $PART == run ]]; then
   want 0 pre
+  deaf
   FREE=9000 want 1 pre; FREE=9000 want 1 launch; FAULT=plays want 1 launch; SIZE=3840x2160 FREE=16000 want 1 launch
   XID=1 want 1 launch
   for f in lab locked; do FAULT=$f want 1 launch; done
@@ -136,7 +143,7 @@ if [[ $rays && $PART == run ]]; then
   mkdir -p "$t/.cache/aberrant-guard"; echo "an older fault" >"$t/.cache/aberrant-guard/CARD-FAULT"; want 1 launch; rm "$t/.cache/aberrant-guard/CARD-FAULT"
   [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
   want 1 flat  # no guard
-  SHOW=8 want 0 launch
+  SHOW=8 want 0 launch; wall paused "paused for the run"
   is "$(sed -n 's/^\(frame_gen\|half_width\|mode\|pictures\|ray_tracing\) = //p' "$inst/install/aberrant.ini" | tr '\n' ' ')" "off 1 1 0 1 " "3D is off at launch, the switches for later are there"
   is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 True 3 0" "path tracing and RR on, FG and HDR off at launch"
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
@@ -147,7 +154,7 @@ is "$(sed -n 's/^max_fps = //p' "$inst/install/aberrant.ini")" 60 "the limit is 
   grep -q '50.0/s), 1500 presented' "$OUT/result.txt" && echo "ok: perf notes the rates" || { echo "FAIL: no rates"; rc=1; }
   want 0 hold load 2
   FG=1 THEN=6 SHOW=20 want 0 menu
-  want 0 down
+  want 0 down; wall playing "back at the end"
   finish
 fi
 if [[ $rays && $PART == faults ]]; then
@@ -189,12 +196,14 @@ if [[ $PART == factors ]]; then
   finish
 fi
 want 0 pre
+deaf
 FREE=5000 want 1 pre; FREE=5000 want 1 launch; FAULT=plays want 1 launch; [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
 want 1 on 1  # no guard
 FAULT=hooks want 1 launch; stop; [[ -f $t/down ]] && echo "ok: taken down again" || { echo "FAIL: still up"; rc=1; }
 FAULT=unlimited want 1 launch; stop; why "at the limit"; [[ -f $t/down ]] && echo "ok: taken down again" || { echo "FAIL: still up"; rc=1; }
 SLOT=auto-9 want 1 launch; why "isn't in place"
-SLOT=auto-4 SHOW=8 want 0 launch
+wall playing "back after launches that failed"
+SLOT=auto-4 SHOW=8 want 0 launch; wall paused "paused for the run"
 is "$(cat "$inst/lab/steam/remote/slot-0_auto-6-header")" wanted "Continue takes the save asked for"
 is "$(cat "$t/.local/share/Steam/userdata/1/3669870/remote/slot-0_auto-6-header")" last "the person's own saves are as they were"
 is "$(sed -n 's/^max_fps = //p' "$inst/install/aberrant.ini")" 60 "the limit is there from the start"
@@ -210,5 +219,5 @@ is "$(grep -c "^== menu" "$OUT/result.txt") $(ls "$OUT"/before-menu.log | wc -l)
 want 0 hold load 2
 echo '[1.0 1] picture: pair 9: LEFT BLACK after 3 pictures' >"$t/line"; (sleep 1.5; cat "$t/line" >>"$inst/lab/runs/r1/aberrant.log") & want 1 hold load 3
 echo stopped >"$t/.cache/$name-guard/ABORT"; want 1 on 1
-want 0 down
+want 0 down; wall playing "back at the end"
 finish

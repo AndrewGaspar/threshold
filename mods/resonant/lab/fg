@@ -135,10 +135,11 @@ asked() { [[ $FG == 6 ]] && echo 3 || echo "1 $FG"; }
 each() { [[ $FG == 6 ]] && echo any || echo "$FG"; }
 begin() { ready; now_ok; room; say "== $*, $(date +%T), at most $CAP pairs a second, graphics memory $(memory)"; }
 # After the hang of 2026-12-30 (raytracing.md, section 10): what every launch does first, and what ends it.
-before_launch() {
+before_launch() {  # the guard's minutes. From here to the end of `launch` every way out gives the wallpaper back; after that `down`, the guard or its keeper does
+  MINUTES=${MINUTES:-$1}
   mkdir -p "$OUT"; INSTANCE=aberrant GUARD_DIR=.cache/aberrant-guard "$me/rays3d" clear || exit 1  # asked as `aberrant`, which exists
-  declare -F wallpaper >/dev/null || { echo "lab/common.sh can't pause the wallpaper yet: not started"; exit 1; }
   keep_kernel start || exit 1
+  trap 'wallpaper restore' EXIT; wallpaper pause "$((MINUTES + 5)) minutes" || exit 1  # the guard starts some minutes after this
 }
 continue_from() {  # SLOT, in the lab's copy of the saves, goes where the game's "Continue" looks; as in lab/night
   [[ -n ${SLOT:-} ]] || return 0
@@ -146,7 +147,7 @@ continue_from() {  # SLOT, in the lab's copy of the saves, goes where the game's
   S "set -e; cd $R/lab/steam/remote; last=\$(grep -aoE 'auto-[0-9]+|key-[0-9]+|return' preferences_savegame | head -1); [ -n \"\$last\" ]; [ -e slot-0_$SLOT-header ]
      [ \"\$last\" = $SLOT ] || for f in slot-0_$SLOT-*; do cp \"\$f\" slot-0_\$last-\${f#slot-0_$SLOT-}; done" || { echo "the save $SLOT isn't in place: not started"; return 1; }
 }
-unlaunch() { echo "$*"; "$me/step3" down; wallpaper restore; keep_kernel failed; exit 1; }  # a launch that came to nothing leaves nothing up
+unlaunch() { echo "$*"; "$me/step3" down; keep_kernel failed; exit 1; }  # a launch that came to nothing leaves nothing up
 save_all() { log >"$OUT/$1.log"; keep_kernel "$1"; }  # pictures and results are here already
 menu_rate() {  # the first menu ran at over 200 a second without a limit
   [[ -z ${DRY:-} ]] || return 0
@@ -158,10 +159,9 @@ rate = (b - a) / max(os.path.getmtime(sys.argv[2]) - os.path.getmtime(sys.argv[1
 print(f"menu: {rate:.0f} pictures a second (limit {sys.argv[3]})"); sys.exit(rate > 1.5 * float(sys.argv[3]))
 PY
 }
-start_game() {  # after the settings: guard, saves, wallpaper, the game
-  "$me/step3" watch "$1" && "$me/step3" saves && continue_from || unlaunch "not started"
+start_game() {  # after the settings: guard, saves, the game
+  "$me/step3" watch "$MINUTES" && "$me/step3" saves && continue_from || unlaunch "not started"
   ready; person_plays && unlaunch "not started: the person plays"
-  wallpaper pause || unlaunch "the wallpaper isn't paused: not started"
   launch --mod "$OUT/mod" --wait frame --timeout 180 || { log | tail -30; unlaunch "the game didn't start"; }
   sync_ok || unlaunch "not on ntsync"
   menu_rate || unlaunch "the menu isn't at the limit"
@@ -176,7 +176,7 @@ pre)
   [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) ;;
 launch)
   person_plays && exit 1
-  before_launch
+  before_launch 35
   free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) || { echo "only ${free:-?} MiB free"; exit 1; }
   [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
   rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
@@ -187,8 +187,9 @@ launch)
   "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
   L down $I; "$me/session" settings || exit 1
   L edit $I display=1920x1080@240 display.hdr=off sight=off && "$me/step3" make || exit 1
-  start_game "${MINUTES:-35}"
+  start_game
   [[ -n ${DRY:-} ]] || log | grep 'frame generation for both eyes available' >/dev/null || unlaunch "BAD: its hooks aren't in"
+  trap - EXIT
   echo "into the world with Continue (Return only, not the Load Game screen), a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
 shot) ready; L shot $I "$OUT/${2:?name}.png" --settle 1 ;;
 key)

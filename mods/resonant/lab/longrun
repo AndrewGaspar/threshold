@@ -37,6 +37,7 @@ launch)
   keep_kernel start || exit 1
   "$me/session" unwatch 2>/dev/null; rm -f "$OUT/ABORT" "$OUT/stalls"; date +%s >"$OUT/t0"
   "$me/session" settings 3840x2160 hdr rays half $([[ $how == off ]] || echo nograin) || exit 1
+  trap 'wallpaper restore' EXIT; wallpaper pause "$END" || exit 1
   # 3D off is the package's own file. On: the same file with the person's three choices.
   S "cd $T || exit 1; pkill -f '[l]ongrun.py .*$I'; rm -rf STOP BAD PART samples.jsonl bad-state.json shots perf costs monitor.log parts.log launch.log run
      cp -r mod run; [ $how = off ] || sed -i 's/^mode = .*/mode = sbs/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 1/' run/aberrant.ini
@@ -61,6 +62,7 @@ launch)
   [[ -n ${DRY:-} ]] || for f in dxgi.dll aberrant.ini; do
     x=$(S "cmp $T/run/$f $R/install/$f && sha256sum <$T/run/$f") || abort "$f in the game isn't the one given"; echo "$f: ${x:0:12}, the file given"; done
   log | grep -aE 'swapchain|game build|engine:|rays:'; S "grep '^menu: ' $T/launch.log"
+  trap - EXIT
   echo "into the world, a look before each key, then: $0 do $([[ $how == on ]] && echo stand:60 stills || echo first stills)" ;;
 part) ready; S "echo '${2:?name}' >$T/PART" ;;
 do)

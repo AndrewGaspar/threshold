@@ -1,6 +1,7 @@
 # Shared by step3 and session: sourced, not run.
 I=${INSTANCE:-aberrant} H=rayblaster
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd) W=$(cd "$here/../../.." && pwd)
+export MAGICK_OCL_DEVICE=OFF  # pictures are worked on without any graphics card
 export QUIVER_SOURCE=agent:aberrant QUIVER_LAB_OWNER=claude:aberrant
 OUT=${OUT:-$W/build/lab/step3}; mkdir -p "$OUT"
 MOD=${MOD:-$W/build/resonant/mod}  # the package to run: a frozen copy, or the last build
@@ -69,6 +70,23 @@ keep_kernel() {  # NAME
   [[ -z ${DRY:-} ]] || { rm -f "$f"; return 0; }
   k=$(grep -E 'NVRM|Xid' "$f" | tail -5)
   echo "${k:-no Xid or NVRM line since $(grep -m1 -oE '^[0-9]{4}-[^ ]+' "$f" || echo '?')}; kept: $f"
+}
+# The person's video wallpaper on rayblaster, paused while a game of ours runs (their wish). lab/wallpaper.py does it there, and gives it back there
+# too when nobody comes: the guard after every take-down, a keeper of its own 4 minutes after END. After `rays3d clear`, before `up` or a launch:
+#   trap 'wallpaper restore' EXIT; wallpaper pause '55 minutes' || exit 1; ...; trap - EXIT     END as for `date -d`
+wallpaper() {  # pause [END]: exit code 0 only if it is paused for certain, or none runs; restore: any number of times, only what we paused
+  local rc
+  case ${1:-} in
+  pause)
+    S "mkdir -p $G && cat >$G/wallpaper.py" <"$here/wallpaper.py" && S "cd $G && e=\$(date -d '${2:-${END:-${MINUTES:-60} minutes}}' +%s) && python3 -I wallpaper.py hold @\$((e + 240))" ||
+      { echo "the wallpaper isn't paused for certain: no launch"; return 1; } ;;
+  restore)
+    S "cd $G 2>/dev/null && [ -e wallpaper.py ] || exit 0; python3 -I wallpaper.py restore"; rc=$?
+    S "cat $G/wallpaper.log 2>/dev/null; exit 0" >"$OUT/wallpaper.log"
+    ((rc == 0)) || echo "LOOK: the wallpaper wasn't given back ($OUT/wallpaper.log); its keeper on $H tries again at its end time"
+    return $rc ;;
+  *) return 2 ;;
+  esac
 }
 abort() { echo "ABORT $(date +%T): $*" | tee -a "$OUT/ABORT"; log >"$OUT/abort.log" 2>/dev/null; L down $I; exit 1; }
 MINE='grep -qa guard /proc/$(cat pid 2>/dev/null || echo none)/cmdline 2>/dev/null'  # there, in $G: the guard runs

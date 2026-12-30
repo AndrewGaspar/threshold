@@ -510,28 +510,36 @@ it while anybody plays, an instance is up or the card is in use. Every `start` w
 - `rays3d clear` waits until no lab run on rayblaster, whoever's, has written a file for 2 minutes.
 - Few menus: `start` puts the wanted save where "Continue" looks (lab copy only), so the way in is `Return` four times, with no Load Game screen. Back to a place: the pause menu once, not a tour.
 - `key` takes a picture 1 s after each key (`menu-TIME-KEY.png`), so that the screen at a fault is known.
+- **The wallpaper** (mpvpaper on rayblaster) is paused while a game of ours runs, and then as it was. `lab/wallpaper.py` runs there beside the guard: it notes mpv's `pause`, sets it, reads it back (else no
+  launch) and sets it again if mpvpaper turns it off by itself, which `-p` does when it can be seen again; then "playing" is what is given back. Given back by the end of the launch script when a launch fails, by `down`,
+  by the guard after every take-down (fault, end time, the person's game), and by its own keeper 4 minutes after the guard's end if all else is gone. None of that needs the laptop. The process is never stopped.
+  Times and states: `~/.cache/aberrant-guard/wallpaper.log`, copied to the output folder, and into `fault/` at a fault. Tried against a real mpv, not yet against that mpvpaper.
+- `lab/rays3d fault-seen WHY` renames `CARD-FAULT` with the date, only once the person has decided that it goes on. The next fault locks again.
 - All kernel lines go into a file of ours at the start and the end (`kernel-TIME-start.log`, `-end.log`): rayblaster's journal goes back a few hours. A report says "no Xid since TIME", with the time of the first line there.
+
+Most valuable first: another hang ends the evening. Five launches, at least 2 minutes apart.
 
 | | Command | What | Minutes: part, with the way there and the fetching |
 |---|---|---|---|
 | before | `$P put` | three builds and the saves, checked there; no game | (3, outside the slot) |
-| 1 | `$P start new` | 0.3.1, 3840x2160 HDR, path tracing, full width, 3D on | 5 |
-| | `$P basics` | a waypoint in view: the HUD at its depth and flat, each way of showing what is hidden, 2D, half width | 2.1, 5 |
-| | `$P look`, up to four times | jump point, enemy, prompt or sign, dialog panel | 0.2, 1 each |
-| | `$P costs` | the price of the HUD and of stage f, GPU lock | 3, 4 |
+| a | `$P start new` | 0.3.1, **the package's own files**, 3840x2160 HDR, path tracing, full width, 3D on | 5 |
+| | `$P basics` | a waypoint in view: the HUD at its depth and flat, each way of showing what is hidden, 2D, half width. By hand: the prompt with words, still and turning; its ring | 2.1, 5 |
 | | `$P sinkhole` | in the room: half width on, off, on. `$P sinkhole-more` only if the second picture is still there | 1.5, 4 |
-| 2 | `$P start old` | 0.3.0, half width on | 5 |
-| | `$P sinkhole` | the fault has to show here, or the room proves nothing | 1.5, 4 |
-| 3 | `$P start hall` | 0.3.1 with `stereo.feedback`, at 0 but where said | 5 |
+| | `$P look`, up to four times | jump point, enemy, prompt or sign, dialog panel, marker behind a wall: only what is within reach | 0.2, 1 each |
+| | `lab/longrun do stand:60 stills walk:60` | the long run's second launch, which is this one: everything on from the first picture, film grain off | 4 |
+| b | `$P start hall` | 0.3.1 with `stereo.feedback`, at 0 but where said. Another build: it says nothing about the package | 5 |
 | | `$P hallway walk` | 2D; 0, 1, 2; eyes swapped, no separation, half width, no path tracing, no rays | 3.5, 5 |
 | | `$P hallway-costs` | frame time at 0, 1, 2, GPU lock | 2.6, 3 |
 | | `$P specks Y H` | first an angle that specks; Y H: the strip of the picture with the jacket; then hands off. `specks.py` on the strips | 9.4, 14 |
 | | `$P forms off KEY`, `$P forms sbs KEY` | the page open and looked at, KEY opens the item with the number | 0.5, 2 each |
 | | `$P gap` | stage e, f, e, f, 2D | 2.3, 5 |
 | | `$P curtain` | 3D and 2D, path tracing on and off, no rays | 1.6, 4 |
-| 4 | `lab/longrun` | the two launches of the section on twenty minutes of play | 45 |
+| c | `lab/fg launch`, `run`, `down` | frame generation, its own plan below; `run` itself about 10 (an estimate from its waits and recordings, never timed), the guard ends it after 35 | about 25 |
+| d | `lab/longrun` | only the first launch of the section on twenty minutes of play | 33 |
+| e | `$P start old`, `$P sinkhole` | 0.3.0, half width on: the fault has to show here, or the room proves nothing | 5, 4 |
 
-About 23, 10, 45 and 45 minutes: two hours, in four slots that can be on different evenings. `$P down` after each launch; `$P restore` at the end puts the instance's own saves back and removes ours from rayblaster.
+About 25, 45, 35, 35 and 11 minutes with the `down` of each, and 8 between them: 2 hours 40. `$P costs` isn't in it: measured on 2026-12-30. `$P down` after each launch; `$P restore` at the end puts the instance's own
+saves back and removes ours from rayblaster.
 Not known: whether these saves come near the Gap, the curtain, an enemy or a jump point; a part without its content is left out and said so. Not in it: "Forms" without the mod, which is only needed if the number is sliced
 with `forms off` too.
 
@@ -947,7 +955,8 @@ mods/resonant/lab/fg down              # after every end, a bad one too: it puts
 - At most 60 pairs a second (`debug.max_fps`, `CAP`), from the first menu on; only `perf` lifts it, under the GPU lock. The game's pictures are limited, not the generated ones: 2x presents 120 a second,
   4x 240. The menu's rate is measured after the start, the pairs' at every check; over 1.5 times the limit ends the launch or the step. So every rate from `run` is a rate at the limit, not a speed.
 - `launch` asks `rays3d clear`: nothing else up, no Xid in the last hour, no lab run on rayblaster for 2 minutes. It keeps the kernel's lines at the start and at the end (`kernel-TIME-….log`).
-- The video wallpaper is paused before the game starts and put back by `down`. The code is `lab/night`'s, shared in `lab/common.sh`; until it is there, `launch` refuses.
+- The video wallpaper is paused before the game starts and put back by `down`, by a launch that fails, by the guard, or by its keeper on rayblaster 9 minutes after the guard's end time (`wallpaper` in `lab/common.sh`, as for
+  `night`).
 - Into the world with "Continue", not through the Load Game screen: it takes the save played last, or the one named with `SLOT=auto-4 … launch` (only in the lab's copy). `hold load` is a reload from the pause menu; if that goes
   through the Load Game screen, leave it out.
   `run` opens the pause menu once, as its last step, with the log and the kernel's lines saved before it: opened with 2x and changed to dynamic mode while it is open. Not checked any more: coming

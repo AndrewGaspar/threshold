@@ -157,7 +157,7 @@ off)
   ready; conf '[stereo]mode=off'; L shot $I "$OUT/off.png" --settle 2
   echo "off against the start: $(diff_of "$OUT/start.png" "$OUT/off.png")"; log | grep -E 'stereo: (no 3D|the second|a present)|stall:' ;;
 down)
-  "$0" unwatch; log >"$OUT/final.log"; L kill $I; L down $I
+  "$0" unwatch; log >"$OUT/final.log"; L kill $I; L down $I; wallpaper restore
   kernel "$(($(date +%s) - 3600))" ;;
 *) sed -n 2,14p "$0"; exit 2 ;;
 esac

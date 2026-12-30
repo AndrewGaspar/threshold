@@ -39,7 +39,7 @@ case ${1:-} in
 launch)
   person_plays && exit 1
   # The card is ours alone: no lab instance up (this one too: `down` first), nobody's lock or big program.
-  before_launch
+  before_launch 40
   # Any run's card fault, not only this instance's: somebody has to deal with it first (lab/guard).
   f=$(S "cat .cache/aberrant*guard/CARD-FAULT 2>/dev/null; exit 0") || { echo "no answer: not started"; exit 1; }
   [[ -z $f ]] || { echo "a card fault is on record, no launch: $f"; exit 1; }
@@ -54,7 +54,7 @@ launch)
   "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
   L down $I; "$me/session" settings "$SIZE" ${HDR:+hdr} rays || exit 1
   L edit $I "display=$SIZE@240" "display.hdr=$([[ -n $HDR ]] && echo on || echo off)" sight=on && "$me/step3" make || exit 1  # sight: for perf
-  start_game "${MINUTES:-40}"
+  start_game; trap - EXIT
   echo "3D is off. Into the world with Continue (Return only, not the Load Game screen), a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
 flat)
   begin "3D off, path traced"; conf '[stereo]mode=off' "[debug]renderer=fg0$PT" || bad "the config wasn't read"; sleep 5; look flat

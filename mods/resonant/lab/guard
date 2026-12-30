@@ -76,8 +76,20 @@ def evidence():
                 b.write(a.read()[-20_000_000:])
         except OSError as e:
             say(f"{name}: {e}")
+    try:
+        with open("wallpaper.log") as a, open(d + "/wallpaper.log", "w") as b:
+            b.write(a.read())
+    except OSError:
+        pass
     os.sync()
     say("saved " + d)
+
+
+def wallpaper():
+    """The person's wallpaper as it was (lab/wallpaper.py, which a launch puts here): nobody else may come to do it."""
+    if os.path.exists("wallpaper.py"):
+        s = out(sys.executable, "-I", "wallpaper.py", "restore", t=40)
+        say("wallpaper: " + ("NOT given back, see wallpaper.log" if s is None else s.strip().replace("\n", "; ") or "nothing to give back"))
 
 
 def down(why):
@@ -94,6 +106,7 @@ def down(why):
     say("ABORT: " + why)
     for verb in ("kill", "down"):
         say(f"{verb}: {'done' if out('quiver', 'lab', verb, inst, t=90) is not None else 'FAILED'}")
+    wallpaper()
     sys.exit(1)
 
 
