@@ -701,8 +701,14 @@ Slot 2026-12-30, about 11:40, on the coordinator's go: 60 minutes, 13:30 at the 
 Carried over from Aberrant's runs (`mods/resonant/LAB.md`), in `lab/slot up`, `stop` and the guard since; tested with stand-ins only:
 - `slot clear` first: nobody plays, no other instance up, card not locked, 12 GB free on it and 8 GB of memory, no fault on record or in the last hour, no lab run in the last 2 minutes.
 - All kernel lines saved at start and end. An Xid leaves `CARD-FAULT` on rayblaster; no start after that.
-- The video wallpaper paused through its socket (`lab/wallpaper.py`, theirs), given back by `stop`, by the guard, or by its keeper 4 minutes after the time limit.
+- The video wallpaper paused through its socket. `lab/wallpaper.py` (Aberrant's) gives it back at `stop`, from the guard, or from its keeper 4 minutes after the time limit.
 - Into the world with Continue, a look before each key. The pause menu's Load only for the places Continue can't reach, each once.
+
+**Rules for runs on rayblaster since 2026-12-30, 15:25** (from the user), built into `lab/slot`:
+- A start needs an unused desktop: `quiver playing` names nothing and no stream, and every screen is asleep (`hyprctl monitors -j`, `dpmsStatus` false on all). No answer counts as in use. `clear`, `up`, `run0`, `perf` and `long` ask before each start.
+- The guard asks the same through the run and takes the instance down when a game, a stream or a screen comes on. Three missing answers in a row are a warning.
+- The video wallpaper may be paused while the user is out, and is given back as it was found. `slot wallpaper` only reads whether it plays, and `perf` keeps that next to its numbers.
+- The user's own game and Proton settings are never changed.
 
 Order:
 1. `long start`, menus, 3D on at the main menu: picture full width and "mono" until the first scene, then "hsbs" (5 min).

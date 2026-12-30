@@ -4,7 +4,7 @@
 #   slot create saves-ok        make the instance from the gold copy. The gold copy holds the person's
 #                               saves and the instance gets them too: only with the person's OK. Changes only what 3D needs in the game's
 #                               settings; PLAIN=1 also turns motion blur, grain, distortion, vignette and depth of field off
-#   slot clear                  read only: may we start? Nobody plays, no other instance up, card not locked, memory free, no fault on
+#   slot clear                  read only: may we start? Nobody plays or streams, every screen is asleep, no other instance up, card not locked, memory free, no fault on
 #                               record or in the last hour's kernel lines, no lab run in the last 2 minutes (waits for that one)
 #   slot up                     clear, kernel lines saved, the person's video wallpaper paused, network, container, settings check, guard
 #   slot run0                   launch with everything off, screenshot, log
@@ -25,6 +25,7 @@
 #                               that Wine still used. slot fds prints what it found
 #   slot sync [ntsync]          which wait method the running game uses; with a name, fails if it's another one
 #   slot stop                   take the instance down, give the wallpaper back, collect the log and the kernel lines
+#   slot wallpaper              only read: does the person's video wallpaper play?
 # run0 launches the frozen build in build/release/$RELEASE, never the last one built. MOD=DIR or MOD=none picks
 # another folder, or none. diag/bisect drives these for the freeze.
 # run0 turns fsync off on GE-Proton11-12, whose fsync closes wrong descriptors and freezes the game (LAB.md).
@@ -34,7 +35,7 @@
 # The guard runs on the lab machine itself, from `up` to `stop`, so a lost network doesn't stop it. It ends the run by itself
 # and leaves ABORT in its folder there ($GD); every later step then refuses, as it does when that machine doesn't answer.
 # After LIFE seconds (90 minutes) it takes the instance down whatever happens. `slot live` asks it.
-#   at once: a GPU fault in the kernel journal (kept in $OUT/gpu-faults.log), a game of the person's starting, an access
+#   at once: a GPU fault in the kernel journal (kept in $OUT/gpu-faults.log), a game of the person's starting, a screen that wakes, an access
 #   violation in the mod's log
 #   after thread samples and stacks (about 2 minutes, in $OUT/hang-TIME): no frames for a long time (freeze-watch's verdict)
 # Nothing else ends a run. A black screen for BLACK_S seconds, no answer about the person's games, a lost journal or a game that is gone
@@ -65,14 +66,26 @@ live() {
   [[ -z $a ]] || R "$GD" <<<'cat "$1/out/WARN" 2>/dev/null' || true
   [[ $a == fine ]] || { say "${a:-no answer from $HOST: nothing done, try again}"; exit 1; }
 }
-# Two sources: programs on the GPU, and Quiver's own record. An answer we can't read counts as playing.
+# Is every screen of the person's desktop asleep? Prints what isn't, nothing if they all are.
+screens() {
+  local a
+  a=$(R <<'S'
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | head -1)
+timeout 10 hyprctl monitors -j | jq -rs 'if (.[0] // [] | length) == 0 then "unknown: no screens listed" else .[0][] | select(.dpmsStatus != false) | "the desktop: screen \(.name) is on" end' && echo asked
+S
+  ) || true
+  if [[ $a == *asked ]]; then a=${a%asked}; printf %s "$a"; else echo "unknown: the screens didn't answer"; fi
+}
+# Three sources: programs on the GPU, Quiver's own record with its stream, and the screens. An answer we can't read counts as playing.
 playing() {
   local h q; h=$(Q host) || { echo "unknown: no answer from $HOST"; return; }
   grep -oE '[^ ,;]+\.exe \(host\)' <<<"$h" || true
-  q=$(quiver "${M[@]}" playing --json | jq -r '.playing[] | .name // .ref // "a game"') || q="unknown: no list of games"
+  q=$(quiver "${M[@]}" playing --json | jq -r '(.playing[] | .name // .ref // "a game"), (.stream | select(.) | "a stream")') || q="unknown: no list of games"
   [[ -z $q ]] || echo "$q"
+  screens
 }
-idle() { local p; p=$(playing); [[ -z $p ]] || { say "the person is playing ($p): not now"; exit 1; }; }
+idle() { local p; p=$(playing); [[ -z $p ]] || { say "the person is there ($p): not now"; exit 1; }; }
 log() {
   local d
   [[ $HOST != local ]] || { ls -dt ~/Games/quiver-lab/instances/$I/lab/runs/r* | head -1; return; }
@@ -94,12 +107,27 @@ keep_kernel() {
   say "kernel lines since $(head -1 "$f" | cut -d' ' -f1): $(grep -cE 'NVRM|Xid' "$f" || true) of NVRM or Xid; kept: $f"
 }
 # The person's video wallpaper: lab/wallpaper.py (Aberrant's) pauses it through mpv's socket there and gives it back there. `restore` any number of times.
+# Allowed by the person on 2026-12-30 while they're out. `clear` lets nothing start while they're there.
 WP=.cache/threshold/wallpaper FAULT=.cache/threshold/CARD-FAULT
 wallpaper() {
   [[ $1 != hold ]] || { R "$WP" <<<'mkdir -p "$1"'; put mods/alan-wake-2/lab/wallpaper.py "$WP/wallpaper.py"; }
   R "$WP" "$1" "$((LIFE + 240))" <<'S'
 [[ -e $1/wallpaper.py ]] || exit 0
 cd "$1"; if [[ $2 == hold ]]; then python3 -I wallpaper.py hold "@$(( $(date +%s) + $3 ))"; else python3 -I wallpaper.py restore; fi
+S
+}
+# Only read, for `check` and next to measured times: it uses the card while it plays.
+wallstate() {
+  R <<'S' || echo "wallpaper: unknown"
+python3 -I - <<'P'
+import json, os, socket
+try:
+    s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(os.environ.get("WALLPAPER_SOCKET") or f"/run/user/{os.getuid()}/mpvpaper.sock")
+    s.sendall(b'{"command":["get_property","pause"],"request_id":1}\n'); f = s.makefile()
+    while (m := json.loads(f.readline())).get("request_id") != 1: pass
+    print("wallpaper:", {True: "paused", False: "playing"}.get(m.get("data"), "unknown"))
+except (OSError, ValueError) as e: print("wallpaper: unknown,", e)
+P
 S
 }
 
@@ -122,7 +150,7 @@ S
   done
   say "clear" ;;
 check)
-  p=$(playing); say "person's game: ${p:-none}"; Q host | head -1
+  p=$(playing | paste -sd,); say "person's game: ${p:-none}"; wallstate; Q host | head -1
   R <<S
 [[ \$(sha256sum </mnt/games/quiver-lab/gold/epic-${GAME#epic:}/install/AlanWake2.exe) == $EXE_SHA* ]] && echo "exe: the known build" || echo "exe: NOT THE KNOWN BUILD"
 [[ \$(sha256sum <~/.local/share/Steam/compatibilitytools.d/$PROTON/files/lib/wine/vkd3d-proton/x86_64-windows/d3d12core.dll) == $D3D_SHA* ]] && echo "proton: right" || echo "proton: WRONG"
@@ -169,6 +197,7 @@ HOST=local INSTANCE=$2 LIFE=$3 PROTON=$4 BLACK_S=$5 HANG_S=$6 MOD=none OUT=$PWD/
 echo $! >out/guard.pid
 S
   sleep 2; live; trap - EXIT; say "up; guard on $HOST: $(X tail -1 "$GD/out/guard.log")" ;;
+wallpaper) wallstate ;;
 live) live; say "the guard is running, nothing seen" ;;
 guard)
   : >"$OUT/kernel.log"; : >"$OUT/gpu-faults.log"
@@ -211,8 +240,8 @@ guard)
     if x=$(grep -m1 '^HANG' "$OUT/freeze.log" 2>/dev/null); then hang "$x"; fi
     if (( ++n % 4 == 0 )); then p=$(playing) || true
       # One missing answer is no reason to stop, three in a row are.
-      if [[ $p == unknown:* ]]; then (( ++blind < 3 )) || warn "can't tell whether the person plays: $p"
-      else blind=0; [[ -z $p ]] || down "the person started $p"; fi
+      x=$(grep -v '^unknown:' <<<"$p" | paste -sd,) || true; [[ -z $x ]] || down "the person is back: $x"
+      if [[ -z $p ]]; then blind=0; else (( ++blind < 3 )) || warn "can't tell whether the person is there: ${p//$'\n'/, }"; fi
     fi
     if [[ -e $OUT/looking ]] && (( n % 10 == 0 )); then
       if timeout 30 quiver "${M[@]}" lab shot $I "$OUT/guard.png" >/dev/null 2>&1 && black "$OUT/guard.png"; then
