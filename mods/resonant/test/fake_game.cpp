@@ -275,7 +275,12 @@ static void ui_make() {
 }
 static void t_barrier_target(void* d3d) { if (UiTexture* t = ui_of(d3d)) t->shader = false; else ui_faults++; }
 static void t_barrier_shader(void* d3d) { if (UiTexture* t = ui_of(d3d)) t->shader = true; else ui_faults++; }
+static UiTexture* hall_take(const uint32_t* desc);  // fake_hall.h
+static bool hall_give(UiTexture* t);
+static void hall_render(const uint8_t* options);
+static bool hall_on;
 static void t_take(void* pool, const uint32_t* desc, const char* name, UiTexture** out) {
+  if (desc[4] == 0x77) return void(*out = hall_take(desc));
   ui_faults += pool != ui_inner || *out || !*name || desc[2] != 1 || desc[3] != 1 || desc[5] != 1 || desc[10] != ~0u;
   ui_taken.push_back(*out = new UiTexture{.w = desc[0], .h = desc[1], .format = uint8_t(desc[4])});
   if (ui_library) at_of<void*>((void*)(*out)->d3d, 0x58) = ui_resource();
@@ -448,6 +453,7 @@ constexpr uintptr_t kRayKept[] = {0x611fcc0, 0x611fcc8, 0x611fd00, 0x611fd08, 0x
 static int pool_used;
 static std::vector<size_t> ray_history[9];  // per call: the call that made what it found, + 1
 static void t_give_back(size_t* t) {
+  if (hall_on && hall_give(reinterpret_cast<UiTexture*>(t))) return;
   if (auto i = std::find(ui_taken.begin(), ui_taken.end(), reinterpret_cast<UiTexture*>(t)); i != ui_taken.end()) {
     delete *i, ui_taken.erase(i);
     return;
@@ -574,6 +580,7 @@ static void fake_render(void* self, const uint8_t* o) {
   c.effects = std::exchange(fx_count(0x28), 0), c.passes = std::exchange(fx_count(0x38), 0);
   c.particles = std::exchange(fx_count(0x48), 0);
   if (c.particles) c.particle_draws = commands[2].particles() += 5;
+  if (hall_on) hall_render(o);
   calls.push_back(c);
   static char lists[0x10000];
   at<Kept>(0x6119610) = {lists + renders, 1, 1};
@@ -618,6 +625,8 @@ static void t_apply(uint8_t* self, const uint8_t* block, int force) {
   if (!self[0x634] && *reinterpret_cast<uint32_t*>(self + 0x5fc) > 2) *reinterpret_cast<uint32_t*>(self + 0x5fc) = 2;
 }
 static bool ui_wanted;
+static void* t_name_id(uint32_t* out, const void* name);
+static void* t_pool_desc(uint32_t* out, const void* e);
 static void build_code() {
   uint8_t* scratch = base + 0x2000000;
   uint8_t* ret = scratch;
@@ -686,6 +695,10 @@ static void build_code() {
   fn(0x1b252a0, "48 89 5c 24 08 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 81 ec b0 02 00 00 c5 f8 29 b4 24 a0 02 00 00 4d 8b f8 4c 8b e9 "
      "80 3a 00 0f 84 00 00 00 00", (void*)t_graph_sizes,
      "c5 f8 28 b4 24 a0 02 00 00 48 81 c4 b0 02 00 00 41 5f 41 5e 41 5d 41 5c 5f 48 8b 5c 24 08 48 8b 74 24 18 c3");
+  fn(0x2f98a20, "48 89 5c 24 18 48 89 6c 24 20 57 48 83 ec 40 48 8b da 48 8b f9 c7 01 00 00 00 00 48 83 7a 08 00", (void*)t_name_id,
+     "48 83 c4 40 5f 48 8b 5c 24 18 48 8b 6c 24 20 c3");
+  fn(0x31b57a0, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 48 89 7c 24 20 41 56 48 83 ec 20 48 63 42 1c 48 8b f2 48 8b f9 83 f8 3f",
+     (void*)t_pool_desc, "48 83 c4 20 41 5e 48 8b 5c 24 08 48 8b 6c 24 10 48 8b 74 24 18 48 8b 7c 24 20 c3");
   if (ui_wanted) ui_code(put, ret, scratch + 0x4000);
   p = base + 0x353e010;
   put(p, "4c 8b 41 50 48 8b 02 49 89 80 48 08 00 00 c3");
@@ -1304,6 +1317,8 @@ static void test_pair(const Opt& world) {
   CHECK(ui_worst == 1);  // no update went by without a paint
 }
 
+#include "fake_hall.h"
+
 int main(int argc, char** argv) {
   std::string how = argc > 1 ? argv[1] : "";
   size_t image = 0x65c3000;
@@ -1497,6 +1512,11 @@ int main(int argc, char** argv) {
     Sleep(600);
     frame(w);
     CHECK(calls[2].hud && !calls[3].hud && calls[2].paints == 1);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "hallway") {  // a picture that is fed back to itself: each eye its own
+    test_hallway();
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }

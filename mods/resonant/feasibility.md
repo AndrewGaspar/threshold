@@ -571,7 +571,8 @@ The scene's depth is the close-up limit's (72 rows, every fourth texel), copied 
 
 ## 18. The infinite hallway: pictures an effect graph feeds back to itself
 
-The user's report: a room that repeats without end "doesn't read as infinite" in 3D. **Nothing of the fix has run, not even compiled.**
+The user's report: a room that repeats without end "doesn't read as infinite" in 3D. The fix has run on the stand-in
+only, never in the game.
 
 **How the game draws it** [S: `boss_gate_generic.gfxgraph` and `boss_gate.binshader`, technique `recursion_pattern_feedback`]. No mirror, portal, second
 camera or ray: a surface in the opening shows a picture that the graph copied from the engine's colour at an earlier render (`copySampling` into the
@@ -601,6 +602,20 @@ The last is exact for everything in the copies, not only for the opening: a thin
 gets A (1 - C/2z): that of a thing at 2z, which is also what its half size says. So each room is twice as deep as the one before, as the
 game's own picture has it in 2D; equal rooms would shrink as 1/n, and the game doesn't draw that. The point is moved by moving the kept picture: by A/2 per
 eye, right for the right eye (`0.5 m00 e / C` of its width).
+
+**On the stand-in** (`test/run`, case `hallway`, `test/fake_hall.h`: the built mod, a loop like the graph's with its textures on a real Direct3D 12 device, the
+integrated GPU, the shader's arithmetic done on numbers). A lamp 100 m away, `separation` 50, `convergence` 2; left eye's x less the right's in pixels of 1920, for the room and four copies,
+each eye's own place also checked to 1.1 pixels:
+
+| `feedback` | | the rule above |
+|---|---|---|
+| 0 | -42.3, +21.2, -10.6, +5.3, -2.6 | the same |
+| 1 | -42.3, -21.2, -10.6, -5.3, -2.6 | the same |
+| 2 | -42.3, -43.2, -43.6, -43.8, -43.9 | -42.3, -42.8, -43.0, -43.1, -43.2: whole texels, 22 for 21.6 per eye |
+
+The same with the eyes swapped (every sign turns), at half width, with three mip levels, at separation 0 (nothing), after switching live 0, 1, 2, 1, 0, 2, and after the hallway was out of
+sight. A trail's texture becomes one per eye and isn't moved; one made from numbers alone stays shared; at 0 and in 2D every texture goes back to the pool. After switching on, one more
+update shows the old state in one eye. That the game's graph has these commands and this shader is still [S].
 
 **What stays wrong:** the ripple is the same on both screens, not in space; a copy shows the update before, per level, as in 2D; objects in a copy
 have no parallax of their own beyond the offset (things don't uncover anything); whole texels only, so up to half a pixel off per eye; a strip as

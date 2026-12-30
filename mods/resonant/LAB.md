@@ -545,8 +545,8 @@ Then, for the person's other reports:
 
 ## The infinite hallway (waits for a go, after 0.3.1)
 
-`stereo.feedback`, feasibility.md section 18: branch `wip/aberrant-hallway`, never run and never compiled when this was written. First build, all stand-in cases,
-and a case of its own for the commands it follows (missing). In a lab instance only, with a copy of the private save `user-1229-hallway`; no pictures into the repo.
+`stereo.feedback`, feasibility.md section 18: branch `wip/aberrant-hallway`, right on the stand-in (case `hallway`), never run in the game.
+In a lab instance only, with a copy of the private save `user-1229-hallway`; no pictures into the repo.
 
 One launch, 3840x2160 with HDR, half width off, path tracing as the person has it, stage e. Stand still, looking along the hallway; `quiver lab shot <instance> --hdr`
 for the raw halves. In each picture take the offset (left eye's x less the right eye's, in pixels of the whole width) of the same thing in the room and in copies 1, 2 and 3: the lamp, the
