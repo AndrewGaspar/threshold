@@ -106,7 +106,7 @@ launch)
   launch --mod "$OUT/mod" --wait frame --timeout 180 || { log | tail -30; exit 1; }
   sync_ok || abort "not on ntsync"
   L shot $I "$OUT/launch.png" --settle 2; log | grep -aE 'swapchain|game build|engine:'
-  [[ -n ${DRY:-} ]] || log | grep -q 'frame generation for both eyes available' || { echo "BAD: its hooks aren't in"; exit 1; }
+  [[ -n ${DRY:-} ]] || log | grep 'frame generation for both eyes available' >/dev/null || { echo "BAD: its hooks aren't in"; exit 1; }
   echo "into the world, a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
 shot) ready; L shot $I "$OUT/${2:?name}.png" --settle 1 ;;
 key) ready; L key $I "${2:?key}" ;;
