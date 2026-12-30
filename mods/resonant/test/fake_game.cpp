@@ -87,6 +87,7 @@ struct Call {
   uint32_t out[2] = {}, in[2] = {};      // output and render width and height
   uint32_t shape = 0;                    // the output width that the picture's shape comes from, 0: the reads disagree
   uint32_t ui_width = 0, ui_painted = 0, ui_from = 0;  // of the HUD texture laid over it: width, when painted, painted how wide
+  uint32_t ui_back_width = 0, ui_back_of = 0;  // and the backdrop its panels show: the width the page took it for, the render it is of
 };
 static std::vector<Call> calls;
 
@@ -226,8 +227,9 @@ struct UiTexture {
   const void* d3d = &size;
   uint32_t w, h, pad = 1;
   uint8_t format;
-  uint32_t size[2] = {w, h};
+  uint32_t size[6] = {w, h, 0, 0, 0, format};
   uint32_t painted = 0, from = 0;  // which paint, and how wide it was then
+  uint32_t back_width = 0, back_of = 0;  // the backdrop it was painted with: the width the page was told, and whose picture it holds
   bool shader = false;             // what it may be used for now: read by a shader, or drawn into
 };
 struct UiNode {  // of a std::map
@@ -243,7 +245,11 @@ static uint8_t ui_obj[0x100], ui_inner[0x900];
 static UiNode* ui_node(int i) { return reinterpret_cast<UiNode*>(ui_nodes[i]); }
 static std::vector<UiTexture*> ui_taken;  // from the pool, by the mod
 static int ui_faults, ui_draws;
+static UiTexture ui_scene{.w = 1, .h = 1, .format = 0x0a};  // the picture so far; `painted` = the render that made it
+static const uint32_t* ui_backdrop;  // the page's: registered when the texture or its size changes, as the game does it
+static uint32_t ui_back_width, ui_registered;
 static UiTexture* ui_of(const void* d3d) {
+  if (d3d == ui_scene.d3d) return &ui_scene;
   for (UiTexture* t : ui_taken) if (t->d3d == d3d) return t;
   for (int i = 1; i < 5; i++) if (UiTexture* t = ui_node(i)->texture(); t && t->d3d == d3d) return t;
   return nullptr;
@@ -266,13 +272,22 @@ static void t_take(void* pool, const uint32_t* desc, const char* name, UiTexture
 static void t_draw_gamma(void* from, void* to) {  // binds the target itself, like the game's
   for (UiTexture* t : ui_taken) {
     if (t != to) continue;
-    auto* f = static_cast<UiTexture*>(from);
+    UiTexture* f = ui_of(*static_cast<void**>(from));  // all it reads of the source: the d3d texture
     ui_faults += t->shader || !f->shader, ui_draws++;
-    t->painted = f->painted, t->from = f->from;
+    t->painted = f->painted, t->from = f->from, t->back_width = f->back_width, t->back_of = f->back_of;
     return;
   }
   game(0x1d70540, (void*)ctx, (void*)src_obj, (void*)nullptr);
   t_draw();
+}
+static void t_backdrop(void*, const uint32_t* d3d) {
+  if (d3d != ui_backdrop || d3d[0] != ui_back_width) ui_registered++;
+  ui_backdrop = d3d, ui_back_width = d3d[0];
+}
+// Where in the picture (0..1) a panel shows it at `x` (0..1) of the page: nowhere past the backdrop's edge.
+static double panel_shows(const Call& c, double x) {
+  const double at = x * c.ui_from / std::max(c.ui_back_width, 1u);
+  return at <= 1 ? at : -1;
 }
 static void t_cull(void*) { culls++; }
 static void t_store() { stores++; }
@@ -283,6 +298,8 @@ static void t_paint(void*, uint32_t w, uint32_t h) {
     if (n->kind()) w = h = 64;
     if (UiTexture*& t = n->texture(); !t || t->w != w || t->h != h) delete t, t = new UiTexture{.w = w, .h = h, .format = 0x0f};
     n->texture()->painted = uint32_t(paints), n->texture()->from = w, n->texture()->shader = true;
+    if (UiTexture* b = ui_of(ui_backdrop)) ui_faults += !b->shader && b != &ui_scene, n->texture()->back_width = ui_back_width, n->texture()->back_of = b->painted;
+    else ui_faults++;
     if (n->kind()) w = at<uint32_t>(0x6172540) * (ui_node(1)->texture()->w / std::max(at<uint32_t>(0x6172540), 1u)), h = at<uint32_t>(0x6172544);
   }
   ui_worst = std::max(ui_worst, std::exchange(ui_queue, 0));
@@ -454,6 +471,7 @@ static void t_composite(void* ui, const uint32_t* target) {
     ui_faults += !t->shader || t->h != target[1] || t->painted != uint32_t(paints);  // this update's
     if (i == 4) ui_faults += t->w != ui_call->ui_width || t->painted != ui_call->ui_painted;
     ui_call->ui_width = t->w, ui_call->ui_painted = t->painted, ui_call->ui_from = t->from;
+    ui_call->ui_back_width = t->back_width, ui_call->ui_back_of = t->back_of;
   }
 }
 
@@ -479,6 +497,9 @@ static void fake_render(void* self, const uint8_t* o) {
   memcpy(c.out, &at<uint32_t>(0x6172540), 8), memcpy(c.in, &at<uint32_t>(0x6172548), 8);
   c.shape = shape_width();
   if (o[9]) {
+    ui_scene.w = ui_scene.size[0] = c.out[0], ui_scene.h = ui_scene.size[1] = c.out[1], ui_scene.shader = false;
+    ui_scene.painted = uint32_t(calls.size() + 1);
+    game(0x353dee0, (void*)ui_obj, (void*)ui_scene.d3d);
     game(0x353e010, (void*)ui_obj, (void*)&at<uint32_t>(0x6172540));
     game(0x353e040, (void*)ui_obj, c.out[0], c.out[1], 0, 0);
     ui_call = &c;
@@ -624,6 +645,8 @@ static void build_code() {
      "48 81 c4 80 00 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
   fn(0x353e3c0, "48 8b c4 48 89 58 08 4c 89 48 20 48 89 50 10 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 90 48 81 ec 70 01 00 00 "
      "c5 f8 29 70 b8 4c 8b ea", (void*)t_composite, "48 81 c4 70 01 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 08 c3");
+  fn(0x353dee0, "48 85 d2 0f 84 16 01 00 00 57 48 83 ec 20 48 8b f9 48 89 5c 24 30 48 8b 49 50", (void*)t_backdrop,
+     "48 8b 5c 24 30 48 83 c4 20 5f c3");
   fn(0x2ff9af0, "48 89 5c 24 20 4c 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 d9 48 81 ec d0 00 00 00 4d 8b e9 49 8b f0",
      (void*)t_take, "48 81 c4 d0 00 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
   fn(0x1d6d830, "48 89 5c 24 08 57 48 83 ec 40 65 48 8b 04 25 58 00 00 00 48 8b f9 8b 15 00 00 00 00 48 8b 1c d0", (void*)t_barrier_target,
@@ -1477,6 +1500,8 @@ int main(int argc, char** argv) {
         const Call& c = calls[i];
         ok &= c.out[0] == ow && c.out[1] == H && c.in[0] == iw && c.in[1] == 720 && c.shape == W;
         ok &= c.ui_width == ow && c.ui_from == W;
+        // A dialog's panel across the middle shows what is behind it, on both sides.
+        for (double x : {0.25, 0.49, 0.51, 0.75}) ok &= std::abs(panel_shows(c, x) - x) < 1e-6;
       }
       return ok;
     };
@@ -1490,8 +1515,9 @@ int main(int argc, char** argv) {
     CHECK(is(0, W, 1280) && applied == 1 && at<uint32_t>(0x6172538) == uint32_t(W) && u32(0x65c) == uint32_t(W));
     calls.clear(), frame(w), frame(w), frame(w);
     CHECK(calls.size() == 6 && is(0, W / 2, 640) && halves(4, 5) && applied == 1 && u32(0x688) == 77);
+    CHECK(ui_registered == 2);  // the pages are told of a new backdrop at the switch only: 2D's, then ours
     CHECK(calls[1].cut && !calls[4].cut && !calls[5].cut);
-    CHECK(calls[4].ui_painted == calls[5].ui_painted && ui_draws == 6 && ui_taken.size() == 2 && !ui_faults);  // squeezed once for both
+    CHECK(calls[4].ui_painted == calls[5].ui_painted && ui_taken.size() == 3 && !ui_faults);  // squeezed once for both
     CHECK(ui_node(1)->texture()->w == uint32_t(W) && *reinterpret_cast<int*>(ui_inner + 0x848) == W);
     calls.clear(), frame(menu), frame(menu);  // a menu between two pairs keeps it
     CHECK(calls.size() == 2 && is(0, W / 2, 640) && applied == 1 && screen.size() == 2);
@@ -1502,7 +1528,8 @@ int main(int argc, char** argv) {
     game(0x30174f0, (void*)self_obj, (void*)block, 0);
     calls.clear(), frame(w), frame(w);
     CHECK(calls[3].out[0] == 684 && calls[3].out[1] == 768 && calls[3].in[0] == 456 && calls[3].in[1] == 512 && calls[3].shape == 1368);
-    CHECK(calls[3].ui_width == 684 && calls[3].ui_from == 1368 && ui_taken.size() == 2 && !ui_faults);
+    CHECK(calls[3].ui_width == 684 && calls[3].ui_from == 1368 && ui_taken.size() == 3 && !ui_faults);
+    CHECK(panel_shows(calls[3], 0.75) == 0.75);
     write_ini(off.c_str()), Sleep(600), applied = 0;
     frame(w), calls.clear(), frame(w);
     CHECK(applied == 1 && calls.size() == 1 && calls[0].out[0] == 1366 && calls[0].in[0] == 911 && calls[0].shape == 1366);

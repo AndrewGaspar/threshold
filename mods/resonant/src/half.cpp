@@ -26,6 +26,10 @@ constexpr Target kComposite{"composite UI", 0x353e3c0,
 //   the second one: keeps the output's size for the text
 constexpr Target kUiSize{"UI output size", 0x353e010, "4c 8b 41 50 48 8b 02 49 89 80 48 08 00 00 c3"};
 constexpr size_t kUiInner = 0x50, kUiInnerSize = 0x848;
+//   and the first: (self, d3d texture). The picture so far, which the page's panels show through themselves (tinted, blurred). The
+//   page is told its size and lays it out 1:1, so it has to be as wide as the page.
+constexpr Target kUiBackdrop{"UI backdrop", 0x353dee0,
+                             "48 85 d2 0f 84 16 01 00 00 57 48 83 ec 20 48 8b f9 48 89 5c 24 30 48 8b 49 50 e8"};
 // Its views: a std::map, whose nodes are {left, parent, right, u8 colour, u8 is the end}.
 constexpr size_t kUiViews = 0x20, kNodeEnd = 0x19, kNodeShown = 0x38, kNodeKind = 0x8c, kNodeTexture = 0x98;
 // The engine's texture, a handle to the d3d one: {d3d texture, u32 width, u32 height, .., u8 format at 0x14}.
@@ -35,6 +39,7 @@ struct Texture {
   uint8_t format;
 };
 static_assert(offsetof(Texture, format) == 0x14);
+constexpr size_t kD3dFormat = 0x14;  // in the d3d one, which starts with its u32 width and height
 constexpr uintptr_t kPool = 0x61176b0;  // pointer: the engine's texture pool
 struct TextureDesc {
   uint32_t width, height, depth = 1, mips = 1;
@@ -62,7 +67,7 @@ constexpr uintptr_t kShapeWidth = 0x62af980;  // u32, ours: the unused end of .d
 std::atomic<bool> g_hooked{false}, g_on{false};
 bool g_reads_ours = false;
 uint32_t g_full[4];  // output and render size as the game asked for them
-std::atomic<uint32_t> g_switches{0}, g_squeezed{0}, g_textures{0}, g_unsqueezed{0};
+std::atomic<uint32_t> g_switches{0}, g_squeezed{0}, g_textures{0}, g_unsqueezed{0}, g_backdrops{0};
 bool g_painted = false;  // the HUD, since it was last squeezed
 
 constexpr size_t kOutputAt = kSelfOutput - kSelfSettings, kRenderAt = kSelfRender - kSelfSettings;
@@ -104,9 +109,24 @@ uint8_t* next(uint8_t* n) {
   return up;
 }
 
-void give_back(Squeezed& s) {
-  if (s.to) target_fn<void (*)(void*)>(kGiveBack)(s.to), g_textures--;
-  s = {};
+Texture* take(uint32_t w, uint32_t h, uint8_t format, const char* name) {
+  const TextureDesc d{.width = w, .height = h, .format = format};
+  Texture* t = nullptr;
+  target_fn<void (*)(void*, const TextureDesc*, const char*, Texture**)>(kTake)(global<void*>(kPool), &d, name, &t);
+  if (t) g_textures++;
+  return t;
+}
+void give(Texture* t) {
+  if (t) target_fn<void (*)(void*)>(kGiveBack)(t), g_textures--;
+}
+void give_back(Squeezed& s) { give(s.to), s = {}; }
+// All of `from` over all of `to`: binds, samples between texels.
+void stretch(void* from, Texture* to) {
+  Texture source{.d3d = from};
+  auto to_target = target_fn<void (*)(void*)>(kToTarget), to_shader = target_fn<void (*)(void*)>(kToShader);
+  to_shader(from), to_target(to->d3d);
+  target_fn<void (*)(void*, void*, int, float, char)>(kDrawGamma)(&source, to, 0, 1.f, 0);
+  to_shader(to->d3d);
 }
 
 // The view's texture at half the width, drawn again if the HUD was painted since.
@@ -120,25 +140,37 @@ Texture* squeeze(uint8_t* node, Texture* from, uint32_t w, uint32_t h) {
   bool draw = g_painted || s->from != from;
   if (s->to && (s->to->width != w || s->to->height != h || s->to->format != from->format)) give_back(*s);
   if (!s->to) {
-    const TextureDesc d{.width = w, .height = h, .format = from->format};
-    target_fn<void (*)(void*, const TextureDesc*, const char*, Texture**)>(kTake)(global<void*>(kPool), &d, "aberrant_half_ui", &s->to);
-    if (!s->to) return nullptr;
-    g_textures++, draw = true;
+    if (!(s->to = take(w, h, from->format, "aberrant_half_ui"))) return nullptr;
+    draw = true;
   }
   s->node = node, s->from = from, s->used = true;
-  if (draw) {
-    auto to_target = target_fn<void (*)(void*)>(kToTarget), to_shader = target_fn<void (*)(void*)>(kToShader);
-    to_shader(from->d3d), to_target(s->to->d3d);
-    target_fn<void (*)(void*, void*, int, float, char)>(kDrawGamma)(from, s->to, 0, 1.f, 0);  // binds, samples between texels
-    to_shader(s->to->d3d);
-    g_squeezed++;
-  }
+  if (draw) stretch(from->d3d, s->to), g_squeezed++;
   return s->to;
 }
 
 // The game sets it before each render's paint; the second eye's paint is left out.
 void text_width(void* ui, int w) {
   if (void* inner = at<void*>(ui, kUiInner)) at<int>(inner, kUiInnerSize) = w;
+}
+
+// The picture at the page's width, or the panels would show it twice as large, and nothing past the middle.
+Texture* g_backdrop = nullptr;
+void (*o_backdrop)(void*, void*);
+void hk_backdrop(void* ui, void* picture) {
+  if (!picture) return o_backdrop(ui, picture);
+  Texture* old = g_backdrop;
+  if (!g_on) {
+    o_backdrop(ui, picture);
+    give(old), g_backdrop = nullptr;
+    return;
+  }
+  const uint32_t w = 2 * at<uint32_t>(picture, 0), h = at<uint32_t>(picture, 4);
+  const uint8_t format = at<uint8_t>(picture, kD3dFormat);
+  const bool fits = old && old->width == w && old->height == h && old->format == format;
+  if (!fits) g_backdrop = take(w, h, format, "aberrant_ui_backdrop");
+  if (g_backdrop) stretch(picture, g_backdrop), g_backdrops++;
+  o_backdrop(ui, g_backdrop ? g_backdrop->d3d : picture);
+  if (!fits) give(old);
 }
 
 void (*o_composite)(void*, const uint32_t*, void*, void*, char, void*);
@@ -193,13 +225,14 @@ bool half_on() { return g_on; }
 
 bool half_install() {
   bool ok = true;
-  for (const Target* t : {&kApply, &kComposite, &kUiSize, &kTake, &kGiveBack, &kToTarget, &kToShader}) ok &= target_ok(*t);
+  for (const Target* t : {&kApply, &kComposite, &kUiSize, &kUiBackdrop, &kTake, &kGiveBack, &kToTarget, &kToShader}) ok &= target_ok(*t);
   for (const Target& t : kShapeReads) ok &= target_ok(t);
   if (ok && global<uint32_t>(kShapeWidth)) {
     TH_LOG("half width: the place for our number is in use");
     ok = false;
   }
   return ok && target_hook(kApply, (void*)hk_apply, (void**)&o_apply) &&
+         target_hook(kUiBackdrop, (void*)hk_backdrop, (void**)&o_backdrop) &&
          target_hook(kComposite, (void*)hk_composite, (void**)&o_composite) && (g_hooked = true);
 }
 
@@ -234,16 +267,16 @@ void half_undo(uint8_t* settings) {
 
 void half_trace(std::vector<std::string>& kv) {
   if (!g_hooked) return;
-  char b[160];
-  snprintf(b, sizeof b, "half=%s, switched %u times, HUD squeezed %u times, %u textures, missed %u", g_on ? "on" : "off", g_switches.load(),
-           g_squeezed.load(), g_textures.load(), g_unsqueezed.load());
+  char b[200];
+  snprintf(b, sizeof b, "half=%s, switched %u times, HUD squeezed %u times, its backdrop drawn %u times, %u textures, missed %u", g_on ? "on" : "off", g_switches.load(),
+           g_squeezed.load(), g_backdrops.load(), g_textures.load(), g_unsqueezed.load());
   kv.push_back(b);
 }
 
 std::string half_json() {
-  char b[200];
-  snprintf(b, sizeof b, "{\"wanted\":%s,\"hooked\":%s,\"on\":%s,\"switches\":%u,\"squeezed\":%u,\"textures\":%u,\"missed\":%u}",
-           half_wanted() ? "true" : "false", g_hooked ? "true" : "false", g_on ? "true" : "false", g_switches.load(), g_squeezed.load(),
+  char b[240];
+  snprintf(b, sizeof b, "{\"wanted\":%s,\"hooked\":%s,\"on\":%s,\"switches\":%u,\"squeezed\":%u,\"backdrops\":%u,\"textures\":%u,\"missed\":%u}",
+           half_wanted() ? "true" : "false", g_hooked ? "true" : "false", g_on ? "true" : "false", g_switches.load(), g_squeezed.load(), g_backdrops.load(),
            g_textures.load(), g_unsqueezed.load());
   return b;
 }
