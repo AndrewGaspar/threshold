@@ -168,7 +168,7 @@ struct Piece {
 
 // A health bar over an enemy: wide and low, its origin below it in the middle part. Up to about 20 m that origin is right on its place; farther away the page
 // makes the bar smaller around a point above the origin, which then lies up to 0.0055 off (45 m), and one that moves fast is a little late.
-constexpr double kBarReach = 0.01;
+constexpr double kBarReach = 0.012;  // the farthest measured, of one that leaped: 0.0113
 inline bool bar_like(const Piece& p) {
   const double w = p.x1 - p.x0, h = p.y1 - p.y0;
   return w > 0.03 && w < 0.13 && h > 0 && w > 2 * h && p.ox > p.x0 && p.ox < p.x1 && p.oy > p.y1 && p.oy - p.y1 < 0.02;
