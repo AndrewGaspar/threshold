@@ -1,8 +1,8 @@
 # Ray tracing in 3D: what it would need
 
-Now: with ray tracing, path tracing or Ray Reconstruction on, the mod refuses 3D (the game's own picture, unpacked, and a log line). This note is
-the plan for lifting that. **The code for two eyes has run once, clean, behind the development switch `rays3d`** (2026-12-29, LAB.md "Path tracing in both eyes: the first run");
-it isn't offered to anybody yet. Tags as in [feasibility.md](feasibility.md): [S] read from the exe, [G]
+Now (0.3.0): with ray tracing, path tracing or Ray Reconstruction on, the mod refuses 3D (the game's own picture, unpacked, and a log line that names both ways out), unless
+the option `stereo.ray_tracing` is on (off by default). **With it on, two eyes ran once, clean** (2026-12-29, LAB.md "Path tracing in both eyes: the first run"; the switch was
+`[debug] rays3d = rt,pt,rr` then, gone since 0.3.0). This note was the plan for getting there. Tags as in [feasibility.md](feasibility.md): [S] read from the exe, [G]
 judgement, [M] measured in this game, [C] measured in Control by Threshold (`docs/stereo.md`), an older version of this engine.
 
 **In short.** The method stays: the same two calls. Three things are missing, in this order: one shared build of the scene for the rays (this is what
@@ -49,8 +49,8 @@ Corrected: `0x3042800` only copies a switch (which queue the jobs record for), a
 scene build and have no reader but the passes that write them (levels of detail and instances).
 
 **Built, and run once in the game** (about 27 minutes with rays in both eyes, no Xid, always one build per pair [M]): `rays.cpp`. In the second call begin, update and build are skipped if the first call of the same update did them;
-the wait runs, finds empty lists and a fence that has passed. Off unless `[debug] rays3d` in `aberrant.ini` names `rt`, `pt` or `rr`: each lifts
-its refusal in 3D, and only when all three hooks are in, so there is no way to build twice. On the stand-in (`test/run`, case `rays`):
+the wait runs, finds empty lists and a fence that has passed. Off unless `stereo.ray_tracing = 1`, which lifts
+the refusals, and only when all three hooks are in, so there is no way to build twice. On the stand-in (`test/run`, case `rays`):
 one begin, update and build per update, also when rays go off and on in a running pair.
 
 The next update's refits write in place, but their queue first waits for a fence of that update's graphics work, so they come after the second eye's rays.
@@ -151,7 +151,7 @@ Controls follow the first number, not the second: frame generation adds smoothne
 corridor; how much isn't known.
 
 **Half width per eye** costs little to look at, because the display shows each eye 1920 columns wide anyway; what is lost is the smoothing from squeezing
-3840 columns into 1920. The switch is `stereo.half_width = 1` (`src/half.cpp`; off by default and not in the shipped `aberrant.ini`; stand-in case `half`;
+3840 columns into 1920. The switch is `stereo.half_width = 1` (`src/half.cpp`; off by default; stand-in case `half`;
 run once in the game, 2026-12-29: 114 pairs a second against 79 at full width without rays, HUD and pause menu whole in both halves, nine switches [M]). Static unless noted:
 
 - **Sizes.** `0x30174f0` applies the settings. The mod hands it a copy with the output's width (`+0x654`) and the render width (`+0x664`) halved, rounded up to even; the

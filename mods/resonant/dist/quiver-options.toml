@@ -1,7 +1,7 @@
 format = 1
 surface = "aberrant"
 title = "Aberrant"
-help = "CONTROL Resonant: stereoscopic 3D (first test version)."
+help = "CONTROL Resonant: stereoscopic 3D (test version)."
 
 [match]
 files = ["aberrant.ini"]
@@ -15,7 +15,7 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.ray_tracing", "stereo.half_width", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes"]
 
 [[page]]
 id = "development"
@@ -25,7 +25,7 @@ options = ["stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interv
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. There is no 3D while ray tracing, path tracing, Ray Reconstruction or frame generation is on: turn all four off in the game's display settings."
+help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. There is no 3D while frame generation is on in the game, or ray tracing, path tracing or Ray Reconstruction without the option below: you get the normal flat picture."
 values = [
   { value = "off", label = "Off" },
   { value = "sbs", label = "Side by side" },
@@ -33,6 +33,20 @@ values = [
   { value = "right", label = "Right eye only", level = "debug" },
 ]
 default = "off"
+apply = "live"
+
+[option."stereo.ray_tracing"]
+type = "bool"
+label = "Ray tracing in both eyes"
+help = "Both eyes get the game's ray tracing and path tracing: turn on Ray Reconstruction in the game too, and save your work elsewhere before the first time (new, only tried on an RTX 5090). When this is off, there is no 3D while any of them is on in the game."
+default = false
+apply = "live"
+
+[option."stereo.half_width"]
+type = "bool"
+label = "Half width per eye"
+help = "Each eye is drawn at half the width, which is all a half side-by-side display shows of it: clearly faster, a little less fine. Recommended with path tracing."
+default = false
 apply = "live"
 
 [option."stereo.output"]

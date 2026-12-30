@@ -2,7 +2,6 @@
 
 #include <windows.h>
 
-#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -50,7 +49,7 @@ bool g_own = false;                 // in this pair
 std::atomic<uint32_t> g_given_back{0};
 
 enum { kBegin, kUpdate, kBuild, kSteps };
-std::atomic<bool> g_rt{false}, g_pt{false}, g_rr{false}, g_hooked{false};
+std::atomic<bool> g_hooked{false};
 std::atomic<uint64_t> g_built_in{0};  // the update whose first eye built the scene, + 1
 std::atomic<uint32_t> g_first[kSteps]{}, g_skipped[kSteps]{}, g_alone{0};
 std::atomic<uint64_t> g_count{0};
@@ -90,30 +89,12 @@ void hk_build(void* self, void* fence, const float* camera) {
 
 }  // namespace
 
-void rays_register() {
-  cfg_listen("debug.rays3d", [](const std::string&, const std::string& v) {
-    bool rt = false, pt = false, rr = false;
-    for (size_t at = 0; at <= v.size() && !v.empty();) {
-      size_t end = std::min(v.find(',', at), v.size());
-      const std::string w = v.substr(at, end - at);
-      if (w == "rt") rt = true;
-      else if (w == "pt") pt = true;
-      else if (w == "rr") rr = true;
-      else {
-        TH_LOG("rays: \"%s\" isn't known (rt, pt, rr): ray tracing stays refused in 3D", w.c_str());
-        rt = pt = rr = false;
-        break;
-      }
-      at = end + 1;
-    }
-    g_rt = rt, g_pt = pt, g_rr = rr;
-    if (rt || pt || rr) TH_LOG("rays: UNTESTED, may hang the graphics card: 3D allowed with%s%s%s", rt ? " ray tracing" : "", pt ? " path tracing" : "", rr ? " Ray Reconstruction" : "");
-  });
-}
+bool rays_wanted() { return cfg_bool("stereo.ray_tracing", false); }
+bool rays_allowed() { return g_hooked && rays_wanted(); }
 
 void rays_install() {
   static bool tried = false;
-  if (tried || !(g_rt || g_pt || g_rr)) return;
+  if (tried || !rays_wanted()) return;
   tried = true;
   bool ok = true;
   for (const Target* t : {&kSceneBegin, &kSceneUpdate, &kSceneBuild, &kGiveBack}) ok &= target_ok(*t);
@@ -130,7 +111,7 @@ void rays_install() {
 
 // The engine dropped its own (settings changed): the other eye's are of the same old kind.
 void rays_pair_begin() {
-  g_own = g_hooked && (g_rt || g_pt || g_rr);
+  g_own = rays_allowed();
   for (size_t i = 0; i < std::size(kKept); i++) {
     if (g_other[i] && (!g_own || (g_left[i] && !global<void*>(kKept[i])))) {
       target_fn<void (*)(void*)>(kGiveBack)(std::exchange(g_other[i], nullptr));
@@ -152,18 +133,11 @@ void rays_pair_end() {
   for (size_t i = 0; i < std::size(kKept); i++) g_left[i] = global<void*>(kKept[i]);
 }
 
-RaysAllowed rays_allowed() {
-  if (!g_hooked) return {};
-  // Path tracing sets the engine's ray tracing switch too.
-  return {g_rt || g_pt, g_pt, g_rr};
-}
-
 std::string rays_json() {
   char b[320];
   snprintf(b, sizeof b,
-           "{\"hooked\":%s,\"rt\":%s,\"pt\":%s,\"rr\":%s,\"done\":[%u,%u,%u],\"skipped\":[%u,%u,%u],\"second_alone\":%u,\"given_back\":%u,\"count\":%llu}",
-           g_hooked ? "true" : "false", g_rt ? "true" : "false", g_pt ? "true" : "false", g_rr ? "true" : "false", g_first[0].load(),
-           g_first[1].load(), g_first[2].load(), g_skipped[0].load(), g_skipped[1].load(), g_skipped[2].load(), g_alone.load(), g_given_back.load(),
+           "{\"hooked\":%s,\"allowed\":%s,\"done\":[%u,%u,%u],\"skipped\":[%u,%u,%u],\"second_alone\":%u,\"given_back\":%u,\"count\":%llu}",
+           g_hooked ? "true" : "false", rays_allowed() ? "true" : "false", g_first[0].load(), g_first[1].load(), g_first[2].load(), g_skipped[0].load(), g_skipped[1].load(), g_skipped[2].load(), g_alone.load(), g_given_back.load(),
            (unsigned long long)g_count.load());
   return b;
 }
