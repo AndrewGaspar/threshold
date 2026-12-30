@@ -1411,6 +1411,8 @@ static void test_culling() {
   cull_on = false;
 }
 
+#include "fake_nav.h"
+
 int main(int argc, char** argv) {
   std::string how = argc > 1 ? argv[1] : "";
   size_t image = 0x65c3000;
@@ -1425,6 +1427,7 @@ int main(int argc, char** argv) {
   nt->FileHeader.TimeDateStamp = how == "other-build" ? 1 : 0x6b0f5932;
   nt->OptionalHeader.SizeOfImage = DWORD(image);
   nt->OptionalHeader.CheckSum = 0x619a6e2;
+  if (how.rfind("nav", 0) == 0) return test_nav(how == "nav");
   ui_wanted = how == "markers";
   build_code();
   uint8_t before[16];
