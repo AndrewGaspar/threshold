@@ -217,6 +217,18 @@ def dump():
     lr.put(ui_dump=0)
 
 
+def same():
+    """Where the save starts, before anything is pressed: 3D, then our mod with 3D off. For `lab/night start plain`."""
+    arm("3d", {}, settle=0)
+    arm("2d", {"mode": "off"})
+    arm("3d-again", {}, pictures=1)
+
+
+def page():
+    """The screen that is open: pictures, and what the mod makes of its elements in the log."""
+    arm("now", {}, settle=0, pictures=3, then=dump)
+
+
 def watch():
     """args: N pictures one after the other, nothing pressed."""
     arm("now", {}, settle=0, pictures=int(args[0]))
@@ -238,7 +250,7 @@ def fight():
 
 
 PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
-         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "watch": watch, "fight": fight}
+         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "same": same, "page": page, "watch": watch, "fight": fight}
 
 
 def act():

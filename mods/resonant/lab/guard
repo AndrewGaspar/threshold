@@ -70,7 +70,7 @@ def evidence():
     os.makedirs(d, exist_ok=True)
     with open(d + "/kernel.log", "w") as f:
         f.write(out("journalctl", "-k", "--since", since, "--no-pager", "-o", "short-iso-precise") or "")
-    for name in ("aberrant.log", "game.log"):
+    for name in ("aberrant.log", "game.log", "vkd3d.log"):
         try:
             with open(f"{newest()}/{name}", "rb") as a, open(f"{d}/{name}", "wb") as b:
                 b.write(a.read()[-20_000_000:])

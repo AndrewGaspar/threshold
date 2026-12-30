@@ -71,9 +71,12 @@ elif a[0] == "status": print('{"state":{"run":{"phase":"frame"}}}')
 elif a[0] == "key": open(home + "/keys", "a").write("k")
 elif a[0] == "launch":
     print("launched r1 (stand-in)")  # quiver's own line, which isn't longrun.py's
-    mod = a[a.index("--mod") + 1] + "/aberrant.ini"
+    if "--no-mod" in a:
+        if not os.environ.get("STAYS"): os.path.exists(I + "/install/dxgi.dll") and os.remove(I + "/install/dxgi.dll")
+        os.remove(log); mod = ""
+    else: mod = a[a.index("--mod") + 1] + "/aberrant.ini"
     if os.path.exists(mod): open(ini, "w").write(open(mod).read())
-    open(log, "a").write("swapchain\n" + ("" if os.environ.get("NOPROBE") else "probe: constants 1, shaders 1, UI 1\n"))
+    if mod: open(log, "a").write("swapchain\n" + ("" if os.environ.get("NOPROBE") else "probe: constants 1, shaders 1, UI 1\n"))
     import subprocess
     f = open("/dev/shm/wine-stand-in-fsync", "w") if os.environ.get("FSYNC") else open("/dev/ntsync")
     os.path.exists("/dev/shm/wine-stand-in-fsync") and os.remove("/dev/shm/wine-stand-in-fsync")
@@ -276,7 +279,7 @@ if [[ -n ${NIGHT:-} ]]; then
   export FULL=1 QUICK=.03 BUILDS=$t/builds SAVES=$t/saves; P=$here/night; T=$t/.cache/aberrant-long; g_=$t/.cache/aberrant-guard; st=$inst/lab/steam
   for m in mod-3026cf2 mod-8dc7e0a; do mkdir -p "$BUILDS/$m"; cp "$here"/../dist/* "$BUILDS/$m/"; echo "$m" >"$BUILDS/$m/dxgi.dll"; done
   mkdir -p "$SAVES"/user-1229-{sinkhole,hallway/remote}; echo user-1229-hallway | tee "$SAVES/user-1229-hallway/remote/slot" >"$SAVES/user-1229-hallway/remote/preferences"
-  mkdir -p "$SAVES/user-1230-boss/remote"; echo user-1230-boss >"$SAVES/user-1230-boss/remote/slot"; echo x >"$SAVES/user-1230-boss/remotecache.vdf"; mkdir -p "$BUILDS/mod-57051d2"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-57051d2/"; echo mod-57051d2 >"$BUILDS/mod-57051d2/dxgi.dll"
+  mkdir -p "$SAVES/user-1230-boss/remote"; echo user-1230-boss >"$SAVES/user-1230-boss/remote/slot"; echo x >"$SAVES/user-1230-boss/remotecache.vdf"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-hall-light"; echo user-1230-hall-light >"$SAVES/user-1230-hall-light/remote/slot"; mkdir -p "$BUILDS/mod-314068d"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-314068d/"; echo mod-314068d >"$BUILDS/mod-314068d/dxgi.dll"
   printf 'x slot-0 auto-6- x' >"$SAVES/user-1229-hallway/remote/preferences_savegame"; echo last >"$SAVES/user-1229-hallway/remote/slot-0_auto-6-header"; echo wanted >"$SAVES/user-1229-sinkhole/slot-0_auto-4-header"
   echo user-1229-sinkhole >"$SAVES/user-1229-sinkhole/slot"; touch -d 2026-12-01 "$SAVES/user-1229-sinkhole/slot"  # some slots only
   mkdir -p "$st/remote"; echo own >"$st/remote/slot"
@@ -304,8 +307,13 @@ if [[ -n ${NIGHT:-} ]]; then
   python3 -I "$here/culling.py" selftest || rc=1
   want 2 save nothing; want 0 save new; is "$(cat "$st/remote/slot") $(cat "$st/remote/slot-0_auto-6-header") $(cat "$st/remote.own/slot")" "user-1229-sinkhole wanted own" "a save for the long run, without a launch"; [[ ! -f $t/game ]] || { echo "FAIL: launched"; rc=1; }
   want 0 restore; is "$(cat "$st/remote/slot")" own "the instance's own saves are back"; is "$(ls -d "$T/saves" 2>/dev/null | wc -l)" 0 "the copies are gone"
-  want 2 put nothing; want 0 put new; want 1 start new; is "$([[ -f $t/game ]] && echo up)" "" "no launch without the save for it"; want 0 put saves; is "$(ls "$T/saves" | wc -l)" 3 "the saves alone"
-  want 0 put boss; begin mod-57051d2 boss user-1230-boss; is "$(ls "$st/remote")" slot "that save whole, with nothing of another"; want 2 fight; want 0 flames 11; want 0 watch 5; want 0 fight 5; is "$(now hiss_mask) $(now ui_dump) $(now mode)" "0 0 sbs" "as it was after the fight"; want 0 down; game_off; want 0 restore; want 0 put
+  want 2 put nothing; want 0 put new; want 1 start new; is "$([[ -f $t/game ]] && echo up)" "" "no launch without the save for it"; want 0 put saves; is "$(ls "$T/saves" | wc -l)" 4 "the saves alone"
+  want 0 put boss; begin mod-314068d boss user-1230-boss; is "$(ls "$st/remote")" slot "that save whole, with nothing of another"; want 2 fight; want 0 flames 11; want 0 same; is "$(now mode) $(grep -c '"arm"' "$OUT"/same-*/arms.jsonl)" "sbs 4" "3D is on again"; want 0 page; is "$(now ui_dump) $(ls "$OUT"/page-*/shots/*.jpg | wc -l)" "0 3" "a page looked at"; want 0 watch 5; want 0 fight 5; is "$(now hiss_mask) $(now ui_dump) $(now mode)" "0 0 sbs" "as it was after the fight"; want 0 down; game_off
+  want 0 start plain; is "$(cat "$st/remote/slot") $(ls "$inst/install/dxgi.dll" 2>/dev/null | wc -l)" "user-1230-hall-light 0" "the game without the mod, with its save"; grep -q '"env.VKD3D_FRAME_RATE": "60"' "$t/edit" || { echo "FAIL: no limit without the mod"; rc=1; }
+  grep -q '"env.VKD3D_CONFIG": "fault"' "$t/edit" && grep -q '"env.VKD3D_DEBUG": "err"' "$t/edit" || { echo "FAIL: no fault reports"; rc=1; }; echo "a line" >"$inst/lab/runs/r1/vkd3d.log"
+  want 0 shot 1; want 0 key Return; want 1 same; is "$([[ -f $t/down ]] && echo down)" "" "still up after a look and a key"; want 0 down; game_off; wall playing "back after it"; is "$(cat "$OUT"/vkd3d-*.log | sort -u)" "a line" "vkd3d's log kept"
+  touch "$inst/lab/runs/r1/aberrant.log"; echo x >"$inst/install/dxgi.dll"; STAYS=1 want 1 start plain; [[ -f $t/down ]] && echo "ok: down, our mod was still there" || { echo "FAIL: goes on with the mod"; rc=1; }; game_off; rm -f "$OUT/ABORT"
+  touch "$inst/lab/runs/r1/aberrant.log"; want 0 restore; want 0 put
   cp "$BUILDS/mod-3026cf2/dxgi.dll" "$inst/install/"; NOCAP=1 want 1 start new; [[ -f $t/down ]] && echo "ok: down, the limit doesn't hold" || { echo "FAIL: goes on without the limit"; rc=1; }; game_off; wall playing "back after a launch that failed"
   begin mod-3026cf2 new user-1229-sinkhole; (sleep 4; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel") & QUICK=1 want 1 sinkhole
   [[ -f $t/down && -s $g_/CARD-FAULT ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }; game_off; wall playing "back by the guard after the fault"; want 1 start new; [[ ! -f $t/game ]] && echo "ok: no second launch" || { echo FAIL; rc=1; }

@@ -608,11 +608,12 @@ Not covered: enemies' health bars and a fight, a jump, a travel door, the dialog
 
 Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G **held** for about two seconds.
 
-## The Hiss' flames, and a fight: the plan (about 14 minutes, then about 11 for the fight; waits for a go)
+## The Hiss' flames, and a fight: the plan (three launches, about 40 minutes; waits for a go)
 
-What for: feasibility.md, section 20. The build is `mod-57051d2` (0.4.1 with `debug.hiss_mask`), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the start: `lab/night put hiss boss saves` (`hiss` is there
-since 30 December, 11:08, dxgi.dll 02370204fec0; the saves' copies were cleaned away); after `down`, `lab/night restore`. The scripts passed `NIGHT=1 lab/rehearse` at 11:32. All stand-in cases pass with the build; 0.4.1's own DLL gives
-the same checks and the same log lines in all of them but the five that switch the new option on.
+Not run yet. These three starts are the first with `VKD3D_CONFIG=fault` and `VKD3D_DEBUG=err` (Proton's own default is `none`, so vkd3d would say nothing): at a lost device vkd3d logs the driver's report with addresses and resources, if the driver gives one. `down` keeps `vkd3d-TIME.log`, the guard
+puts it with its evidence. Not in the starts that time something: its cost isn't known. If the game starts differently with it, take it out (`VKCONFIG` in `lab/night`) and say so.
+
+What for: feasibility.md, section 20. The build is `mod-314068d` (0.4.2: `debug.hiss_mask`, off by default, and the menu title's fix), 3840x2160 HDR, path tracing, full width, frame generation off, a still camera. Before the start: `lab/night put hiss boss saves` (dxgi.dll 9d00aefb825d; `plain` needs no build, its save comes along); after `down`, `lab/night restore`. The scripts passed `NIGHT=1 lab/rehearse` at 12:03. All stand-in cases pass with the build.
 
 | | | min |
 |---|---|---|
@@ -620,9 +621,13 @@ the same checks and the same log lines in all of them but the five that switch t
 | into the Gap | G held for two seconds; walk to the red box until its lit panels fill a sixth of the picture; then nobody touches anything | 2 |
 | `lab/night flames 11` | the eight settings below, 15 pictures each. 11: the metres of the box when its offset is -26 and that of far things -40: 4 / (1 - offset / far) | 4 |
 | the box from far away | step back as far as it goes; `lab/night flames N` again with its offset there, only if the first one showed a gain | 0 or 4 |
+| the rock in the Gap | the large dark one with chalk drawings: in front of it F is in the middle, behind the figure, and white dots mark other places on it. `lab/night page`: F and dots at their depths. F, a look, `lab/night page` on "Combat Ability Selection" and on what else the rock offers. **Only looking: nothing chosen, nothing reset.** Out again, `lab/night page`: F and dots as before | 5 |
 | `lab/night down` | | 1 |
 | *two minutes or more with nothing running* | the pictures of the box looked at meanwhile | 2 |
-| `lab/night start boss` | an extra, only if the first launch had no fault. The save before a boss, the same build | 3 |
+| `lab/night start plain` | the game without our mod, the same settings, limited to 60 by vkd3d; its save starts at the same spot as `boss`'s [S: both name the same one, and the player's file is the same]. In the world **nothing pressed**: `lab/night shot` twice, `down`. Then the way to the view of the user's picture, if it isn't in sight, and two more | 6 |
+| *two minutes or more with nothing running* | | 2 |
+| `lab/night start boss` | only if the first launch had no fault. The save before a boss, the 0.4.2 build | 3 |
+| `lab/night same` | before anything is pressed: 3D, our mod in 2D, 3D: beside the pictures without the mod | 1 |
 | the way in | up to the picture, F; `lab/night watch 40` over whatever plays, nothing pressed | 2 |
 | `lab/night fight 40` | dodges and hits, a picture with each. **One try, five minutes at most**; if the character dies, that is the end of it | 3 |
 | `lab/night down` | | 1 |
@@ -638,10 +643,16 @@ the same checks and the same log lines in all of them but the five that switch t
 | right half stronger in `game`, left in `swapped` | it goes with the eye's place; still the right: with the second render, so it is ours, and `no-sep` shows it too |
 | the state has `hiss_draws` 0 with the option on | the graph's commands aren't as read: nothing was tested. `hiss_made` 0: the texture wasn't taken, the log says why |
 
+**The light at the hallway.** The user saw a pale haze and a bright, sharply outlined upper half of the figure, with 3D off as well. Haze and outline in the pictures without the mod: the game's own. Only with the mod, in `same`'s 2D pictures too: ours, and not from the second eye.
+Only in 3D: from the second render. The haze may move: compare its place and the outline, not texels.
+
+**The title.** Right: 0 between the halves by `offsets.py` for the title and for every run of a line; in the log no `part` or `marker` on those pages, with `ui: place` lines within 0.05 of the title, else the page showed nothing. No switch brings 0.4.1's rule back; the user's own picture and dump are the "before".
+F and the dots at the rock's or the figure's depth, not 0, before and after the menu.
+
 **The fight.** Three things to see: 3D holds in a real fight; a cutscene on the way is whole in both halves, no seam, nothing uncomfortably near; the boss's bar, which is part of the HUD at the top of the screen (the user, 30 December), is whole and at the same place
 in both halves, offset 0 by `offsets.py`. It says nothing about bars over ordinary enemies unless some turn up.
 
-**Bars over ordinary enemies: no save we have gets there.** Those tried (30 December) end in climbs and drops, with the only enemies flying beyond reach. What a save should be from: standing on firm
+**Bars over ordinary enemies:** the user sees them right with 0.4.1 ("they read well now"), so no save is needed for that. 0.4.2's rule must keep them: if any turn up in the fight, `lab/night page` while one is in sight, each piece `marker` or `part`. The saves tried before (30 December) end in climbs and drops, with the only enemies flying beyond reach. What a save should be from: standing on firm
 ground in the open or in a large room, two or more enemies on foot in sight or a few steps ahead that haven't noticed yet, no jump or climb in between, a pillar or car to stand behind, health full, no cutscene or conversation about to begin; saved by hand if the game lets one,
 else by leaving to the title right after the "saving" sign there.
 

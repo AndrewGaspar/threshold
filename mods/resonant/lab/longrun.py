@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs on rayblaster, in ~/.cache/aberrant-long, beside the guard (lab/guard), so that a lost connection doesn't matter. lab/longrun starts it.
-  longrun.py launch INSTANCE [CAP]  the game with the folder `run`; its last line says "launched: 0" if it went well. CAP: it may not
+  longrun.py launch INSTANCE [plain] [CAP]  the game (plain: without the mod) with the folder `run`; its last line says "launched: 0" if it went well. CAP: it may not
                                     present much faster than that in the first menu
   longrun.py monitor INSTANCE       every 3 s: pairs, stops, memory, temperature, with the part's name (samples.jsonl). At the first
                                     fault it turns 3D and rays off and leaves BAD; without a guard it takes the instance down
@@ -161,10 +161,11 @@ def monitor():
 
 
 def launch():
-    out = lab("launch", inst, "--mod", HERE + "/run", "--wait", "frame", "--timeout", "180", t=240)
+    plain = sys.argv[3:4] == ["plain"]  # without the mod nobody counts the pictures: vkd3d's limit is all there is
+    out = lab("launch", inst, *(["--no-mod"] if plain else ["--mod", HERE + "/run"]), "--wait", "frame", "--timeout", "180", t=240)
     say(out or "")
-    ok, cap = out is not None, int((sys.argv[3:] or [0])[0])
-    if ok:
+    ok, cap = out is not None, 0 if plain else int((sys.argv[3:] or [0])[0])
+    if ok and not plain:
         a, t = state(), time.time()
         time.sleep(3)
         b = state()

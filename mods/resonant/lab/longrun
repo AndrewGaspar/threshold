@@ -9,6 +9,8 @@
 #                               The mod's limit of 60 pictures a second is added to that file (CAP=0: not; VKCAP=60: vkd3d's instead, for a build
 #                               without it, and then for the whole launch). Only the timing parts lift it. An uncapped menu ran at over 200
 #                               FG=1: the game's own frame generation on (dynamic) from the start, in the lab's copy of its settings
+#                               PLAIN=1: the game without our mod, the same settings; only `shot`, `key`, `down` then, and the guard sees no hang
+#                               VKCONFIG=fault: vkd3d logs the driver's report of a fault at a lost device; not for timing, its cost isn't known. Proton has vkd3d say nothing otherwise
 #   shot N, key K               into the world and through menus: a look before each key; `key` takes the next picture itself (shots `menu-TIME-K.png`)
 #   part NAME                   what goes on now, for the table: load, menu, scene
 #   do PART[:SECONDS] ...       parts on rayblaster, one after the other (list in lab/longrun.py); the first one is always `first`, or `stand` after `launch on`
@@ -35,7 +37,7 @@ put)
 launch)
   how=${2:-off}; [[ $how == on || $how == off ]] || exit 2
   "$me/rays3d" clear || exit 1; : "${END:?when the guard ends it, for date -d: 21:05, or 45 minutes from now as \"45 minutes\"}"
-  [[ -n ${DRY:-} ]] || { sums >"$OUT/package.sha256" && S "cd $T/mod && sha256sum -c --quiet -" <"$OUT/package.sha256"; } || { echo "rayblaster hasn't got this package: $0 put"; exit 1; }
+  [[ -n ${DRY:-}${PLAIN:-} ]] || { sums >"$OUT/package.sha256" && S "cd $T/mod && sha256sum -c --quiet -" <"$OUT/package.sha256"; } || { echo "rayblaster hasn't got this package: $0 put"; exit 1; }
   memory_free_ok || exit 1
   keep_kernel start || exit 1
   "$me/session" unwatch 2>/dev/null; rm -f "$OUT/ABORT" "$OUT/stalls"; date +%s >"$OUT/t0"
@@ -43,12 +45,13 @@ launch)
   trap 'wallpaper restore' EXIT; wallpaper pause "$END" || exit 1
   # 3D off is the package's own file. On: the same file with the person's three choices.
   S "cd $T || exit 1; pkill -f '[l]ongrun.py .*$I'; rm -rf STOP BAD PART samples.jsonl bad-state.json shots perf costs monitor.log parts.log launch.log run
+     if [ '${PLAIN:-}' ]; then mkdir run; echo ${VKCAP:-0} >VKCAP; echo menu >PART; exit 0; fi
      cp -r mod run; [ $how = off ] || sed -i 's/^mode = .*/mode = sbs/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 1/' run/aberrant.ini
      [ ${CAP:-60} = 0 ] || grep -q '^max_fps' run/aberrant.ini || printf '\\n[debug]\\nmax_fps = ${CAP:-60}\\n' >>run/aberrant.ini
      [ -z '${EXTRA:-}' ] || python3 -I night.py ini run/aberrant.ini ${EXTRA:-} || exit 1  # lab/night's
      echo ${VKCAP:-0} >VKCAP; echo menu >PART; grep -E '^(mode|ray_tracing|half_width|output) =' run/aberrant.ini" || exit 1
   S "$Q edit $I net=quiver-only proton=$PROTON mod_dir=\$HOME/$T/run display=3840x2160@240 display.hdr=on sight=on log_file=run:aberrant.log \
-       'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= env.VKD3D_FRAME_RATE=${VKCAP:-} &&
+       'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= env.VKD3D_FRAME_RATE=${VKCAP:-} env.VKD3D_CONFIG=${VKCONFIG:-} env.VKD3D_DEBUG=${VKCONFIG:+err} &&
      quiver lab up $I && quiver lab exec $I -- test -w /dev/ntsync" || { echo "the instance isn't ready"; L down $I; exit 1; }
   # The guard first, with its end as a time of day: nothing after this needs us.
   S "mkdir -p $G && cat >$G/guard" <"$me/guard" || exit 1
@@ -57,11 +60,15 @@ launch)
   ready; p=$(person_plays) && { echo "the person started something: $p"; "$0" down; exit 1; }
   # A launch isn't sent twice: a second one would find launch.log.
   S "cd $T || exit 1; [ -e launch.log ] && exit 0
-     setsid nohup python3 -I longrun.py launch $I $((${VKCAP:-0} ? ${VKCAP:-0} : ${CAP:-60})) >launch.log 2>&1 </dev/null &
+     setsid nohup python3 -I longrun.py launch $I ${PLAIN:+plain} $((${VKCAP:-0} ? ${VKCAP:-0} : ${CAP:-60})) >launch.log 2>&1 </dev/null &
      setsid nohup python3 -I longrun.py monitor $I >monitor.log 2>&1 </dev/null &"
   [[ -n ${DRY:-} ]] || for ((n = 0; n < 70; n++)); do sleep 3; x=$(S "grep '^launched: ' $T/launch.log" 2>/dev/null) && break; done
   [[ -n ${DRY:-} || ${x:-} == 'launched: 0' ]] || { S "tail -20 $T/launch.log"; "$0" down; exit 1; }
   sync_ok || abort "not on ntsync"
+  if [[ -n ${PLAIN:-} ]]; then  # nothing of ours in the game's folder, and no log of ours in this run's
+    S "[ ! -e $R/install/dxgi.dll ] && [ ! -e \$(ls -td $R/lab/runs/r*/ | head -1)aberrant.log ]" || abort "our mod is in the game"
+    trap - EXIT; echo "without the mod; a look before each key"; exit 0
+  fi
   [[ -n ${DRY:-} ]] || for f in dxgi.dll aberrant.ini; do
     x=$(S "cmp $T/run/$f $R/install/$f && sha256sum <$T/run/$f") || abort "$f in the game isn't the one given"; echo "$f: ${x:0:12}, the file given"; done
   log | grep -aE 'swapchain|game build|engine:|rays:'; S "grep '^menu: ' $T/launch.log"
@@ -78,7 +85,8 @@ follow)
   S "cd $T; sed -n '/^== /h;//!H;\${x;p}' parts.log; tail -1 samples.jsonl; cat ~/$G/ABORT 2>/dev/null; exit 0"; x=$(bad); [[ -z $x ]] || { echo "BAD: $x"; exit 1; }; ready ;;
 flat)
   S "cd $T && touch STOP; QUICK=${QUICK:-1} python3 -I longrun.py flat $I" ;;
-down) S "touch $T/STOP; sleep 1; pkill -f '[l]ongrun.py .*$I'; exit 0"; "$me/session" down; rc=$?; keep_kernel end; exit $rc ;;
+down) S "touch $T/STOP; sleep 1; pkill -f '[l]ongrun.py .*$I'; exit 0"; "$me/session" down; rc=$?; keep_kernel end
+  S "cat \$(ls -td $R/lab/runs/r*/ | head -1)vkd3d.log" >"$OUT/vkd3d-$(date +%m%d-%H%M%S).log" || echo "no vkd3d.log"; exit $rc ;;
 fetch)
   d=$OUT/${2:?name}; [[ ! -e $d ]] || { echo "$d is there already"; exit 1; }; mkdir -p "$d"
   S "cd $T && for f in shots/*.png; do case \$f in *stills*) ;; *) magick \"\$f\" -resize 50% -quality 88 \"\${f%.png}.jpg\" && rm \"\$f\" ;; esac; done; exit 0"
