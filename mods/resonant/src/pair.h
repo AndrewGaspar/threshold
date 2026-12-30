@@ -52,6 +52,8 @@ int pair_eye();
 th::stereo_common::Output pair_output();  // how the back buffer is shared
 bool pair_packed();  // the renderer's thread: this update's picture goes into the halves
 
+bool pair_half_width();  // the renderer's thread: the next update may be rendered at half the width (half.h)
+
 void pair_trace(std::vector<std::string>& kv);
 std::string pair_json();
 uint64_t pair_count();  // updates drawn for both eyes so far

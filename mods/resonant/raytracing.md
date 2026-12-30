@@ -139,8 +139,23 @@ Controls follow the first number, not the second: frame generation adds smoothne
 corridor; how much isn't known.
 
 **Half width per eye** costs little to look at, because the display shows each eye 1920 columns wide anyway; what is lost is the smoothing from squeezing
-3840 columns into 1920. The 3D view came out right at 1920x2160 (seen in 2D), but the HUD is laid out for that narrow shape and
-partly off the screen. That has to be solved first; how the HUD picks its layout hasn't been read yet.
+3840 columns into 1920. The switch is `stereo.half_width = 1` (`src/half.cpp`; off by default and not in the shipped `aberrant.ini`; stand-in case `half`;
+**not run in the game**). Static unless noted:
+
+- **Sizes.** `0x30174f0` applies the settings. The mod hands it a copy with the output's width (`+0x654`) and the render width (`+0x664`) halved, rounded up to even; the
+  back buffer (`+0x65c`, `0x6172538`) stays, so each half is drawn 1:1. DLSS and Ray Reconstruction get their sizes from those two. They ran at 1920x2160 with one eye (r15, live).
+  The switch is made right after a present, once the picture is in halves, and taken back when it isn't: 3D off, or refused. Menus and
+  loading screens between pairs keep it. Each switch is a change of resolution for the engine: expect a hitch.
+- **3D view.** Its shape comes from the game's camera, not from the output. Right at 1920x2160 (seen, one eye). The close-up limit works in fractions of the picture.
+- **HUD and menus.** The game lays them out for its own full size, whatever the renderer's output is, and the UI object (`renderer+0x598`) paints them
+  1:1 into a texture as big as the output (`0x353e040`): at half width the right part was missing (seen). The shader that lays them over the picture
+  (`0x353e3c0`) reads that texture texel by texel. So the mod paints at the full width and squeezes the texture once per update, with the engine's own copy (`0x3085b20`), for both eyes.
+  Cost: one copy of 1920x2160 texels per update, and one texture.
+- **Cinematic bars, lens effects.** Three instructions (`0x2ff6abd`, `0x2ff6ce9`, `0x2ff3301`) read the output's width to compare its shape with the camera's; with half of it the
+  bars would be far too large. They read a number of ours instead, twice the width while it is halved. Done the first time it is switched on.
+- **Not solved, to look at:** pixels are twice as wide as high on the screen, so blurs of a fixed size in pixels (bloom, depth of field, motion blur) may look
+  stretched sideways, and so may film grain. Memory while both sizes exist is unknown.
+- **With frame generation per eye** the picture without HUD becomes as wide as its half of the back buffer, which is what Streamline asks for (feasibility.md section 15). Not run either.
 
 If the reference (6) is too slow, in order of risk:
 
@@ -155,5 +170,5 @@ dropping the idea in Assassin's Creed, cheap ray tracing without reservoirs, doe
 
 ## Unknown
 
-What two eyes really cost, in time and memory; ray tracing without path tracing; path tracing outside one corridor; how the HUD picks its layout; where the light grids are centred; whether a
+What two eyes really cost, in time and memory; ray tracing without path tracing; path tracing outside one corridor; half width per eye in the game; where the light grids are centred; whether a
 second Ray Reconstruction viewport behaves; whether the headset or display can hide the noise at low resolution.

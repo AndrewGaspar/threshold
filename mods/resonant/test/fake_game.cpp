@@ -84,6 +84,9 @@ struct Call {
   std::vector<int> steps;   // the effect commands it ran, by number
   uint32_t shapes = 0;      // it drew, its own included
   int videos;               // steps of a video, in the world and in the HUD
+  uint32_t out[2] = {}, in[2] = {};      // output and render width and height
+  uint32_t shape = 0;                    // the output width that the picture's shape comes from, 0: the reads disagree
+  uint32_t ui_width = 0, ui_painted = 0, ui_from = 0;  // of the HUD texture laid over it: width, when painted, painted how wide
 };
 static std::vector<Call> calls;
 
@@ -218,14 +221,70 @@ static void t_viewport(void*, int x, int y, int w, int h) { vp = {x, y, w, h}; }
 static void t_scissor(void*, int l, int t, int r, int b) { clip = {l, t, r - l, b - t}; }
 static void* t_context() { return &ctx_ptr; }
 static void t_draw() { screen.push_back({vp, clip, calls.size() - 1}); }
-static void t_draw_gamma(void*, void*) {  // binds the target itself, like the game's
+// The HUD: a view's texture is painted at the size asked for, and laid over the picture texel by texel.
+struct UiTexture {
+  const void* d3d = &size;
+  uint32_t w, h, pad = 1;
+  uint8_t format;
+  uint32_t size[2] = {w, h};
+  uint32_t painted = 0, from = 0;  // which paint, and how wide it was then
+  bool shader = false;             // what it may be used for now: read by a shader, or drawn into
+};
+struct UiNode {  // of a std::map
+  UiNode *left, *parent, *right;
+  uint8_t colour, end;
+  uint8_t b[0x80 - 0x1a + 0x18];
+  uint8_t& shown() { return reinterpret_cast<uint8_t*>(this)[0x38]; }
+  uint32_t& kind() { return *reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(this) + 0x8c); }
+  UiTexture*& texture() { return *reinterpret_cast<UiTexture**>(reinterpret_cast<uint8_t*>(this) + 0x98); }
+};
+alignas(16) static uint8_t ui_nodes[5][0x100];  // the end, then in order: 1 full-screen, 2 hidden, 3 in the world, 4 full-screen
+static uint8_t ui_obj[0x100], ui_inner[0x900];
+static UiNode* ui_node(int i) { return reinterpret_cast<UiNode*>(ui_nodes[i]); }
+static std::vector<UiTexture*> ui_taken;  // from the pool, by the mod
+static int ui_faults, ui_draws;
+static UiTexture* ui_of(const void* d3d) {
+  for (UiTexture* t : ui_taken) if (t->d3d == d3d) return t;
+  for (int i = 1; i < 5; i++) if (UiTexture* t = ui_node(i)->texture(); t && t->d3d == d3d) return t;
+  return nullptr;
+}
+static void ui_make() {
+  UiNode *end = ui_node(0), *n[5] = {end, ui_node(1), ui_node(2), ui_node(3), ui_node(4)};
+  end->end = 1, end->left = n[1], end->parent = n[3], end->right = n[4];
+  *n[3] = {n[2], end, n[4], 1, 0, {}}, *n[2] = {n[1], n[3], end, 1, 0, {}};
+  *n[1] = {end, n[2], end, 0, 0, {}}, *n[4] = {end, n[3], end, 1, 0, {}};
+  n[1]->shown() = n[3]->shown() = n[4]->shown() = 1, n[3]->kind() = 1;
+  void *head = end, *inner = ui_inner;
+  memcpy(ui_obj + 0x20, &head, 8), memcpy(ui_obj + 0x50, &inner, 8);
+}
+static void t_barrier_target(void* d3d) { if (UiTexture* t = ui_of(d3d)) t->shader = false; else ui_faults++; }
+static void t_barrier_shader(void* d3d) { if (UiTexture* t = ui_of(d3d)) t->shader = true; else ui_faults++; }
+static void t_take(void* pool, const uint32_t* desc, const char* name, UiTexture** out) {
+  ui_faults += pool != ui_inner || *out || !*name || desc[2] != 1 || desc[3] != 1 || desc[5] != 1 || desc[10] != ~0u;
+  ui_taken.push_back(*out = new UiTexture{.w = desc[0], .h = desc[1], .format = uint8_t(desc[4])});
+}
+static void t_draw_gamma(void* from, void* to) {  // binds the target itself, like the game's
+  for (UiTexture* t : ui_taken) {
+    if (t != to) continue;
+    auto* f = static_cast<UiTexture*>(from);
+    ui_faults += t->shader || !f->shader, ui_draws++;
+    t->painted = f->painted, t->from = f->from;
+    return;
+  }
   game(0x1d70540, (void*)ctx, (void*)src_obj, (void*)nullptr);
   t_draw();
 }
 static void t_cull(void*) { culls++; }
 static void t_store() { stores++; }
-static void t_paint() {
+static void t_paint(void*, uint32_t w, uint32_t h) {
   paints++;
+  for (int i : {1, 2, 3, 4}) {
+    UiNode* n = ui_node(i);
+    if (n->kind()) w = h = 64;
+    if (UiTexture*& t = n->texture(); !t || t->w != w || t->h != h) delete t, t = new UiTexture{.w = w, .h = h, .format = 0x0f};
+    n->texture()->painted = uint32_t(paints), n->texture()->from = w, n->texture()->shader = true;
+    if (n->kind()) w = at<uint32_t>(0x6172540) * (ui_node(1)->texture()->w / std::max(at<uint32_t>(0x6172540), 1u)), h = at<uint32_t>(0x6172544);
+  }
   ui_worst = std::max(ui_worst, std::exchange(ui_queue, 0));
 }
 
@@ -344,7 +403,13 @@ static uint64_t mesh_count, mesh_update;
 constexpr uintptr_t kRayKept[] = {0x611fcc0, 0x611fcc8, 0x611fd00, 0x611fd08, 0x611fd58, 0x6120240, 0x61196e0, 0x61196e8, 0x6119b10};
 static int pool_used;
 static std::vector<size_t> ray_history[9];  // per call: the call that made what it found, + 1
-static void t_give_back(size_t* t) { delete t, pool_used--; }
+static void t_give_back(size_t* t) {
+  if (auto i = std::find(ui_taken.begin(), ui_taken.end(), reinterpret_cast<UiTexture*>(t)); i != ui_taken.end()) {
+    delete *i, ui_taken.erase(i);
+    return;
+  }
+  delete t, pool_used--;
+}
 static void t_ray_begin() { ray_begins++; }
 static void t_ray_update() {
   ray_updates++;
@@ -368,6 +433,30 @@ static void ray_passes() {
   }
 }
 
+// The instructions that read the output width for the picture's shape: what they read now.
+constexpr uintptr_t kShapeReads[] = {0x2ff6abd, 0x2ff6ce9, 0x2ff3301};
+static uint32_t shape_width() {
+  uint32_t w = 0;
+  for (uintptr_t r : kShapeReads) {
+    int32_t d;
+    memcpy(&d, base + r + 4, 4);
+    const uint32_t v = at<uint32_t>(r + 8 + d);
+    if (w && v != w) return 0;
+    w = v;
+  }
+  return w;
+}
+static Call* ui_call;
+static void t_composite(void* ui, const uint32_t* target) {
+  ui_faults += ui != ui_obj;
+  for (int i : {1, 4}) {
+    UiTexture* t = ui_node(i)->texture();
+    ui_faults += !t->shader || t->h != target[1] || t->painted != uint32_t(paints);  // this update's
+    if (i == 4) ui_faults += t->w != ui_call->ui_width || t->painted != ui_call->ui_painted;
+    ui_call->ui_width = t->w, ui_call->ui_painted = t->painted, ui_call->ui_from = t->from;
+  }
+}
+
 static DWORD slow_ms;
 static void fake_render(void* self, const uint8_t* o) {
   renders++;
@@ -387,7 +476,14 @@ static void fake_render(void* self, const uint8_t* o) {
     game(0x321f900);
     if (at<uint8_t>(0x61190f3)) ray_passes();
   }
-  if (o[9]) game(0x353e040, self, 0, 0, 0, 0);
+  memcpy(c.out, &at<uint32_t>(0x6172540), 8), memcpy(c.in, &at<uint32_t>(0x6172548), 8);
+  c.shape = shape_width();
+  if (o[9]) {
+    game(0x353e010, (void*)ui_obj, (void*)&at<uint32_t>(0x6172540));
+    game(0x353e040, (void*)ui_obj, c.out[0], c.out[1], 0, 0);
+    ui_call = &c;
+    game(0x353e3c0, (void*)ui_obj, (void*)c.out, (void*)nullptr, (void*)nullptr, char(0), (void*)(me + 0x5b0));
+  }
   if (o[8]) game(0x1d9d240, (void*)src_obj, uint8_t(24));
   if (o[8] && at<int>(0x5ed7d10 + 5 * 0x10 + 8)) probe_draws();
   if (o[8]) {
@@ -469,6 +565,7 @@ static int applied;
 static void t_apply(uint8_t* self, const uint8_t* block, int force) {
   applied += force ? 100 : 1;
   memcpy(self + 0x5b0, block, 0xdc);
+  memcpy(&at<uint32_t>(0x6172540), self + 0x654, 8), memcpy(&at<uint32_t>(0x6172548), self + 0x664, 8);
   if (!self[0x634] && *reinterpret_cast<uint32_t*>(self + 0x5fc) > 2) *reinterpret_cast<uint32_t*>(self + 0x5fc) = 2;
 }
 static void build_code() {
@@ -525,6 +622,21 @@ static void build_code() {
      "48 81 c4 00 01 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5b c3");
   fn(0x3042820, "48 89 5c 24 20 4c 89 44 24 18 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 81 ec 80 00 00 00 48 8b e9 48 8b 81 50 05 00 00", (void*)t_ray_build,
      "48 81 c4 80 00 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
+  fn(0x353e3c0, "48 8b c4 48 89 58 08 4c 89 48 20 48 89 50 10 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 90 48 81 ec 70 01 00 00 "
+     "c5 f8 29 70 b8 4c 8b ea", (void*)t_composite, "48 81 c4 70 01 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 08 c3");
+  fn(0x2ff9af0, "48 89 5c 24 20 4c 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 d9 48 81 ec d0 00 00 00 4d 8b e9 49 8b f0",
+     (void*)t_take, "48 81 c4 d0 00 00 00 41 5f 41 5e 41 5d 41 5c 5f 5e 5d 48 8b 5c 24 20 c3");
+  fn(0x1d6d830, "48 89 5c 24 08 57 48 83 ec 40 65 48 8b 04 25 58 00 00 00 48 8b f9 8b 15 00 00 00 00 48 8b 1c d0", (void*)t_barrier_target,
+     "48 83 c4 40 5f 48 8b 5c 24 08 c3");
+  fn(0x1d6d580, "48 89 5c 24 08 57 48 83 ec 40 65 48 8b 04 25 58 00 00 00 48 8b d9 8b 15 00 00 00 00 48 8b 3c d0", (void*)t_barrier_shader,
+     "48 83 c4 40 5f 48 8b 5c 24 08 c3");
+  for (uintptr_t r : {0x1d6d830, 0x1d6d580}) rel32(base + r + 24, scratch + 0x900);
+  p = base + 0x353e010;
+  put(p, "4c 8b 41 50 48 8b 02 49 89 80 48 08 00 00 c3");
+  for (auto [r, bytes] : {std::pair{0x2ff6abd, "c5 f2 2a 0d 7b ba 17 03"}, {0x2ff6ce9, "c5 3a 2a 05 4f b8 17 03"}, {0x2ff3301, "c5 ca 2a 35 37 f2 17 03"}})
+    p = base + r, put(p, bytes);
+  at<void*>(0x61176b0) = ui_inner;  // the pool: only passed on
+  ui_make();
   uint8_t* t_colour = thunk(scratch + 0x800, (void*)t_draw);
   fn(0x1d714a0, "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 30 48 83 7a 68 00 49 8b f0 48 8b da 48 8b f9 74 32", (void*)t_clear,
      "48 8b 5c 24 40 48 8b 74 24 48 48 83 c4 30 5f c3");
@@ -1350,6 +1462,61 @@ int main(int argc, char** argv) {
     CHECK(applied == 2 && u32(0x610) == 3 && self_obj[0x634] && u32(0x5fc) == 3 && u32(0x664) == 2560 && u32(0x604) == 1 && u32(0x688) == 77);
     for (const char* bad : {"pt7", "pt", "speed1", "render1920", "pt0,,rr0"}) write_ini((ini + bad + "\n").c_str()), Sleep(600), frame(w);
     CHECK(applied == 2 && u32(0x610) == 3 && count_of(read_log(), "isn't known: nothing changed") == 5);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "half") {  // each eye at half the width: only while the picture is in halves, and nothing else changes shape
+    auto u32 = [](size_t at) -> uint32_t& { return *reinterpret_cast<uint32_t*>(self_obj + at); };
+    u32(0x654) = W, u32(0x658) = H, u32(0x65c) = W, u32(0x660) = H, u32(0x664) = 1280, u32(0x668) = 720, u32(0x688) = 77;
+    at<uint32_t>(0x6172548) = 1280, at<uint32_t>(0x617254c) = 720;
+    const std::string on = "[stereo]\nmode = sbs\nseparation = 50\nhalf_width = ", off = "[stereo]\nmode = off\nhalf_width = 1\n";
+    const Opt w = make_options(true, true), menu = make_options(false, true);
+    auto is = [&](size_t from, uint32_t ow, uint32_t iw) {  // every call since: sizes, the bars' width, the HUD current and 1:1
+      bool ok = from < calls.size();
+      for (size_t i = from; i < calls.size(); i++) {
+        const Call& c = calls[i];
+        ok &= c.out[0] == ow && c.out[1] == H && c.in[0] == iw && c.in[1] == 720 && c.shape == W;
+        ok &= c.ui_width == ow && c.ui_from == W;
+      }
+      return ok;
+    };
+    write_ini((on + "0\n").c_str());
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    frame(w), frame(w);
+    CHECK(calls.size() == 3 && is(0, W, 1280) && applied == 0 && base[0x353e3c0] == 0x48 && base[0x30174f0] == 0x48);  // off: untouched
+    write_ini((on + "1\n").c_str()), Sleep(600);
+    calls.clear(), frame(w);  // this update as before; the switch comes after its present
+    CHECK(is(0, W, 1280) && applied == 1 && at<uint32_t>(0x6172538) == uint32_t(W) && u32(0x65c) == uint32_t(W));
+    calls.clear(), frame(w), frame(w), frame(w);
+    CHECK(calls.size() == 6 && is(0, W / 2, 640) && halves(4, 5) && applied == 1 && u32(0x688) == 77);
+    CHECK(calls[1].cut && !calls[4].cut && !calls[5].cut);
+    CHECK(calls[4].ui_painted == calls[5].ui_painted && ui_draws == 6 && ui_taken.size() == 2 && !ui_faults);  // squeezed once for both
+    CHECK(ui_node(1)->texture()->w == uint32_t(W) && *reinterpret_cast<int*>(ui_inner + 0x848) == W);
+    calls.clear(), frame(menu), frame(menu);  // a menu between two pairs keeps it
+    CHECK(calls.size() == 2 && is(0, W / 2, 640) && applied == 1 && screen.size() == 2);
+    alignas(16) uint8_t block[0xdc];  // the player picks another size
+    memcpy(block, self_obj + 0x5b0, sizeof block);
+    const uint32_t more[] = {1366, 768, 1366, 768, 911, 512};
+    memcpy(block + 0xa4, more, sizeof more);
+    game(0x30174f0, (void*)self_obj, (void*)block, 0);
+    calls.clear(), frame(w), frame(w);
+    CHECK(calls[3].out[0] == 684 && calls[3].out[1] == 768 && calls[3].in[0] == 456 && calls[3].in[1] == 512 && calls[3].shape == 1368);
+    CHECK(calls[3].ui_width == 684 && calls[3].ui_from == 1368 && ui_taken.size() == 2 && !ui_faults);
+    write_ini(off.c_str()), Sleep(600), applied = 0;
+    frame(w), calls.clear(), frame(w);
+    CHECK(applied == 1 && calls.size() == 1 && calls[0].out[0] == 1366 && calls[0].in[0] == 911 && calls[0].shape == 1366);
+    CHECK(calls[0].ui_width == 1366 && ui_taken.empty() && !ui_faults);
+    write_ini((on + "1\n[debug]\nrenderer = render1920x1080,output1920x1080\n").c_str()), Sleep(600);  // both change the settings
+    frame(w), frame(w), calls.clear(), frame(w);
+    CHECK(calls[1].out[0] == W / 2 && calls[1].in[0] == W / 2 && calls[1].shape == uint32_t(W));
+    write_ini((on + "1\n[debug]\nrenderer = output1920x1080\n").c_str()), Sleep(600);
+    frame(w), calls.clear(), frame(w);
+    CHECK(calls[1].out[0] == W / 2 && calls[1].in[0] == 456 && calls[1].in[1] == 512 && !ui_faults);  // the launch's render size, halved once
+    at<uint8_t>(0x61190f3) = 1;  // refused: the game's own picture, at full width
+    frame(w), calls.clear(), frame(w);
+    CHECK(calls.size() == 1 && calls[0].out[0] == uint32_t(W) && calls[0].in[0] == 911 && screen.size() == 1 && ui_taken.empty());
+    if (getenv("SHOW")) puts(read_log().c_str());
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }

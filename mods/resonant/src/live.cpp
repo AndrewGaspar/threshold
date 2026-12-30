@@ -13,16 +13,12 @@
 #include "core/lab.h"
 #include "core/log.h"
 #include "game.h"
+#include "half.h"
 
 namespace aberrant {
 namespace {
 
 using namespace th;
-
-// rend::RendererInterface, "apply these settings" (self, settings, force the output mode). The game sends the settings as a packet
-// to the renderer's thread; its handler (0x3247850) only calls this, as begin's, renderFrame's and present's do with theirs.
-constexpr Target kApply{"apply settings", 0x30174f0, "48 8b c4 55 41 56 48 8d a8 98 fe ff ff 48 81 ec 58 02 00 00"};
-constexpr size_t kSelfSettings = 0x5b0, kSettingsSize = 0xdc;  // the ones applied last
 
 struct Field {
   const char* name;
@@ -141,7 +137,8 @@ void live_presented(void* self) {
   if (!g_have_launch) {
     g_have_launch = true;
     memcpy(g_launch, at, sizeof g_launch);
-    g_apply_ok = target_ok(kApply);
+    half_undo(g_launch);
+    g_apply_ok = half_ready() || target_ok(kApply);
     TH_LOG("renderer: at launch %s", list(g_launch).c_str());
   } else if (g_frames) {
     TH_LOG("renderer: \"%s\" for %s", g_now.c_str(), rates().c_str());

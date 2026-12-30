@@ -257,7 +257,12 @@ GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, ga
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
-## Before 0.2.1 goes out: the package's exact files, and what Quiver is told (ready, waits for a go)
+## Before 0.2.1 goes out: the package's exact files, and what Quiver is told (passed)
+
+**Passed 2026-12-29, 17:42 to 17:46, run r2** (build bfc2632, DLL 3703d634ec45): the files in the game's folder were the package's; both halves the whole
+picture (0.99 alike, brightness 21 and 21 against 21 in 2D), all 908 draws the HDR way; layout `mono`, `hsbs`, `mono` when refused with the whole flat picture
+(0.96 alike), `hsbs`, `mono`; Exit to Menu fine; no stall, no `Xid` or `NVRM` line. The instance has to be up first (`quiver lab up`): `exact-launch` doesn't do it.
+The plan was:
 
 At most 8 minutes, 3D without rays, nothing new switched on, on `aberrant-fresh` (3840x2160, HDR). Rehearsed with `EXACT=1 lab/rehearse`.
 `INSTANCE=aberrant-fresh MINUTES=8 OUT=build/lab/021 MOD=…; P=mods/resonant/lab/session`; a look before each menu key.
@@ -267,6 +272,22 @@ At most 8 minutes, 3D without rays, nothing new switched on, on `aberrant-fresh`
    refused (frame generation switched on for a moment), `hsbs`, `mono`. Then 3D is on again.
 4. Exit to Menu, a picture; `$P down`, the kernel log.
 Wrong at 2 or 3: it doesn't go out. Only the lab's Quiver hears the mod here; the person's desktop passing the window tag on is Quiver's part.
+
+## Half width per eye: the first look (waits for a go)
+
+3D without rays, no frame generation; about 12 minutes, on `aberrant-fresh` (3840x2160, HDR). `half` was rehearsed with `EXACT=1 lab/rehearse`.
+`$P pre`, `quiver lab up`, `$P exact-launch` with a build that has `src/half.cpp`; into the save, a look before each key.
+
+| Step | Look at | Wrong means |
+|---|---|---|
+| `$P half world` | the same picture in all three; HUD whole, in place, readable; `missed` 0; each half still its own eye | HUD cut off: the paint; gone or black: the squeeze |
+| `$P half menu`, with the pause menu open | the menu whole, its marker where the mouse is | |
+| `$P half cutscene`, in a conversation | bars as high as at full width, lens blur of the same shape | bars too large: the three reads |
+| bright lamps, near things out of focus | bloom and blur not stretched sideways | a pixel-sized blur: note which |
+| load a checkpoint; 3D off and on | no stall; one hitch per switch, how long (`late_ms`) | |
+| graphics memory before and after | back to where it was | the old size isn't freed |
+
+Speed comes later, with `$P perf`, under the GPU lock.
 
 ## What rays cost one eye (2026-12-29, run r15)
 
