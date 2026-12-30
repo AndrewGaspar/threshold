@@ -274,7 +274,7 @@ if [[ -n ${LONG:-} ]]; then
 fi
 if [[ -n ${NIGHT:-} ]]; then
   export FULL=1 QUICK=.03 BUILDS=$t/builds SAVES=$t/saves; P=$here/night; T=$t/.cache/aberrant-long; g_=$t/.cache/aberrant-guard; st=$inst/lab/steam
-  for m in mod-e735509 mod-8dc7e0a; do mkdir -p "$BUILDS/$m"; cp "$here"/../dist/* "$BUILDS/$m/"; echo "$m" >"$BUILDS/$m/dxgi.dll"; done
+  for m in mod-3026cf2 mod-8dc7e0a; do mkdir -p "$BUILDS/$m"; cp "$here"/../dist/* "$BUILDS/$m/"; echo "$m" >"$BUILDS/$m/dxgi.dll"; done
   mkdir -p "$SAVES"/user-1229-{sinkhole,hallway/remote}; echo user-1229-hallway | tee "$SAVES/user-1229-hallway/remote/slot" >"$SAVES/user-1229-hallway/remote/preferences"
   printf 'x slot-0 auto-6- x' >"$SAVES/user-1229-hallway/remote/preferences_savegame"; echo last >"$SAVES/user-1229-hallway/remote/slot-0_auto-6-header"; echo wanted >"$SAVES/user-1229-sinkhole/slot-0_auto-4-header"
   echo user-1229-sinkhole >"$SAVES/user-1229-sinkhole/slot"; touch -d 2026-12-01 "$SAVES/user-1229-sinkhole/slot"  # some slots only
@@ -287,7 +287,7 @@ if [[ -n ${NIGHT:-} ]]; then
   want 1 start new; [[ ! -f $t/game ]] && echo "ok: not while an instance is up" || { echo FAIL; rc=1; }
   touch "$t/down"; want 1 start new; is "$(cat "$st/remote/slot")" own "no build there: the saves are untouched"; want 0 put
   touch "$t/wall-deaf"; want 1 start new; [[ ! -f $t/game ]] && echo "ok: no launch with the wallpaper playing" || { echo FAIL; rc=1; }; rm "$t/wall-deaf"; wall playing "as it was"
-  begin mod-e735509 new user-1229-sinkhole; is "$(now mode) $(now ray_tracing) $(now half_width) $(now feedback) $(now culling) $(now ui_dump) $(now renderer)|" "sbs 1 0 2 1 0 |" "everything on, full width, the lab's switches there"
+  begin mod-3026cf2 new user-1229-sinkhole; is "$(now mode) $(now ray_tracing) $(now half_width) $(now feedback) $(now culling) $(now ui_dump) $(now renderer)|" "sbs 1 0 2 1 0 |" "everything on, full width, the lab's switches there"
   is "$(cat "$st/remote/preferences") $(date -r "$st/remote/slot" +%F)" "user-1229-hallway 2026-12-01" "slots on top of a whole save folder, with their times"
   is "$(cat "$st/remote/slot-0_auto-6-header") $(now max_fps)" "wanted 60" "Continue takes the save for it; the limit is there"
   wall paused "paused for the run"
@@ -296,14 +296,14 @@ if [[ -n ${NIGHT:-} ]]; then
   is "$(ls -d "$OUT"/basics-*/shots/*basics-fade-front*.jpg | wc -l) $(grep -c '"arm"' "$OUT"/sinkhole-*/arms.jsonl)" "2 4" "pictures and numbers fetched"
   is "$(now half_width) $(now ui_hidden) $(now ui_fade) $(now mode)" "0 front 60 sbs" "as it was after the parts"
   want 0 down; game_off; wall playing "back at the end"; is "$(now max_fps)" 60 "the limit is back after costs"; begin mod-8dc7e0a old user-1229-sinkhole; is "$(now half_width) $(cat "$st/remote/slot-0_auto-6-header")" "1 wanted" "half width from the start"; grep -q '"env.VKD3D_FRAME_RATE": "60"' "$t/edit" || { echo "FAIL: 0.3.0 has no limit"; rc=1; }; want 0 sinkhole; want 1 costs; want 0 down; game_off
-  begin mod-e735509 hall user-1229-hallway; want 0 hallway walk; is "$(now feedback) $(now separation) $(now swap_eyes) $(now renderer)|" "2 32.5 0 |" "as it was"; want 0 hallway-motion; is "$(now feedback)" 2 "and after moving"
+  begin mod-3026cf2 hall user-1229-hallway; want 0 hallway walk; is "$(now feedback) $(now separation) $(now swap_eyes) $(now renderer)|" "2 32.5 0 |" "as it was"; want 0 hallway-motion; is "$(now feedback)" 2 "and after moving"
   want 0 hallway-costs; want 0 specks 900 600; want 0 gaps; is "$(now culling) $(now convergence) $(now mode)" "1 4 sbs" "the test for what is hidden as it was"; want 0 forms off Return; want 0 gap; want 0 curtain
   touch "$t/alone"; want 1 gap; is "$(now mode)$(now ray_tracing)" off0 "a fault turns 3D and rays off"; want 1 curtain; rm "$t/alone"; want 0 down; game_off
   python3 -I "$here/culling.py" selftest || rc=1
   want 2 save nothing; want 0 save new; is "$(cat "$st/remote/slot") $(cat "$st/remote/slot-0_auto-6-header") $(cat "$st/remote.own/slot")" "user-1229-sinkhole wanted own" "a save for the long run, without a launch"; [[ ! -f $t/game ]] || { echo "FAIL: launched"; rc=1; }
   want 0 restore; is "$(cat "$st/remote/slot")" own "the instance's own saves are back"; want 0 put
-  cp "$BUILDS/mod-e735509/dxgi.dll" "$inst/install/"; NOCAP=1 want 1 start new; [[ -f $t/down ]] && echo "ok: down, the limit doesn't hold" || { echo "FAIL: goes on without the limit"; rc=1; }; game_off; wall playing "back after a launch that failed"
-  begin mod-e735509 new user-1229-sinkhole; (sleep 4; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel") & QUICK=1 want 1 sinkhole
+  cp "$BUILDS/mod-3026cf2/dxgi.dll" "$inst/install/"; NOCAP=1 want 1 start new; [[ -f $t/down ]] && echo "ok: down, the limit doesn't hold" || { echo "FAIL: goes on without the limit"; rc=1; }; game_off; wall playing "back after a launch that failed"
+  begin mod-3026cf2 new user-1229-sinkhole; (sleep 4; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel") & QUICK=1 want 1 sinkhole
   [[ -f $t/down && -s $g_/CARD-FAULT ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }; game_off; wall playing "back by the guard after the fault"; want 1 start new; [[ ! -f $t/game ]] && echo "ok: no second launch" || { echo FAIL; rc=1; }
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
   [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
