@@ -1,19 +1,20 @@
 # Ray tracing in 3D: what it would need
 
 Now: with ray tracing, path tracing or Ray Reconstruction on, the mod refuses 3D (the game's own picture, unpacked, and a log line). This note is
-the plan for lifting that. **Nothing here has run**; tags as in [feasibility.md](feasibility.md): [S] read from the exe, [G]
-judgement, [C] measured in Control by Threshold (`docs/stereo.md`), an older version of this engine.
+the plan for lifting that. **None of the code for two eyes has run**; what one eye costs is measured (section 6). Tags as in [feasibility.md](feasibility.md): [S] read from the exe, [G]
+judgement, [M] measured in this game, [C] measured in Control by Threshold (`docs/stereo.md`), an older version of this engine.
 
 **In short.** The method stays: the same two calls. Three things are missing, in this order: one shared build of the scene for the rays (this is what
 crashed the graphics card in Control), a second set of the ray tracing histories, and a second Ray Reconstruction history that is
-proven to be separate. Then the question is speed, which nobody has measured. Ray tracing without path tracing is within reach;
-path tracing at full quality for both eyes probably needs a very low render resolution, or sharing between the eyes, which is research.
+proven to be separate. Then speed. By one eye's measured time, path tracing for two eyes at 3840x2160 with DLSS Performance would give about 38 to 40
+pairs a second, and 60 to 64 if each eye is rendered at the half width it is shown at. **So half width per eye is the way to go**; the
+HUD doesn't fit there yet.
 
 ## Order of work
 
 | Step | What | Done when |
 |---|---|---|
-| 1 | **Measure one eye** in 2D: ray traced reflections, all ray tracing, path tracing with Ray Reconstruction; per pass if it can be had; memory. Needs no code | a table of frame times under the GPU lock |
+| 1 | (path tracing done, section 6; ray tracing without it still to do) **Measure one eye** in 2D: ray traced reflections, all ray tracing, path tracing with Ray Reconstruction; per pass if it can be had; memory. Needs no code | a table of frame times under the GPU lock |
 | 2 | **One scene build per update**: the second call uses the first's acceleration structures | ray traced reflections only: ten minutes and several level loads without an Xid |
 | 3 | **Histories per eye**: the list below | stills and motion: no ghost in one eye; `session glint` says VIEW |
 | 4 | **NRD** a second time | the same with NRD chosen |
@@ -94,9 +95,52 @@ the second history really is one.
 
 ## 6 and 7. Path tracing and the price
 
-Two calls trace twice. Rays, reuse and denoising are the bulk and are all per eye; only the scene build is saved. So expect a little under twice the
-2D time [G], from a mode that already leans on frame generation, which 3D can't use yet (feasibility.md section 15). **3D with path tracing
-will feel slow until frame generation works per eye**, so that may well come first.
+**One eye, measured [M]** (2026-12-29, rayblaster, RTX 5090, output 3840x2160 HDR, 3D off, path tracing 3 with Ray Reconstruction, one corridor,
+camera still, `lab/rays.py`, GPU lock, three rounds of 8 s; memory is the whole card's, desktop included):
+
+| DLSS mode | Rendered at | fps | ms | p99 ms | GB |
+|---|---|---|---|---|---|
+| Quality | 2560x1440 | 51.6 | 19.40 | 22.33 | 12.7 |
+| Balanced | 2227x1253 | 61.7 | 16.20 | 18.67 | 12.8 |
+| Performance | 1920x1080 | 74.9 | 13.35 | 15.29 | 12.1 |
+| Ultra Performance | 1280x720 | 108.6 | 9.21 | 10.90 | 11.6 |
+| Quality, output 1920x2160 | 1280x1440 | 86.1 | 11.62 | 13.94 | 12.8 |
+| Performance, output 1920x2160 | 960x1080 | 119.1 | 8.39 | 9.97 | 12.7 |
+| Ultra Performance, output 1920x2160 | 640x720 | 159.5 | 6.27 | 7.94 | 11.6 |
+| Performance, no ray tracing | 1920x1080 | 134.0 | 7.46 | 8.93 | 12.4 |
+
+At full output that is 5.8 ms plus 3.7 ms per million rendered pixels.
+
+**Frame generation, one eye, full output [M]** (the same launch, from the frame counts in the mod's log over about 12 s each; three rounds of 2x, two of the others,
+because the person started a game and the run gave way):
+
+| | Rendered | Presented | More per rendered frame | GB |
+|---|---|---|---|---|
+| Performance 2x | 61.9 | 124 | 2.8 ms | 14.0 |
+| Performance 3x | 56.7 | 170 | 4.3 ms | 13.7 |
+| Performance 4x | 53.8 | 215 | 5.2 ms | 14.7 |
+| Quality 4x | 40.6 | 162 | 5.3 ms | 15.6 |
+
+**Two eyes, estimated, not measured [G].** Pairs per second: rendered / shown. The low end takes 1.98 times one eye's time (what 3D costs without ray
+tracing, measured), the high end 1.85 (a guess at what one shared scene build saves). Frame generation is counted once per eye, and at half width at half the
+time (assumed: it goes by output pixels).
+
+| | No frame generation | 2x | 3x | 4x |
+|---|---|---|---|---|
+| Quality | 26-28 | 23-24 / 45-48 | 21-22 / 64-67 | 20-22 / 82-86 |
+| Balanced | 31-33 | 27-28 / 53-56 | 25-26 / 74-78 | 24-25 / 94-99 |
+| Performance | 38-40 | 31-33 / 62-66 | 29-30 / 86-90 | 27-28 / 108-114 |
+| Ultra Performance | 55-59 | 42-44 / 84-88 | 37-39 / 112-117 | 35-36 / 139-145 |
+| Quality, half width | 43-47 | 39-41 / 77-82 | 37-39 / 110-116 | 35-37 / 142-150 |
+| **Performance, half width** | **60-64** | **52-55 / 103-109** | 48-50 / 143-151 | 46-48 / 183-193 |
+| Ultra Performance, half width | 81-86 | 66-69 / 131-139 | 60-63 / 179-189 | 57-59 / 227-238 |
+
+Controls follow the first number, not the second: frame generation adds smoothness and takes a little response. A fight or a wide view will cost more than this
+corridor; how much isn't known.
+
+**Half width per eye** costs little to look at, because the display shows each eye 1920 columns wide anyway; what is lost is the smoothing from squeezing
+3840 columns into 1920. The 3D view came out right at 1920x2160 (seen in 2D), but the HUD is laid out for that narrow shape and
+partly off the screen. That has to be solved first; how the HUD picks its layout hasn't been read yet.
 
 If the reference (6) is too slow, in order of risk:
 
@@ -111,5 +155,5 @@ dropping the idea in Assassin's Creed, cheap ray tracing without reservoirs, doe
 
 ## Unknown
 
-Every frame time and memory figure; where the light grids are centred; whether a
+What two eyes really cost, in time and memory; ray tracing without path tracing; path tracing outside one corridor; how the HUD picks its layout; where the light grids are centred; whether a
 second Ray Reconstruction viewport behaves; whether the headset or display can hide the noise at low resolution.

@@ -257,6 +257,13 @@ GE-Proton11-19-hypxr-r2, `/dev/ntsync` open in the game's process both times, ga
 
 Not shown by this: HDR under Hyprland and Wayland, where the game has hung the card (README), long play, frame rates.
 
+## What rays cost one eye (2026-12-29, run r15)
+
+`lab/rays.py`, 3D off, results in [raytracing.md](raytracing.md) section 6. One launch, every setting changed live and accepted, no card fault. The guard
+ended it at 16:56:53, when the person started a game: the instance was down 5 s after that start. Missing: the third
+round of 4x (Performance and Quality), and the whole third group (reflections only, all ray tracing without path tracing, path tracing 1 and 2, no ray tracing at Quality). `quiver lab
+bench` writes no `bench.json` when it is cut short; the frame counts are in `aberrant.log` ("rendered", "presented").
+
 ## Rays for both eyes: the first launch (waits for a word of its own)
 
 **This step hung the card in Control.** Only when the person isn't at the machine and has agreed to the risk; a hang can need a reboot. Prepared:
