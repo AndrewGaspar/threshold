@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-// The game's DLSS frame generation in 3D (stereo.frame_gen, off by default): one DLSS-G per eye, through the Streamline the
+// The game's DLSS frame generation in 3D (stereo.frame_gen, on in the shipped aberrant.ini): one DLSS-G per eye, through the Streamline the
 // game already uses. Each eye is a Streamline viewport (1 left, 2 right, the ones the pair uses for DLSS) that owns half of the
 // back buffer. Streamline goes on doing the rest: generating, pacing, multi frame and dynamic mode. feasibility.md section 15.
 // Per update: each eye's render tags its own pictures and its half, and the options at the present go to both viewports. An

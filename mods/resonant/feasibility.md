@@ -485,7 +485,7 @@ vectors, the picture without HUD and the distortion for it, each as a whole (`0x
 present (`0x1d9d5f0`). A back buffer with two halves doesn't match them, and the second render overwrites the first one's pictures: they are one
 set of copies (`0x5cd4a38/40/48/50/58`). FSR's (`0x2fdcdd0` prepare, `0x2fdcb90` configure) takes one set as well.
 
-**One per eye: `stereo.frame_gen = 1`** (`src/fg.cpp`; off by default, and not in the shipped `aberrant.ini`, so that the options page doesn't offer it; DLSS's only; half side-by-side only; stand-in case `fg`; **run in the game on 2026-12-30 without rays: both eyes at 2x to 6x and in dynamic mode**, LAB.md).
+**One per eye: `stereo.frame_gen = 1`** (`src/fg.cpp`; since 0.4.0 on in the shipped `aberrant.ini` and on the options page, since 0.4.1 live; off when the file doesn't name it; DLSS's only; half side-by-side only; stand-in case `fg`; **run in the game on 2026-12-30 without rays: both eyes at 2x to 6x and in dynamic mode**, LAB.md).
 Streamline's DLSS-G takes several viewports that write into one back buffer: NVIDIA's guide 2.12.0 section 5.3, and the shipped `sl.dlss_g.dll` 2.12.130
 keeps data per viewport and evaluates all at the present. Its text "supports just one viewport" belongs to creating a second swapchain.
 - The pair already gives each render its own viewport, 1 and 2, for DLSS, so the game's constants and tags go to the eye's own.

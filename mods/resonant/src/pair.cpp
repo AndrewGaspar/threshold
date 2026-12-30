@@ -224,8 +224,9 @@ std::string refusal(const Frame& f, bool* refused) {
   // One instance for the whole engine (raytracing.md section 4).
   if (global<uint8_t>(kNrd) && rt) return "ray tracing uses the NRD denoiser: 3D doesn't work with that. Turn on Ray Reconstruction in the game's display settings";
   if (g_frame_gen)
-    return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings" +
-           (g_fg_reason.empty() ? "" : " (" + g_fg_reason + ")");
+    return g_fg_reason.empty() ? "frame generation is on in the game's display settings: for 3D, turn on \"Frame generation in 3D\" in the mod's options "
+                                 "(frame_gen = 1 in aberrant.ini), or turn it off there"
+                               : "frame generation is on in the game's display settings, and 3D can't go with it: " + g_fg_reason;
   *refused = false;
   if (!f.options[kOptWorld] || g_now.stage == '0' || !g_world_seen) return "-";
   if (!global<void*>(kFrameBuffer)) return "this update has no per-frame constants";

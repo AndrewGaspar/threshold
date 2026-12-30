@@ -1626,6 +1626,19 @@ int main(int argc, char** argv) {
     }
     CHECK(!sl_apart);
     sl_refuses = 0;
+    // The switch itself, live: off, the game's own frame generation in its own picture; on, both eyes at once.
+    for (uint32_t n : {1u, 3u, 6u}) {
+      const uint32_t mode = n == 6 ? 3 : 1, frames = n == 6 ? 5 : n;
+      set_fg(n, 0), frame(w), frame(w);
+      CHECK(eyes(mode, frames));
+      ini("mode = sbs\nframe_gen = 0\n");
+      frame(w), frame(w);
+      CHECK(screen.size() == 1 && sl[1].mode == mode && part(sl[1], 0, 0, 0, 0) && sl[2].mode == 0 && sl[2].flags == 0);
+      ini("mode = sbs\nframe_gen = 1\n");
+      frame(w), frame(w);
+      CHECK(eyes(mode, frames));
+    }
+    CHECK(!sl_apart && !sl_alone);
     if (getenv("SHOW")) puts(read_log().c_str());
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;

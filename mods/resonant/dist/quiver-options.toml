@@ -47,7 +47,7 @@ type = "bool"
 label = "Frame generation in 3D"
 help = "The game's own DLSS Frame Generation works in 3D once you turn it on in the game's display settings, with a fixed factor or dynamic; FSR's and full side-by-side don't (only tried on an RTX 5090). When this option is off, there is no 3D while frame generation is on in the game."
 default = true
-apply = "restart"
+apply = "live"
 
 [option."stereo.half_width"]
 type = "bool"

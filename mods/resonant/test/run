@@ -33,6 +33,8 @@ rc=0
 diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-z_.]*"' | tr -d '"' | sort) \
   <(awk -F'"' '/^\[option\./{o=$2} /^apply = "live"/{print o}' "$here/../dist/quiver-options.toml" | sort) &&
   echo "live options: as in the options page" || rc=1
+# One version, dist/quiver-mod.toml's: in the DLL (log and SDK), and in the README.
+"$here/../scripts/freeze" check "$dll" "$here/../dist/quiver-mod.toml" "$here/../README.md" || rc=1
 # Nothing that hasn't run in the game is offered: these keys stay out of what we ship.
 if grep -nE '^(rays3d|renderer|max_fps|rows|culling)' "$here"/../dist/*; then rc=1; else echo "untested switches: not in the package"; fi
 for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays rays-start half culling fg-pt markers}; do

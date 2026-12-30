@@ -1,6 +1,6 @@
 # Aberrant: stereoscopic 3D for CONTROL Resonant
 
-Test version 0.4.0, for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
+Test version 0.4.1, for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
 
 ## Before the first start
 
@@ -89,7 +89,7 @@ On at least one Linux desktop (Hyprland, NVIDIA) the game has hung the graphics 
 |---|---|---|
 | 3D mode | Off | Side by side = 3D |
 | Ray tracing in both eyes | Off | Off: no 3D while ray tracing, path tracing or Ray Reconstruction is on in the game. It doesn't change the game's settings |
-| Frame generation in 3D | On | Lets the game's DLSS Frame Generation work in 3D; it doesn't turn it on. Off: no 3D while frame generation is on in the game. Read at launch |
+| Frame generation in 3D | On | Lets the game's DLSS Frame Generation work in 3D; it doesn't turn it on. Off: no 3D while frame generation is on in the game |
 | Half width per eye | Off | Each eye is drawn at the width the display shows of it: about 1.4 times the frame rate in one test, a little less fine. Nothing changes with full side-by-side |
 | Output | Half side-by-side | Full is twice as wide, untested and not for X11; read at launch |
 | Eye separation | 32.5 mm | Per eye. Less = flatter and easier on the eyes |
@@ -114,7 +114,7 @@ The Development page is for testing; leave it as it is.
 - Markers held at the edge of the screen, because their place is out of view, stay at the screen's depth.
 - Markers at their place, the reticle at its target, and the fix for a second, wider copy of an effect with *Half width per eye* are new in 0.3.1.
 - New in 0.3.2: the icon beside a prompt sits with its words, the endless hallway has depth, and small black specks on figures in the left eye are gone (checked in one place).
-- New in 0.4.0: DLSS Frame Generation in 3D. Everything else is as in 0.3.2; the first line of `aberrant.log` still says 0.3.2.
+- New in 0.4.0: DLSS Frame Generation in 3D.
 - Conversations, videos in the world and long fights in 3D haven't been checked, least of all with path tracing.
 - Saves are the game's own; the mod doesn't touch them.
 
