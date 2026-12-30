@@ -585,6 +585,29 @@ after it: `$P save new`, then `EXTRA='debug.culling=1 debug.renderer= debug.ui_d
 
 Not in it: travel doors, trails and the Hiss with `feedback` 1 and 2, unless one is at hand; the price of `culling` 1 (nothing measurable expected) and 3.
 
+## Coverage of 0.4.1 in the game (30 December, 09:32:52 to 10:03, one launch of `lab/longrun`)
+
+Instance `aberrant` on rayblaster, the frozen package (dxgi.dll c32ef8425762), 3840x2160 HDR (virtual display), path tracing with ray reconstruction, DLSS Performance, at most 60 pairs a second, two saves. Live: pictures looked at (about one a second, stills, not every shown picture), `offsets.py` (texels of 3840, negative is behind the screen), `ui_dump`, the mod's log. No Xid or NVRM line. Full width and no generated pictures where nothing else is said.
+
+| What | Result |
+| --- | --- |
+| Health bars | Of the player's own called-in allies, **no enemy's**: no save was near enough to one. Bar -18 to -20, ally under it -20.0 to -20.2, the far wall -32; the dump says marker, 9.77 m. Two at once, in dynamic with the camera turning: -18 to -20 on -20.2 to -20.6, and -16 to -18 on -16.8 to -18.3, so each at its own depth. |
+| Bar of an ally partly behind a ledge, `front` | -12.5 with the ledge at -13.4 and the ally at -18.7, the same in four pictures while it moves: the depth of what covers it, as meant. |
+| Marker behind the player's figure | `front` solid at the figure's depth (+10.3); `fade` faint at its own; `fade_front` faint at the figure's (+10.5). |
+| Marker behind a wall | One of the "eye" markers: the game takes it away itself once a wall covers it. The modes with a wall in front: not seen. |
+| Jump point | The ring stands at its ledge: -32.2 to -34.5, the ledge's edge -33.7 to -35.9, whole in both eyes. Out of reach, so not the state in reach and no jump. |
+| The Gap, half width off and on, `feedback` 2 and 0, still and turning | Whole and the same in both eyes in all four. With 2 faint echoes of the bright windows in the haze, with 0 none. Dark strips in the red haze are shadows of the box's posts, not a split of the picture. |
+| Hiss flames on the red box in the Gap | **Open:** where they flicker they differ in shape and strength between the eyes, mostly stronger in the right one, with `feedback` 2 and 0 alike. Not looked into: the game's own per-view noise, or ours. |
+| Dodge in the Gap at half width, `feedback` 2 and 0 | Whole, no difference seen. Not a dodge in a fight. |
+| Panel over the scene (a tutorial box, not the dialog panel) | Even over its whole width at full width, at half width and in dynamic: no split in the middle. |
+| Cutscene into and out of the Gap; the way in also in dynamic at half width | Whole in both eyes. |
+| Dynamic at half width | 38 to 41 pairs, 226 to 245 pictures a second (not a timing run: no GPU lock), no tag errors. The first switch to it while the game ran: one pause of 1.2 s. |
+| Graphics memory | 14 to 17 GB in the world; 23.9 GB for a few seconds when another save was loaded from the title. |
+
+Not covered: enemies' health bars and a fight, a jump, a travel door, the dialog panel itself.
+
+Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G **held** for about two seconds.
+
 ## The last launches of 2026-12-30: long run, start with frame generation on, half width at the case
 
 rayblaster, 3840x2160 HDR, path tracing with Ray Reconstruction, DLSS Performance, 60 pairs a second at most, the save of the sinkhole room. No Xid, no NVRM line in any of them. Pictures looked at one by one.

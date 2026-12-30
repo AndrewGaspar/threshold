@@ -619,7 +619,7 @@ The scene's depth is the close-up limit's (72 rows, every fourth texel), copied 
 
 **Checked** [M]: the projection and the page's transform agree (a waypoint on its object: -24.7 against -23.8 texels of 3840; the reticle on a wall: -25.8 against -25.5). Painting the page twice at 3840x2160: 0.4 ms of 19.6.
 A prompt behind the player's own arm goes to the arm's depth and back again when the arm is gone (0.3.2).
-**Not seen yet:** health bars, jump points, a marker behind a wall, a dialog panel. **The outlines hold** [M, r23]: key and icon of a prompt at -10.36 and -10.37 texels. A part could stay on the screen for a moment after the camera stopped (seen once); fixed in 0.4.1, on the stand-in only.
+**Seen with 0.4.1** [M, r28; LAB.md, "Coverage of 0.4.1"]: health bars of the player's own allies, two at once, at their owners' depth, also in dynamic; a jump point at its ledge; the three `ui_hidden` modes behind the figure, `front` behind a ledge. The game takes some markers away itself behind a wall. **Not seen yet:** an enemy's health bar, a dialog panel. **The outlines hold** [M, r23]: key and icon of a prompt at -10.36 and -10.37 texels. A part could stay on the screen for a moment after the camera stopped (seen once); fixed in 0.4.1: 28 pictures in the game without it.
 
 ## 18. The infinite hallway: pictures an effect graph feeds back to itself
 
