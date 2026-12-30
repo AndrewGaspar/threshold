@@ -120,10 +120,11 @@ std::atomic<float> g_aim_x{0.5f}, g_aim_y{0.5f};  // where the page puts the ret
 
 Depths g_depths;
 Stills g_stills;
+Markers g_marked;
 uint64_t g_paint = 0;  // one per paint of a view for both eyes
 
 struct Stats {
-  std::atomic<uint32_t> paints{0}, calls{0}, exact{0}, near_{0}, still{0}, reticle{0}, hidden{0}, segments{0}, loose{0}, samples{0}, paths{0}, other{0}, resolves{0};
+  std::atomic<uint32_t> paints{0}, calls{0}, exact{0}, near_{0}, still{0}, reticle{0}, hidden{0}, segments{0}, loose{0}, samples{0}, paths{0}, other{0}, resolves{0}, chance{0}, twice{0};
 } g_stats;
 std::atomic<const char*> g_stopped{nullptr};
 std::atomic<double> g_aim_m{0};
@@ -323,9 +324,10 @@ struct Plan {
   std::vector<Patch> patches;  // in the order of the commands
   std::vector<int> targets;
   bool changes = false;
+  bool fresh = false, waiting = false;  // a place got its marker in this paint; something near a place without one stayed on the screen
 };
 
-Change decide(const Piece& piece, const std::vector<Anchor>& anchors, int* last, bool playing, const char** what, int* which) {
+Change decide(const Piece& piece, const std::vector<Anchor>& anchors, int* last, bool playing, Plan* plan, const char** what, int* which) {
   Change c;
   *what = "flat", *which = -1;
   const double cx = (piece.x0 + piece.x1) / 2, cy = (piece.y0 + piece.y1) / 2;
@@ -334,7 +336,16 @@ Change decide(const Piece& piece, const std::vector<Anchor>& anchors, int* last,
   const bool reticle = playing && piece.x1 - piece.x0 < 0.03 && piece.y1 - piece.y0 < 0.054 && (beside(g_aim_x, g_aim_y) || beside(0.5, 0.5));
   if (g_markers) {
     bool exact = false;
-    const int i = match(piece, anchors, *last, &exact);
+    int i = match(piece, anchors, *last, &exact, [&](const Anchor& a) {
+      const bool marked = g_marked.marked(a);
+      plan->waiting |= !marked;
+      return marked;
+    });
+    if (exact) {
+      bool fresh;
+      if (!g_marked.on(anchors[size_t(i)], playing, &fresh)) i = -1, exact = false, g_stats.chance++, *what = "by chance";
+      plan->fresh |= fresh;
+    }
     if (reticle && !exact) {
       // a marker near the middle doesn't take it along
     } else if (i >= 0 && !exact && g_stills.still(piece, newest(anchors, size_t(i)), g_pair)) {
@@ -499,7 +510,7 @@ bool look_through(void* self, const Commands* buffers, uint32_t n, Plan* plan) {
             }
             const char* what;
             int which;
-            const Change c = decide(piece, anchors, &last, playing, &what, &which);
+            const Change c = decide(piece, anchors, &last, playing, plan, &what, &which);
             if (dump && (c.moved || (piece.x1 - piece.x0 < 0.3 && piece.y1 - piece.y0 < 0.3)))
               TH_LOG("ui: call %u draw %u.%u row %u look %u: %.4f %.4f to %.4f %.4f, origin %.4f %.4f: %s %d, %.2f m, alpha %.2f", g_stats.calls.load(), b, i, part.row,
                      part.looks[0], piece.x0, piece.y0, piece.x1, piece.y1, piece.ox, piece.oy, what, which, c.q > 0 ? 1 / c.q : 0.0, c.alpha);
@@ -642,6 +653,10 @@ void hk_execute(void* self, const Commands* buffers, uint32_t n, const Constants
       g_constants[writes[i].id].assign(static_cast<const uint8_t*>(writes[i].data), static_cast<const uint8_t*>(writes[i].data) + writes[i].bytes);
   Plan plan;
   bool both = g_view && g_active && !g_stopped && n && look_through(self, buffers, n, &plan);
+  if (both && plan.fresh && plan.waiting) {  // a prompt's icon comes before its words, which are the marker
+    plan = {}, g_stats.twice++;
+    both = look_through(self, buffers, n, &plan);
+  }
   if (both)
     for (int id : plan.targets) {
       void *t = nullptr, *d = nullptr;
@@ -747,7 +762,7 @@ void markers_pair_begin(const stereo_common::Options& o, const uint8_t* view, bo
   cut |= moved > 2 || along < std::cos(8 * 3.14159265 / 180) || std::abs(m00 - old_m00) > 0.1 * m00 || now - before > kForgetS;
   g_depths.rules = {Hidden(g_hidden.load()), g_strength, g_nearest};
   g_depths.eyes = {m00 > 0.05 && m00 < 50 ? m00 : 0, o.convergence_m, stereo_common::eye_offset_m(o, -1), stereo_common::eye_offset_m(o, 1)};
-  g_depths.begin(pair, now, now - before, cut);
+  g_depths.begin(pair, now, now - before, cut), g_marked.begin(now);
   memcpy(old, m, sizeof old), old_m00 = m00, before = now;
 }
 void markers_pair_end() { g_active = false; }
@@ -761,15 +776,15 @@ Texture* markers_picture(Texture* own) {
 }
 
 std::string markers_json() {
-  char b[700];
+  char b[800];
   const Stats& s = g_stats;
   const char* why = g_stopped;
   snprintf(b, sizeof b,
            "{\"installed\":%s,\"markers\":%s,\"reticle\":%s,\"stopped\":\"%s\",\"projected\":%llu,\"paints\":%u,\"calls\":%u,\"on_a_place\":%u,\"near_one\":%u,"
-           "\"still\":%u,\"hidden\":%u,\"reticles\":%u,\"reticle_m\":%.2f,\"cut_in_two\":%u,\"paths\":%u,\"other_draws\":%u,\"targets\":%zu,\"pictures\":%zu}",
+           "\"still\":%u,\"hidden\":%u,\"reticles\":%u,\"reticle_m\":%.2f,\"cut_in_two\":%u,\"paths\":%u,\"other_draws\":%u,\"by_chance\":%u,\"targets\":%zu,\"pictures\":%zu}",
            g_installed ? "true" : "false", g_markers ? "true" : "false", g_reticle ? "true" : "false", why ? why : "", (unsigned long long)g_projected.load(),
            s.paints.load(), s.calls.load(), s.exact.load(), s.near_.load(), s.still.load(), s.hidden.load(), s.reticle.load(), g_aim_m.load(), s.segments.load(),
-           s.paths.load(), s.other.load(), g_depths.count(), g_twins.size());
+           s.paths.load(), s.other.load(), s.chance.load(), g_depths.count(), g_twins.size());
   return b;
 }
 void markers_trace(std::vector<std::string>& kv) {

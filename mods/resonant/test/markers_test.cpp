@@ -101,14 +101,32 @@ int main() {
   // Which piece belongs to which place.
   std::vector<Anchor> all{{{0, 0, 10}, 0.40f, 0.40f, 10, 5}, {{4, 0, 20}, 0.42f, 0.41f, 20, 5}};
   bool exact;
-  CHECK(match(around(0.40, 0.40, 0.02, 0.03), all, -1, &exact) == 0 && exact);
-  CHECK(match(around(0.42, 0.41, 0.05, 0.01), all, 0, &exact) == 1 && exact);
-  CHECK(match(around(0.412, 0.42, 0.01, 0.01), all, 0, &exact) == 0 && !exact);  // between two: with what was drawn before it
-  CHECK(match(around(0.415, 0.42, 0.01, 0.01), all, -1, &exact) == 1 && !exact);
-  CHECK(match(around(0.60, 0.40, 0.02, 0.03), all, 0, &exact) == -1);
-  CHECK(match(around(0.40, 0.40, 1, 1), all, -1, &exact) == -1);                 // the whole screen
+  auto any = [](const Anchor&) { return true; };
+  CHECK(match(around(0.40, 0.40, 0.02, 0.03), all, -1, &exact, any) == 0 && exact);
+  CHECK(match(around(0.42, 0.41, 0.05, 0.01), all, 0, &exact, any) == 1 && exact);
+  CHECK(match(around(0.412, 0.42, 0.01, 0.01), all, 0, &exact, any) == 0 && !exact);  // between two: with what was drawn before it
+  CHECK(match(around(0.415, 0.42, 0.01, 0.01), all, -1, &exact, any) == 1 && !exact);
+  CHECK(match(around(0.60, 0.40, 0.02, 0.03), all, 0, &exact, any) == -1);
+  CHECK(match(around(0.40, 0.40, 1, 1), all, -1, &exact, any) == -1);                 // the whole screen
   all.push_back({{0, 0, 9}, 0.45f, 0.40f, 9, 6}), all.push_back({{0, 0.1f, 10}, 0.41f, 0.40f, 9.8f, 6});
   CHECK(newest(all, 0).pair == 6 && newest(all, 0).z == 9.8f && newest(all, 1).z == 20);
+  // A place with nothing of the page on it has no parts; one near it that has a marker gets them.
+  CHECK(match(around(0.412, 0.42, 0.01, 0.01), all, -1, &exact, [](const Anchor&) { return false; }) == -1 && !exact);
+  CHECK(match(around(0.415, 0.42, 0.01, 0.01), all, -1, &exact, [](const Anchor& o) { return o.z == 10; }) == 0 && !exact);
+  // Which places have one: at once while the player plays; else only what goes along with its place, or was one just before.
+  Markers k;
+  bool fresh;
+  Anchor h{{5, 0, 9}, 0.3f, 0.3f, 9, 1};
+  k.begin(1), CHECK(!k.marked(h) && k.on(h, true, &fresh) && fresh && k.marked(h) && k.on(h, true, &fresh) && !fresh);
+  k.begin(1.09), CHECK(k.marked(h));
+  k.begin(1.3), CHECK(!k.marked(h) && k.on(h, false, &fresh) && k.marked(h));  // the player stops playing: a scene begins
+  k.begin(1.7), CHECK(!k.marked(h) && !k.on(h, false, &fresh) && !fresh && !k.marked(h));  // a page of its own came between
+  bool taken = false;
+  for (int i = 0; i < 200; i++) k.begin(1.7 + i * kDt), taken |= k.on(h, false, &fresh);
+  CHECK(!taken);
+  k.begin(5.1), h.x += 0.003f, CHECK(k.on(h, false, &fresh) && fresh);
+  h.world[0] += 0.3f, k.begin(5.15), CHECK(k.marked(h));  // the enemy walks
+  h.world[0] += 3, CHECK(!k.marked(h));
   // A box that stays while the anchor moves past.
   Stills s;
   Anchor m = all[0];
@@ -130,7 +148,7 @@ int main() {
     std::erase_if(late, [&](const Anchor& o) { return o.pair + 4 < now; });
     late.push_back({{1, 2, 3}, 0.512f, 0.4f, 7, now});
     const Piece key = around(0.48, 0.4, 0.016, 0.028);
-    const int i = match(key, late, -1, &exact);
+    const int i = match(key, late, -1, &exact, any);
     CHECK(i >= 0 && !exact && !s.still(key, newest(late, size_t(i)), now));
   }
   // A rectangle that cuts goes along with what is under it.

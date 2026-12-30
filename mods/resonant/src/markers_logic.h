@@ -25,7 +25,7 @@ struct Rules {
   double nearest = 2;     // metres: nearer surfaces are the player's own back; the reticle isn't put nearer either
 };
 
-constexpr double kWaitS = 0.12, kEaseS = 0.12, kFadeS = 0.08, kForgetS = 0.35;
+constexpr double kWaitS = 0.12, kEaseS = 0.12, kFadeS = 0.08, kForgetS = 0.35, kPartS = 0.1;
 constexpr double kNearest = 1;  // metres: no marker is put nearer
 
 // One depth over time: nearer at once, farther after a wait and then slowly, so that an edge passing by doesn't make it jump.
@@ -167,8 +167,10 @@ struct Piece {
 };
 
 // Which anchor a piece belongs to; -1: none, it stays on the screen. `last`: the one the piece drawn before it had, or -1.
-// The page puts an element's origin or its middle on the anchor; its parts (bar, number, icon) lie around that.
-inline int match(const Piece& p, const std::vector<Anchor>& anchors, int last, bool* exact) {
+// The page puts an element's origin or its middle on the anchor; its parts (bar, number, icon) lie around that. `marked(anchor)`: the page has a marker
+// there. Without one nothing near it is a part: the game projects places all the time, also those it shows nothing for, and behind a menu.
+template <typename Marked>
+int match(const Piece& p, const std::vector<Anchor>& anchors, int last, bool* exact, Marked marked) {
   *exact = false;
   const double w = p.x1 - p.x0, h = p.y1 - p.y0, cx = (p.x0 + p.x1) / 2, cy = (p.y0 + p.y1) / 2;
   if (w > 0.22 || h > 0.2 || w < 0 || h < 0) return -1;
@@ -188,7 +190,7 @@ inline int match(const Piece& p, const std::vector<Anchor>& anchors, int last, b
   if (last >= 0 && distance(anchors[size_t(last)], cx, cy) < kReach) return last;
   d = kReach;
   for (size_t i = 0; i < anchors.size(); i++)
-    if (const double e = distance(anchors[i], cx, cy); e < d) d = e, best = int(i);
+    if (const double e = distance(anchors[i], cx, cy); e < d && marked(anchors[i])) d = e, best = int(i);
   return best;
 }
 
@@ -215,6 +217,52 @@ inline const Anchor& newest(const std::vector<Anchor>& anchors, size_t i) {
   }
   return *best;
 }
+
+// The places the page has a marker on: an element whose origin or middle lies right there. While the player plays, that is enough. Otherwise (a menu, perhaps a
+// scene) one of a page's hundreds of elements may lie on one of dozens of places by chance: then the element must have gone along when the place moved on the
+// screen, or been a marker just before.
+class Markers {
+ public:
+  void begin(double now) {
+    now_ = now;
+    std::erase_if(places_, [&](const Place& p) { return now - p.seen > kForgetS; });
+  }
+  // An element lies right on `a`. True: it is its marker. `fresh`: the place had none until now.
+  bool on(const Anchor& a, bool playing, bool* fresh) {
+    Place* p = find(a);
+    if (!p) p = &places_.emplace_back(Place{{}, a.x, a.y, now_, false});
+    const bool was = p->marked;
+    std::copy(a.world, a.world + 3, p->world), p->seen = now_;
+    p->marked |= playing || std::hypot(a.x - p->x, a.y - p->y) > 0.002;
+    *fresh = p->marked && !was;
+    return p->marked;
+  }
+  // Now or a few pictures ago: when the page is later than we keep places, the marker itself is only near its own.
+  bool marked(const Anchor& a) const {
+    const Place* p = const_cast<Markers*>(this)->find(a);
+    return p && p->marked && now_ - p->seen <= kPartS;
+  }
+
+ private:
+  struct Place {
+    float world[3];
+    float x, y;  // on the screen when it was first seen
+    double seen;
+    bool marked;
+  };
+  Place* find(const Anchor& a) {
+    Place* best = nullptr;
+    double d = 0.25;
+    for (Place& p : places_) {
+      double e = 0;
+      for (int k = 0; k < 3; k++) e += double(a.world[k] - p.world[k]) * (a.world[k] - p.world[k]);
+      if (e < d) d = e, best = &p;
+    }
+    return best;
+  }
+  double now_ = 0;
+  std::vector<Place> places_;
+};
 
 // Pieces that lie near an anchor by chance: they stay where they are while the anchor moves on, for longer than the page may be late. `a` is the
 // place as seen last (`newest`): the nearest of its older ones changes by itself when the camera stops, with the piece already at rest.

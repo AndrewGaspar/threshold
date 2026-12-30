@@ -1828,6 +1828,7 @@ int main(int argc, char** argv) {
     struct Place { float p[3]; double x, y, z; } a{{101, 3, -290}, 0, 0, 0}, b{{98, 2.5f, -270}, 0, 0, 0};
     Opt w = make_options(true, true);
     bool aiming = true;
+    std::vector<UiElement> menu;  // a page of its own instead of the HUD, while the game goes on projecting its places
     // One update: the game projects its places, writes the page, which is painted in the frame.
     auto update = [&](bool rich) {
       for (Place* p : {&a, &b}) {
@@ -1858,6 +1859,7 @@ int main(int argc, char** argv) {
         ui_page.push_back({16, b.x - 0.01, b.y - 0.016, 0.018, 0.03, -1, false, 5, false, 2});
         ui_page.push_back({17, 0.9, 0.4, 0.07, 0.13, -1, false, 6, false, 1});
       }
+      if (!menu.empty()) ui_page = menu;
       ui_page_step();
       frame(w);
     };
@@ -1906,6 +1908,26 @@ int main(int argc, char** argv) {
       a.p[0] += 0.3f, calls.clear(), update(true);
       for (size_t c : {0, 1}) CHECK(ui_pictures[calls[c].ui_shown].size() == ui_page.size());
     }
+    // A menu over the paused game: a title near a place, one right on it by chance, with a line beside it. Nothing there has a depth; after it, all has again.
+    menu = {{1, 0.5, 0.5, 1, 1, 0}, {20, a.x + 0.01, a.y + 0.01, 0.08, 0.03}, {21, b.x, b.y, 0.05, 0.02}, {22, b.x + 0.02, b.y + 0.03, 0.05, 0.02}};
+    Sleep(120), calls.clear(), update(true);
+    CHECK(flat(0, 20));  // a tenth of a second after the marker was there last
+    aiming = false, Sleep(500), calls.clear();
+    for (int i = 0; i < 4; i++) update(true);
+    for (size_t c : {0, 2, 4, 6}) CHECK(flat(c, 20) && flat(c, 21) && flat(c, 22) && flat(c, 1));
+    // Not playing, and the page's marker is new: it has its depth once the camera moves (a conversation's).
+    menu.clear(), Sleep(400), calls.clear(), update(true);
+    CHECK(flat(0, 4) && flat(0, 5));
+    a.p[0] += 0.4f, calls.clear(), update(true);
+    CHECK(at_depth(0, 4, 50) && at_depth(0, 5, 50) && at_depth(0, 10, 50));
+    // While playing, a menu's element near a place that the game shows nothing for.
+    aiming = true, menu = {{1, 0.5, 0.5, 1, 1, 0}, {20, a.x + 0.01, a.y + 0.01, 0.08, 0.03}}, Sleep(500), calls.clear(), update(true), update(true);
+    CHECK(flat(0, 20) && flat(2, 20));
+    // The HUD again, a part drawn before its marker: both at their depth in the first picture.
+    menu = {{1, 0.5, 0.5, 1, 1, 0}, {5, a.x + 0.015, a.y + 0.02, 0.01, 0.01}, {4, a.x, a.y, 0.02, 0.03}}, Sleep(500), calls.clear(), update(true);
+    CHECK(at_depth(0, 4, 50) && at_depth(0, 5, 50));
+    menu.clear(), calls.clear(), update(true);
+    CHECK(at_depth(0, 4, 50) && at_depth(0, 6, 30) && flat(0, 2));
     // The switches, live.
     write_ini((on + "ui_markers = 0\n").c_str()), Sleep(600), calls.clear(), update(true), update(true);
     CHECK(flat(2, 4) && flat(2, 6) && flat(2, 8) && flat(2, 102));
