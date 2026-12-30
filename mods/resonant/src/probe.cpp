@@ -237,6 +237,11 @@ void compare() {
 
 // --- the picture itself: a few rows of the back buffer, read back without waiting ------------------------------------
 constexpr int kSlots = 8, kRows = 9, kStep = 8;
+std::atomic<uint32_t> g_band{1000};  // [debug] rows = FROM-TO, thousandths of the height that the rows are spread over: FROM << 16 | TO
+uint32_t row_at(int i, uint32_t height) {
+  const uint32_t band = g_band, from = band >> 16, to = band & 0xffff;
+  return uint32_t(uint64_t(height) * (2 * kRows * from + (2 * i + 1) * (to - from)) / (2 * kRows * 1000));
+}
 struct Slot {
   ID3D12CommandAllocator* alloc = nullptr;
   ID3D12GraphicsCommandList* list = nullptr;
@@ -400,7 +405,7 @@ bool request(IDXGISwapChain* sc) {
     to.pResource = g_buf, to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     to.PlacedFootprint.Footprint = {d.Format, w, 1, 1, g_pitch};
     for (int i = 0; i < kRows; i++) {
-      const uint32_t y = uint32_t((2 * i + 1) * uint64_t(d.Height) / (2 * kRows));
+      const uint32_t y = row_at(i, d.Height);
       to.PlacedFootprint.Offset = uint64_t(g_pitch) * uint32_t(at * kRows + i);
       const D3D12_BOX box{0, y, 0, w, y + 1, 1};
       s->list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
@@ -434,7 +439,11 @@ void probe_register() {
     std::lock_guard lk(g_parts_mu);
     if (k == "probe") g_on = on;
     else if (k == "pictures") g_watch = on;
-    else if (k == "look") g_ask = true;  // any new value: a window now
+    else if (k == "rows") {
+      unsigned from = 0, to = 0;
+      const bool fine = sscanf(v.c_str(), "%u-%u", &from, &to) == 2 && from < to && to <= 1000;
+      g_band = fine ? from << 16 | to : 1000;
+    } else if (k == "look") g_ask = true;  // any new value: a window now
     else if (k == "ui_paint") g_parts.ui_paint = on;
     else if (k == "world_videos") g_parts.world_videos = on;
     else if (k == "hud_videos") g_parts.hud_videos = on;

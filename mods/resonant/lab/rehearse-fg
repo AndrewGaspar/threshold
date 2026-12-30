@@ -20,12 +20,13 @@ trap 'stop; off_wall; rm -rf "$t"' EXIT
 rays=${PT:+1}; unset PT; name=aberrant-fg${rays:+-pt}
 export NAME=$name
 export HOME=$t FAKE=$t LAB=$here MOD=$t/mod OUT=$t/out PATIENCE=5 COUNT=96 GAP=0  # GAP: no two minutes between launches here
-unset INSTANCE GUARD_DIR DRY SLOT CAP SETTLE
+unset INSTANCE GUARD_DIR DRY SLOT CAP SETTLE SAVE SAVES VIEW WALK NS
 at=drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant; inst=$t/Games/quiver-lab/instances/$name
 theirs=$t/.local/share/Steam/steamapps/compatdata/3669870/pfx/$at
 mkdir -p "$t"/.local/bin "$inst"/{lab/runs/r1,install} "$inst/prefix/$at" "$theirs" "$MOD" "$OUT" "$t/.local/share/Steam/userdata/1/3669870/remote"
 cp "$here/../dist/aberrant.ini" "$MOD/"; touch "$MOD/dxgi.dll" "$t/down" "$t/.local/share/Steam/userdata/1/3669870/remote/save"
 (cd "$t/.local/share/Steam/userdata/1/3669870/remote" && echo "x auto-6 y" >preferences_savegame && echo last >slot-0_auto-6-header && echo wanted >slot-0_auto-4-header)
+saves=$t/.cache/threshold/saves/control-resonant/user-1229-hallway/remote; mkdir -p "$saves"; echo "x auto-6 y" >"$saves/preferences_savegame"; echo hallway >"$saves/slot-0_auto-6-header"
 echo '{"m_eDLSSFGMode": 6, "m_DLSSRR": true, "m_ePTQuality": 3, "m_eHdrQuality": 1}' >"$theirs/renderer.ini"; sum=$(sha256sum <"$theirs/renderer.ini")
 cat >"$t/.local/bin/ssh" <<'S'
 #!/usr/bin/env bash
@@ -37,7 +38,7 @@ cat >"$t/.local/bin/quiver" <<'Q'
 #!/usr/bin/env python3
 import json, os, re, subprocess, sys, time
 sys.path.insert(0, os.environ["LAB"])
-import numpy as np, pictures_fg as p
+import numpy as np, pictures_fg as p, hall_fg
 home = os.environ["FAKE"]
 fault = open(home + "/fault").read().strip()  # from a file: the guard, started without it, asks for the state as well
 I = home + "/Games/quiver-lab/instances/" + os.environ["NAME"]; ini, run = I + "/install/aberrant.ini", I + "/lab/runs/r1/"
@@ -75,7 +76,9 @@ elif a[0] == "up": os.path.exists(home + "/down") and os.remove(home + "/down")
 elif a[0] == "status": print('{"state":{"run":{"phase":"frame","id":1}}}')
 elif a[0] == "host": print('{"gpu_lock":%s,"host":{"gpu_users":%s}}' % ('{"owner":"somebody"}' if fault == "locked" else "null", '[{"owner":"host","program":"Their.exe"}]' if fault == "plays" else "[]"))
 elif a[0] == "key": s["menu"] ^= a[2] == "Escape"
-elif a[0] == "mouse": s["pan"] = now
+elif a[0] == "mouse":
+    s["pan"] = now; was = int(open(home + "/turned").read()) if os.path.exists(home + "/turned") else 0
+    open(home + "/turned", "w").write(str(was + int(a[2])))
 elif a[0] == "launch":
     open(ini, "w").write(open(a[a.index("--mod") + 1] + "/aberrant.ini").read())
     open(run + "aberrant.log", "w").write("swapchain\nengine: frame generation for both eyes " + ("off (a hook is missing)\n" if fault == "hooks" else "available\nengine: half width per eye available\nrays: one scene build for both eyes available\nengine: markers and reticle at their depth available\n"))
@@ -91,6 +94,7 @@ elif a[0] == "set":
             n, name = v.split(":"); g = {6: 2}.get(fg, fg); alone = conf("only_generated") == "1"
             if alone: g = 1 if fault == "ignored" else 0
             _, _, px, _ = p.made("pan" in name, g, fault if fault in ("copy", "swap", "black") and (fg or alone) else "")
+            if name.startswith("hall") and conf("rows") == "368-376": px = hall_fg.made(g + 1)[2]
             if fault == "all-swapped": w = px.shape[2] // 2; px = np.concatenate([px[:, :, w:], px[:, :, :w]], 2)
             c = np.clip(px * 255, 0, 255).astype("u1"); c = np.repeat(c[..., None], 4, 3)
             with open(run + f"rows-{name}.bin", "wb") as o:
@@ -143,13 +147,19 @@ if [[ $rays && $PART == run ]]; then
   mkdir -p "$t/.cache/aberrant-guard"; echo "an older fault" >"$t/.cache/aberrant-guard/CARD-FAULT"; want 1 launch; rm "$t/.cache/aberrant-guard/CARD-FAULT"
   [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
   want 1 flat  # no guard
+  SAVE=not-there want 1 launch; why "no whole save folder"; [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
+  mkdir -p "$inst/lab/steam/remote"; echo lab >"$inst/lab/steam/remote/slot-0_auto-6-header"
   SHOW=8 want 0 launch; wall paused "paused for the run"
   is "$(sed -n 's/^\(frame_gen\|half_width\|mode\|pictures\|ray_tracing\) = //p' "$inst/install/aberrant.ini" | tr '\n' ' ')" "off 1 1 0 1 " "3D is off at launch, the switches for later are there"
   is "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["m_eDLSSFGMode"],d["m_DLSSRR"],d["m_ePTQuality"],d["m_eHdrQuality"])' "$inst/prefix/$at/renderer.ini")" "0 True 3 1" "path tracing, RR and HDR on, FG off at launch"
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
   [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
+  is "$(cat "$inst"/lab/steam/remote{,.own}/slot-0_auto-6-header | tr '\n' ' ') $(cat "$t/.local/share/Steam/userdata/1/3669870/remote/slot-0_auto-6-header")" "hallway lab  last" "Continue takes the save in front of the hallway; the instance's and the person's own are kept"
+  want 0 view
   SHOW=200 want 0 run
   is "$(ls "$OUT"/full-width/rows-control-still.bin "$OUT"/rows-control-still.bin | wc -l) $(ls "$OUT"/rows-small-fg6-*.bin | wc -l) $(grep -c "^== perf, \(full\|half\) width" "$OUT/result.txt")" "2 0 2" "both widths, each with its own recordings and its speed"
+  is "$(ls "$OUT"/full-width/rows-hall-fg[0136]-{still,walk}.bin | wc -l) $(grep -c 'copy 3, .* light: offset -4[12]' "$OUT/result.txt") $(grep -c '^rows = $' "$inst/install/aberrant.ini")" "8 16 1" "the hallway: eight recordings, copy 3's depth in each, the rows as before"
+  is "$(cat "$t/turned")" -250 "the view is where the run began"
   grep -A3 "small bright" "$OUT/result.txt" | grep -q "missing left -" && { echo "FAIL: nothing counted"; rc=1; }
   want 0 perf
 is "$(sed -n 's/^max_fps = //p' "$inst/install/aberrant.ini")" 60 "the limit is back after perf"

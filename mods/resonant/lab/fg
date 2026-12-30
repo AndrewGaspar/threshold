@@ -6,6 +6,7 @@
 #                  `rays3d clear` says so (nothing else up, 2 minutes since the last run), with the wallpaper paused and the kernel's lines kept
 #   shot NAME      a screenshot        key K    one key, after looking at a screenshot; takes the next picture itself (menu-TIME-K.png)
 # Into the world with "Continue", never through the Load Game screen: Return only. SLOT=auto-4 on launch puts that save where Continue looks (lab copy).
+# SAVE=NAME on launch: the saves of $SAVES/NAME instead (~/.cache/threshold/saves/control-resonant), the instance's own kept once as remote.own.
 # CAP=60: at most that many rendered pictures (pairs) a second, menus included, all the time but in fg-pt's perf. Generated ones come on top.
 #   run            in the world, standing still, nothing moving near: all of the steps below in order; stops at the first bad one
 #     control      3D without frame generation: what the checks say when nothing is generated
@@ -107,10 +108,11 @@ sys.exit(bool(bad))
 PY
 }
 step_of() { STEP=${PAN_STEP:-$([[ $1 =~ ^[01]$ ]] && echo 2 || echo 4)}; }  # 10 ms a step: fast enough to follow with N generated, slow enough to last
-record() {  # NAME still|pan N
+record() {  # NAME still|pan|raw|walk N. raw: no check here; walk: raw, some steps forward while it runs
   local n=$1 how=$2 s ref= d='' run try; step_of "$3"
   if [[ $how == pan ]]; then L mouse $I "$PAN" 0 --steps $((${PAN#-} / STEP)) >/dev/null & sleep .4; fi
   conf "[debug]record=$COUNT:$n" || return 1
+  [[ $how != walk ]] || L key $I w --hold "${WALK:-700}" >/dev/null || return 1
   [[ -z ${DRY:-} ]] || { wait; return 0; }
   for ((s = 0; s < 20; s++)); do
     sleep 1; d=$(state | python3 -I -c 'import json,sys;print(json.load(sys.stdin)["pair"]["probe"]["record"]["done"])' 2>/dev/null); [[ $d == "$n" ]] && break
@@ -119,6 +121,7 @@ record() {  # NAME still|pan N
   for try in 1 2 3; do
     "${SSH[@]}" "cat \$(ls -td $R/lab/runs/r*/ | head -1)rows-$n.bin | gzip -1" </dev/null | gunzip >"$OUT/rows-$n.bin"; [[ "${PIPESTATUS[*]}" == "0 0" ]] && break; reach || return 1
   done
+  [[ $how != raw && $how != walk ]] || { [[ -s $OUT/rows-$n.bin ]]; return; }
   [[ $how == still && $n != control-still ]] && ref=$OUT/rows-control-still.bin
   [[ $how == still ]] || python3 -I "$me/small_fg.py" "$OUT/rows-$n.bin" "$3" | sed 's/^/  small lights: /' | tee -a "$OUT/result.txt"  # a number to read, no verdict
   python3 -I "$me/pictures_fg.py" $how "$OUT/rows-$n.bin" "$3" ${ref:+"$ref"} | sed 's/^/  /' | tee -a "$OUT/result.txt"; return "${PIPESTATUS[0]}"
@@ -150,6 +153,16 @@ continue_from() {  # SLOT, in the lab's copy of the saves, goes where the game's
   S "set -e; cd $R/lab/steam/remote; last=\$(grep -aoE 'auto-[0-9]+|key-[0-9]+|return' preferences_savegame | head -1); [ -n \"\$last\" ]; [ -e slot-0_$SLOT-header ]
      [ \"\$last\" = $SLOT ] || for f in slot-0_$SLOT-*; do cp \"\$f\" slot-0_\$last-\${f#slot-0_$SLOT-}; done" || { echo "the save $SLOT isn't in place: not started"; return 1; }
 }
+put_save() {  # SAVE: a whole save folder of ours goes to the instance (down); Continue takes its last slot. As in lab/night
+  [[ -n ${SAVE:-} ]] || return 0
+  local from=${SAVES:-$HOME/.cache/threshold/saves/control-resonant}/$SAVE/remote t=$OUT/save.tar rc
+  [[ -s $from/preferences_savegame ]] || { echo "SAVE: no whole save folder $from"; return 1; }
+  (umask 077; tar -C "$from" -c . >"$t") &&
+    S "set -e; umask 077; mkdir -p $R/lab/steam; cd $R/lab/steam; [ ! -d remote ] || [ -e remote.own ] || mv remote remote.own; rm -rf remote; mkdir remote; tar -x -C remote" <"$t"; rc=$?
+  rm -f "$t"; [[ -z ${DRY:-} ]] || return 0
+  ((rc == 0)) && [[ $(cd "$from" && find . -type f -exec sha256sum {} + | sort) == "$(S "cd $R/lab/steam/remote && find . -type f -exec sha256sum {} + | sort")" ]] &&
+    echo "the save $SAVE is in place" || { echo "the save $SAVE isn't in place: not started"; return 1; }
+}
 unlaunch() { echo "$*"; "$me/step3" down; keep_kernel failed; exit 1; }  # a launch that came to nothing leaves nothing up
 save_all() { log >"$OUT/$1.log"; keep_kernel "$1"; }  # pictures and results are here already
 menu_rate() {  # the first menu ran at over 200 a second without a limit
@@ -163,7 +176,7 @@ print(f"menu: {rate:.0f} pictures a second (limit {sys.argv[3]})"); sys.exit(rat
 PY
 }
 start_game() {  # after the settings: guard, saves, the game
-  "$me/step3" watch "$MINUTES" && "$me/step3" saves && continue_from || unlaunch "not started"
+  "$me/step3" watch "$MINUTES" && put_save && "$me/step3" saves && continue_from || unlaunch "not started"
   ready; person_plays && unlaunch "not started: the person plays"
   launch --mod "$OUT/mod" --wait frame --timeout 180 || { log | tail -30; unlaunch "the game didn't start"; }
   sync_ok || unlaunch "not on ntsync"

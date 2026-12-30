@@ -14,19 +14,25 @@
 #     control, on 1, on 3, dynamic   every picture, still and turning: nothing generated, 2x, 4x, dynamic (what it chooses at HZ)
 #     small        how many small bright things get lost, in more pictures (lab/fg)
 #     perf         speed, below
+#     hallway      the infinite hallway straight ahead, at full width with the mod's own pictures of it (feedback 2): nothing generated, 2x, 4x, dynamic, each
+#                  standing and with some steps forward: depth and trembling of copies 1 to 3 (hall_fg.py). About 3 minutes; the view and place are
+#                  the save's, and the run's are VIEW mouse pixels from there (turned back at the end)
 #     half         each eye at half width, then control, on 1, on 3, dynamic, perf again
 #     on 2, switch, twod with FG=6   last: 3x; half width off and on three times while pictures are generated; 3D off and on
-#                  UPTO=full: up to the first perf. UPTO=half: without the last line
+#                  UPTO=full: up to the hallway. UPTO=half: without the last line
+#   view           once, first thing in the world: from the save's view, straight into the hallway, to the lit room to the left, where everything else is looked at
 #   hold NAME SEC  while something else happens (stand, walk, load, cutscene)
 #   perf           at the width of the moment, camera still: what dynamic chooses without the limit of 60, then under the GPU lock pairs and pictures
 #                  per second for NS="0 1 6" (none, 2x, dynamic)
 #   menu           not in `run`: the very last command, after perf, as in lab/fg: FG=1 THEN=6 menu
 #   down           stop, fetch the log, down
-# Files: build/lab/fg-pt (never into the repo). PAN, PAN_STEP: as in lab/fg.
+# Files: build/lab/fg-pt (never into the repo). PAN, PAN_STEP: as in lab/fg. SAVE: the person's save in front of the hallway (SAVE= for the instance's own).
 set -uo pipefail
 me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 export SELF=$0 SIZE=${SIZE:-3840x2160} HDR=${HDR-1}
 export INSTANCE=${INSTANCE:-aberrant-fg-pt} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/fg-pt} GUARD_DIR=${GUARD_DIR:-.cache/aberrant-fg-pt-guard}
+export SAVE=${SAVE-user-1229-hallway}
+VIEW=${VIEW:--250} ROWS=368-376  # thousandths of the height: through the lights beside the hallway's openings, seen from the save
 W1=${SIZE%x*} H1=${SIZE#*x}; [[ $SIZE =~ ^[0-9]+x[0-9]+$ ]] || { echo "SIZE=WIDTHxHEIGHT"; exit 2; }
 # The person's path tracing and Ray Reconstruction (as in rays.py), DLSS Performance; the mod halves both widths itself.
 export PT=",reflections0,transparent3,diffuse0,direct2,direct_denoise1,debris1,pt3,pt_denoise2,rr1,render$((W1 / 2))x$((H1 / 2))"
@@ -50,14 +56,30 @@ launch)
   [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
   rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
   sed -i 's/^mode = .*/mode = off\nframe_gen = 1/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 0/' "$OUT/mod/aberrant.ini"
-  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nonly_generated = 0\nfg_target = 0\nmax_fps = %s\n' "$CAP" >>"$OUT/mod/aberrant.ini"
+  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nrows = \nonly_generated = 0\nfg_target = 0\nmax_fps = %s\n' "$CAP" >>"$OUT/mod/aberrant.ini"
   [[ $(grep -cxE 'mode = off|frame_gen = 1|half_width = 0|ray_tracing = 1|pictures = 1' "$OUT/mod/aberrant.ini") == 5 ]] || { echo "the config isn't as wanted"; exit 1; }
   "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null
   "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
   L down $I; "$me/session" settings "$SIZE" ${HDR:+hdr} rays || exit 1
   L edit $I "display=$SIZE@240" "display.hdr=$([[ -n $HDR ]] && echo on || echo off)" sight=on && "$me/step3" make || exit 1  # sight: for perf
   start_game; trap - EXIT
-  echo "3D is off. Into the world with Continue (Return only, not the Load Game screen), a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 run" ;;
+  echo "3D is off. Into the world with Continue (Return only, not the Load Game screen), a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 view, $0 run" ;;
+view) ready; L mouse $I "$VIEW" 0 --steps $((${VIEW#-} / 2)) >/dev/null; look view ;;
+hallway)
+  begin "the hallway, full width"; hall=()
+  conf '[stereo]half_width=0' '[stereo]mode=sbs' '[stereo]feedback=2' '[debug]fg_target=0' "[debug]renderer=fg0$PT" "[debug]rows=$ROWS" || bad "the config wasn't read"
+  L mouse $I "$((-VIEW))" 0 --steps $((${VIEW#-} / 2)) >/dev/null
+  for n in ${NS:-0 1 3 6}; do
+    conf "[debug]renderer=fg$n$PT" || bad "the config wasn't read"; sleep 4; now_ok; room
+    case $n in 0) w=0 ;; 6) w=3 ;; *) w="1 $n" ;; esac; viewports $w && look "hall-fg$n" || bad "the hallway, fg$n"
+    a=$([[ $n == 6 ]] && echo any || echo "$n") c=$((n == 6 ? 4 : n + 1))
+    COUNT=$((60 * c)) record "hall-fg$n-still" raw "$a" && COUNT=$((150 * c)) record "hall-fg$n-walk" walk "$a" || bad "no recording"
+    L key $I s --hold "${WALK:-700}" >/dev/null; hall+=("$OUT/rows-hall-fg$n-still.bin" "$a" "$OUT/rows-hall-fg$n-walk.bin" "$a")
+  done
+  conf "[debug]renderer=fg1$PT" '[debug]only_generated=1' && sleep 3 && look hall-generated; conf '[debug]only_generated=0' '[debug]rows=' || bad "the config wasn't read"
+  L mouse $I "$VIEW" 0 --steps $((${VIEW#-} / 2)) >/dev/null; now_ok; [[ -z ${DRY:-} ]] || exit 0
+  state | python3 -I -c 'import json,sys;p=json.load(sys.stdin)["pair"];f=p.get("feedback",{});print("  the mod\x27s own pictures:",{k:f.get(k) for k in ("mode","textures","hallway","shifts","failed","why")})' 2>/dev/null | tee -a "$OUT/result.txt"
+  python3 -I "$me/hall_fg.py" "${hall[@]}" | sed 's/^/  /' | tee -a "$OUT/result.txt" ;;  # numbers to read, no verdict
 flat)
   begin "3D off, path traced"; conf '[stereo]mode=off' "[debug]renderer=fg0$PT" || bad "the config wasn't read"; sleep 5; look flat
   [[ -z ${DRY:-} ]] || { L call $I renderer; exit 0; }
@@ -79,9 +101,9 @@ switch)
   record after-switch still "$(each)" || bad "after switching half width" ;;
 run)
   # The person's setting and what they asked for first: 2x, 4x, dynamic at full width, and their speed. Then half width. Then the rest.
-  for s in flat full control "on 1" "on 3" dynamic small perf; do "$0" $s || exit 1; done
+  for s in flat full control "on 1" "on 3" dynamic small perf hallway; do "$0" $s || exit 1; done
   if [[ ${UPTO:-} != full ]]; then
-    mkdir -p "$OUT/full-width"; mv "$OUT"/rows-*.bin "$OUT"/{full,control,on1,on3,dynamic}.png "$OUT/full-width/" 2>/dev/null  # the next ones have the same names
+    mkdir -p "$OUT/full-width"; mv "$OUT"/rows-*.bin "$OUT"/{full,control,on1,on3,dynamic}.png "$OUT"/hall-*.png "$OUT/full-width/" 2>/dev/null  # the next ones have the same names
     for s in half control "on 1" "on 3" dynamic perf; do "$0" $s || exit 1; done
     if [[ ${UPTO:-} != half ]]; then
       for s in "on 2" switch; do "$0" $s || exit 1; done
@@ -100,5 +122,5 @@ perf)
   conf "[debug]max_fps=$CAP" '[debug]pictures=1' "[debug]renderer=fg0$PT" || bad "the limit isn't back"; sleep 2; now_ok; [[ -z ${DRY:-} ]] || exit $rc
   say "  $SIZE${HDR:+ HDR}, DLSS Performance, $w width per eye, no limit on the rate, under the GPU lock, 5 s of settling included, graphics memory $(memory):"
   log | tail -n +$((from + 1)) | grep -aoE 'renderer: "fg[0-9].* for .*' | sed -E 's/"(fg[0-9])[^"]*"/\1/; s/^/  /' | tee -a "$OUT/result.txt"; exit $rc ;;
-*) sed -n 2,25p "$0"; exit 2 ;;
+*) sed -n '2,/^set -uo/{/^#/p}' "$0"; exit 2 ;;
 esac

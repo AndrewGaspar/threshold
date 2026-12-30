@@ -106,6 +106,11 @@ int main() {
     CHECK(said.find("both black after 3 pictures") != std::string::npos && said.find("left darker after 3 pictures") != std::string::npos);
     buffer->Release();
   }
+  // Where the rows are: all over the picture, or in a band of it. Anything else is the whole picture.
+  CHECK(row_at(0, 360) == 20 && row_at(8, 360) == 340 && row_at(0, 2160) == 120);
+  config("debug.rows", "368-376");
+  CHECK(row_at(0, 2160) == 795 && row_at(4, 2160) == 803 && row_at(8, 2160) == 811);
+  for (const char* v : {"", "376-368", "0-1001", "x"}) config("debug.rows", v), CHECK(row_at(8, 360) == 340);
   CHECK(g_spells.size() == 12 && g_spells[0].state == 2 && g_spells[0].pictures == 4);
   // The recording: the first 12 pictures of the 1920 wide run, 9 rows each, as they were.
   std::ifstream in("rows-test.bin", std::ios::binary);
