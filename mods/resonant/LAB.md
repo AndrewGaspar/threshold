@@ -903,8 +903,8 @@ It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`ab
 `NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
 
 ```sh
-PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED for 0.3.0; to be repeated with 0.3.1 and the precautions below
-export MOD=~/.cache/threshold/step3-fgpt-…     # to be built: 0.3.1 as released with this branch's frame generation
+PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED 2026-12-30, with the precautions below
+export MOD=~/.cache/threshold/step3-fgpt-76d123c   # 0.3.1 (e735509) with this branch's frame generation (dxgi.dll 88b302605581), read-only; the same folder is on rayblaster
 mods/resonant/lab/fg-pt pre                # reads only; `launch` wants 22 GB of graphics memory free
 mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world with Continue (`key Return` only), a look before each key
 mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 15 minutes; UPTO=2x: only the first part
@@ -941,8 +941,8 @@ each factor. Fewer pairs means more delay between hand and picture: worth the pe
 once as it should go and once with each fault. Ray tracing, path tracing and Ray Reconstruction off, 1920x1080, SDR, half side-by-side.
 
 ```sh
-mods/resonant/lab/rehearse-fg          # PASSED for cd69b75; to be repeated with the precautions
-export MOD=~/.cache/threshold/step3-fgpt-…   # to be built, the same as for `lab/fg-pt`. Older builds haven't got the limit: `launch` takes the game down again
+mods/resonant/lab/rehearse-fg          # PASSED 2026-12-30, with the precautions
+export MOD=~/.cache/threshold/step3-fgpt-76d123c   # dxgi.dll 88b302605581, the same as for `lab/fg-pt`. Older builds haven't got the limit: `launch` takes the game down again
 mods/resonant/lab/fg pre               # nobody plays; `launch` wants 22 GB of graphics memory free, as `rays3d clear` does
 mods/resonant/lab/fg launch            # then into the world with Continue (`key Return` only), a look before each key
 mods/resonant/lab/fg run               # stand still where nothing moves near
@@ -950,7 +950,7 @@ mods/resonant/lab/fg hold load 60      # while loading a checkpoint; hold walk 6
 mods/resonant/lab/fg down              # after every end, a bad one too: it puts the wallpaper back
 ```
 
-**Precautions since the hang of 2026-12-30** (raytracing.md, section 10; the same as for `night` and `longrun`, above; not a diagnosis). Written, not rehearsed yet. They hold for `lab/fg-pt` too.
+**Precautions since the hang of 2026-12-30** (raytracing.md, section 10; the same as for `night` and `longrun`, above; not a diagnosis). Rehearsed against stand-ins, never run against the game. They hold for `lab/fg-pt` too.
 
 - At most 60 pairs a second (`debug.max_fps`, `CAP`), from the first menu on; only `perf` lifts it, under the GPU lock. The game's pictures are limited, not the generated ones: 2x presents 120 a second,
   4x 240. The menu's rate is measured after the start, the pairs' at every check; over 1.5 times the limit ends the launch or the step. So every rate from `run` is a rate at the limit, not a speed.
