@@ -649,6 +649,10 @@ wide as A/2 at one edge of the kept picture is unmoved.
 - 2: also moves the kept picture of draws that have the parameter `g_fFeedbackDistance`, which only this shader has. After the engine's present, on
   its own queue (`0x5ed76a8`, `+0x10`), through a texture in between.
 
+- `failed` with `no texture in between` in the log is harmless [M, run of frame generation, 2026-12-30: 6 over seven changes of `half_width` in a session, first 0.15 s after one]: at a new size the texture in between can't be replaced
+  while the graphics card still works on the last copy, so the kept picture isn't moved in that one update (two counts, one an eye). The next one is right. Rising without a change of size would be something else. Keeping the old
+  texture until it is free, and making the new one at once, would avoid it: not done.
+
 **What else is affected** [S, by the graphs' nodes; none looked at in the game]: the same fault, cured by 1, should be in the travel doors
 (`fast_travel_door_portal`: the same loop, but turned and scaled by the distance, 2.3 - 0.1 d, so 2 leaves it alone), the trails of a dodge and of double
 exposure (`PlayerBlurredPrevRT`, `ObjectBlurredPrevRT`), and the Hiss (`rmd_hiss`: feedback on the screen, with the picture's motion). The last could be the
