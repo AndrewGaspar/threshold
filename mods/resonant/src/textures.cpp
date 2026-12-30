@@ -36,8 +36,11 @@ uint32_t textures_taken() { return g_textures; }
 
 Texture* take(uint32_t w, uint32_t h, uint8_t format, const char* name) {
   const TextureDesc d{.width = w, .height = h, .format = format};
+  return take_like(&d, name);
+}
+Texture* take_like(const void* desc, const char* name) {
   Texture* t = nullptr;
-  target_fn<void (*)(void*, const TextureDesc*, const char*, Texture**)>(kTake)(global<void*>(kPool), &d, name, &t);
+  target_fn<void (*)(void*, const void*, const char*, Texture**)>(kTake)(global<void*>(kPool), desc, name, &t);
   if (t) g_textures++;
   return t;
 }

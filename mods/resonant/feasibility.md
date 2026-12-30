@@ -411,8 +411,10 @@ writes. In the game it left out 32 commands per pair in every scene, and both ha
 Why, from the code [S]; which of the 32 it was in the game isn't known, since their list wasn't logged:
 - A dispatch's command holds every resource it reads or writes: its constructor (`0x31a71c0`) puts each parameter of type 0x0d to 0x14 into the
   list at +0x08 (count +0x88, 32 at most), and the engine declares the command from that list alone (`0x31a4b00`). The old rule never looked at the inputs.
-- The picture can be one of them: `0x31b0bb0`, called at each render, puts the final colour and one more texture into the table as type 1. A
-  step that copies it into a lasting texture looked like a simulation. Left out, the second eye goes on with the first one's copy.
+- The picture can be one of them: the engine's textures are entries of type 6 (depth: 7), looked up anew in each render. A
+  step that copies one into a lasting texture looked like a simulation. Left out, the second eye goes on with the first one's copy.
+  (An earlier version of these notes took `0x31b0bb0` for the place where the picture enters the table. It sets type 1, the two *views*:
+  camera and frustum planes, handles at `+0x130` and `+0x134` of the table's object.)
 - A draw onto a texture (`0x31a5660`) lists its targets only. What its materials read isn't in the command, so a draw can never be judged harmless.
 - Parameter types (`0x31a36a0`): 2 to 0x0a are numbers and vectors, 0x0b a 4x4 matrix (perhaps the view's), 0x0c a texture by bare pointer.
 
@@ -578,6 +580,79 @@ The scene's depth is the close-up limit's (72 rows, every fourth texel), copied 
 
 **Checked** [M]: the projection and the page's transform agree (a waypoint on its object: -24.7 against -23.8 texels of 3840; the reticle on a wall: -25.8 against -25.5). Painting the page twice at 3840x2160: 0.4 ms of 19.6.
 **Not seen yet:** health bars, jump points, a marker behind a wall, a dialog panel, and all that is new above.
+
+## 18. The infinite hallway: pictures an effect graph feeds back to itself
+
+The user's report: a room that repeats without end "doesn't read as infinite" in 3D. The fix has run on the stand-in
+only, never in the game.
+
+**How the game draws it** [S: `boss_gate_generic.gfxgraph` and `boss_gate.binshader`, technique `recursion_pattern_feedback`]. No mirror, portal, second
+camera or ray: a surface in the opening shows a picture that the graph copied from the engine's colour at an earlier render (`copySampling` into the
+lasting texture `PrevTex`). That picture has the surface in it, and so on. The pixel shader reads it at
+
+    uv' = 2 (uv - 1/2) + 1/2 - (n.x / 2, -n.y) + ripple      n: the surface's normal in the view; ripple: noise over the screen, by time
+
+so each copy is half as large as the last, around a point that only the camera's direction decides: the same for both eyes. The surface fades with the
+distance (`g_fFeedbackDistance`) and towards its edge. It writes one colour target and no motion.
+
+**What 3D does to it.** `PrevTex` is one texture. Each eye's render draws from it and then overwrites it, so each eye finds the *other* eye's picture:
+every copy changes the sign of the offset and halves it.
+
+**Seen in the user's recording** [L, both eyes separated from the weave; pixels of 3840, negative = behind the screen, infinity about -40]: room and opening
+-28 to -39; the lamp -41, its copies +24 and -12; the frame of the first copy +19 and +17. Copy sizes 0.54, 0.51, 0.5, 0.5. Both fit the shader. That this
+room uses this graph follows from those numbers and the ripple; the level's data wasn't followed to it.
+
+**What it should be.** With d the offset, A the one of infinitely far things, and each copy half as large:
+
+| | next copy | series from -39 |
+|---|---|---|
+| now | -d / 2 | +19, -10, +5: in front, behind, in front |
+| each eye its own picture | d / 2 | -20, -10, -5: comes back to the screen while it shrinks |
+| and the picture read around each eye's own vanishing point | d / 2 + A / 2 | -39.5, -39.8, .. to A |
+
+The last is exact for everything in the copies, not only for the opening: a thing at depth z has the offset A (1 - C/z), C the screen's distance, and its copy
+gets A (1 - C/2z): that of a thing at 2z, which is also what its half size says. So each room is twice as deep as the one before, as the
+game's own picture has it in 2D; equal rooms would shrink as 1/n, and the game doesn't draw that. The point is moved by moving the kept picture: by A/2 per
+eye, right for the right eye (`0.5 m00 e / C` of its width).
+
+**On the stand-in** (`test/run`, case `hallway`, `test/fake_hall.h`: the built mod, a loop like the graph's with its textures on a real Direct3D 12 device, the
+integrated GPU, the shader's arithmetic done on numbers). A lamp 100 m away, `separation` 50, `convergence` 2; left eye's x less the right's in pixels of 1920, for the room and four copies,
+each eye's own place also checked to 1.1 pixels:
+
+| `feedback` | | the rule above |
+|---|---|---|
+| 0 | -42.3, +21.2, -10.6, +5.3, -2.6 | the same |
+| 1 | -42.3, -21.2, -10.6, -5.3, -2.6 | the same |
+| 2 | -42.3, -43.2, -43.6, -43.8, -43.9 | -42.3, -42.8, -43.0, -43.1, -43.2: whole texels, 22 for 21.6 per eye |
+
+The same with the eyes swapped (every sign turns), at half width, with three mip levels, at separation 0 (nothing), after switching live 0, 1, 2, 1, 0, 2, and after the hallway was out of
+sight. A trail's texture becomes one per eye and isn't moved; one made from numbers alone stays shared; at 0 and in 2D every texture goes back to the pool. After switching on, one more
+update shows the old state in one eye. That the game's graph has these commands and this shader is still [S].
+
+**What stays wrong:** the ripple is the same on both screens, not in space; a copy shows the update before, per level, as in 2D; objects in a copy
+have no parallax of their own beyond the offset (things don't uncover anything); whole texels only, so up to half a pixel off per eye; a strip as
+wide as A/2 at one edge of the kept picture is unmoved.
+
+**The mod** (`src/feedback.cpp`, `stereo.feedback`, live, 0 by default and not in the package):
+- 1: before a pair it follows the update's commands. A lasting texture (type 3, life 1) counts as the eye's when a dispatch writes it that reads an
+  engine texture (type 6, 7) or another such texture, or when something is drawn into it with the picture's view (`+0x38` of the draw against the two handles
+  above); exchanges of textures carry it on. It gets a second texture from the engine's pool (`0x2ff9af0`, description by `0x31b57a0`), filled with the first
+  one's contents after a present, and the pointers (`+0x58`) are exchanged around the second eye. At most 1 GB.
+- 2: also moves the kept picture of draws that have the parameter `g_fFeedbackDistance`, which only this shader has. After the engine's present, on
+  its own queue (`0x5ed76a8`, `+0x10`), through a texture in between.
+
+**What else is affected** [S, by the graphs' nodes; none looked at in the game]: the same fault, cured by 1, should be in the travel doors
+(`fast_travel_door_portal`: the same loop, but turned and scaled by the distance, 2.3 - 0.1 d, so 2 leaves it alone), the trails of a dodge and of double
+exposure (`PlayerBlurredPrevRT`, `ObjectBlurredPrevRT`), and the Hiss (`rmd_hiss`: feedback on the screen, with the picture's motion). The last could be the
+"screen space" look the user reported; not shown. It also ends their taking two steps per update, where all of the state is in textures. Real mirrors
+(`glass_mirror_*`) have no such graph: they are the ray-traced or screen-space reflections of sections 10 and 14.
+
+**Denoiser, DLSS:** the copies are a picture, drawn by rasterizing whatever the ray tracing settings, so no ray or denoiser history belongs to them. The surface
+gives no motion, so if it is drawn before DLSS, DLSS follows whatever has motion there, as in 2D, with each eye's own history. Before or after: the
+kept texture's size in the log tells.
+
+**Cost** [G]: per texture its size again (4K, 4 bytes a texel, without levels: 32 MB; 8 bytes: 63 MB); mode 2 four full copies per update while the
+hallway is on, some tenths of a millisecond at 4K on the user's card. Nothing on the CPU but following a few dozen commands.
 
 ## Not established
 

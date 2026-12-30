@@ -15,6 +15,7 @@
 #include "core/log.h"
 #include "core/module.h"
 #include "core/quiver.h"
+#include "feedback.h"
 #include "game.h"
 #include "fg.h"
 #include "half.h"
@@ -143,6 +144,7 @@ uintptr_t hk_present(void* self) {
   trace_enter('P');
   uintptr_t r = o_present(self);
   trace_leave('P');
+  feedback_presented();
   pair_presented();
   live_presented(self);
   half_settle(self, pair_half_width());

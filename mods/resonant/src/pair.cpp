@@ -19,6 +19,7 @@
 #include "core/present.h"
 #include "core/quiver.h"
 #include "effects.h"
+#include "feedback.h"
 #include "engine.h"
 #include "fg.h"
 #include "half.h"
@@ -480,6 +481,16 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
   const uint8_t scene_reset = global<uint8_t>(kSceneReset);
   std::optional<Effects> effects;
   if (stage >= 'e') effects.emplace(f.self);
+  if (own && effects) {
+    // Where infinitely far things are, against the game's own picture, in widths of it.
+    const double m00 = field<double>(f.options + kOptView, kView.view_to_clip);
+    double by[2]{};
+    if (o.convergence_m > 0)
+      for (int i : {0, 1}) by[i] = m00 * eye_offset_m(o, i ? 1 : -1) / o.convergence_m / 2;
+    feedback_begin(f.self, by);
+  } else {
+    feedback_idle();
+  }
   g_history_reset = false;
   flares_begin();
   g_own_state = own;
@@ -511,6 +522,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
       if (g_history_reset) set_global<uint8_t>(kHistoryReset, 1);
       if (scene_reset || g_history_reset) g_resets_repeated++;
       if (effects) effects->again(g_parts.fx_batch);
+      feedback_swap();
     }
     // The first call's end cleared the flag; if that call also met a new size, both start over.
     set_global<uint8_t>(kCutFlag, cut || changed ? 1 : game_cut);
@@ -525,6 +537,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
     raise(eye == 1 ? g_first_ms : g_second_ms, ms);
     if (eye == 2 && ms > kSlowMs) trip("the second eye took " + std::to_string(ms) + " ms");
   }
+  feedback_swap();
   markers_pair_end();
   probe_eye(f.self, 0);
   if (own) rays_pair_end();
@@ -562,6 +575,7 @@ bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
     g_mono++;
   }
   g_live = false;
+  feedback_idle();
   if (f.options[kOptWorld]) {
     g_world_seen = true;
     // The histories the engine holds are the second eye's: start over once.
@@ -603,6 +617,7 @@ void pair_presented() {
 
 void pair_register() {
   effects_register();
+  feedback_register();
   probe_register();
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
     if (id == "stereo.stage") {
@@ -629,6 +644,7 @@ bool pair_install() {
   if (!ok) return false;
   closeup_install();
   probe_install();
+  feedback_install();
   return target_hook(kSwapchainMode, (void*)hk_swapchain_mode, (void**)&o_swapchain_mode) &&
        target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
        target_hook(kDrawGamma, (void*)hk_draw_gamma, (void**)&o_draw_gamma) &&
@@ -715,7 +731,7 @@ std::string pair_json() {
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
            g_videos_skipped.load(), g_shapes_again.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
-  return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"closeup\":" + closeup_json() +
+  return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"feedback\":" + feedback_json() + ",\"closeup\":" + closeup_json() +
          ",\"fg\":" + fg_json() + ",\"half\":" + half_json() + ",\"markers\":" + markers_json() + ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
          ",\"display\":" + hypr_status() + "}";
 }

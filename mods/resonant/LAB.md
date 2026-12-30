@@ -592,6 +592,36 @@ Then, for the person's other reports:
   | sbs, `stage` d, f; then Ray Reconstruction off; path tracing off (`debug.renderer`) | gone with one of them | which pass |
 - **Light on the curtain**: 2D and 3D, path tracing on and off. Ours only if 2D with path tracing doesn't have it.
 
+## The infinite hallway (waits for a go, after 0.3.1)
+
+`stereo.feedback`, feasibility.md section 18: branch `wip/aberrant-hallway`, right on the stand-in (case `hallway`), never run in the game.
+In a lab instance only, with a copy of the private save `user-1229-hallway`; no pictures into the repo.
+
+One launch, 3840x2160 with HDR, half width off, path tracing as the person has it, stage e. Stand still, looking along the hallway; `quiver lab shot <instance> --hdr`
+for the raw halves. In each picture take the offset (left eye's x less the right eye's, in pixels of the whole width) of the same thing in the room and in copies 1, 2 and 3: the lamp, the
+opening's frame, the dark thing on the left. Also which side that dark thing is on: always the left, or the copies are flipped after all.
+
+| | expected: room, copy 1, 2, 3 | found |
+|---|---|---|
+| 3D off | one picture; note the copies' sizes (0.5 each) | |
+| `feedback` 0 | -41, +20, -10, +5 | |
+| 1 | -41, -20, -10, -5 | |
+| 2 | -41, -40, -40, -40; nothing nearer than the opening | |
+| 2, `swap_eyes` 1 | the same with the other sign | |
+| 2, separation 0 | 0 everywhere; the halves are equal but for noise | |
+| 2, path tracing off, then ray tracing off | as with it | |
+| 2, half width on | the same share of the width | |
+| 2, turning slowly, then walking up to the opening | no jumping between the eyes, no doubled edges, no strip at the side; ripple and trailing as in 3D off | |
+| 0, 1, 2 one after the other | changes at once, nothing left over; textures 0 again at 0 (`stereo`: `feedback`) | |
+
+- Log: `feedback: texture N (W x H ..) is one per eye now`. W tells whether the game keeps the picture before or after DLSS. In `stereo`: `hallway` 1, `failed` 0, `shifts` rising by two per update.
+- `hallway` 0 with `textures` above 0: another shader draws this room, and mode 1 may still be right. Both 0: the commands aren't what the notes say; back to 0 and keep the log.
+- Every texture it lists is one to look at: something that belongs to the world and not to the eye only costs memory, but its look in both eyes must agree.
+- Cost: frame time at 0, 1 and 2 on the same spot, under the GPU lock; memory from the log's MB.
+- Then the same switch at a travel door, at a dodge's trail and on the Hiss' red glow (0 against 1).
+
+What only the person can say: whether 2 reads as a hallway without end, and whether 1 or 2 is nicer. For that the switch goes into the options page once 2 has passed here.
+
 ## Results: markers and half width (2026-12-30, 00:39:34 to 00:59:04, one launch, build 547ba17047eb = 0.3.1 of cf1a6d4)
 
 3840x2160 with HDR, path tracing and Ray Reconstruction, DLSS Performance, stage e. No limit on the frame rate. No crash or `NVRM` line. The next launch (0.3.0) ended with a hung card in the menu: raytracing.md, section 10.
