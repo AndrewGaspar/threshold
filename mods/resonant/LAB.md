@@ -683,6 +683,7 @@ once as it should go and once with each fault. Ray tracing, path tracing and Ray
 
 ```sh
 mods/resonant/lab/rehearse-fg          # PASSED
+export MOD=~/.cache/threshold/step2-fg-bfc2632   # the build tested here (dxgi.dll 0f572a0e038f), read-only
 mods/resonant/lab/fg pre               # nobody plays, 12 GB of graphics memory free
 mods/resonant/lab/fg launch            # then into the world, a look before each key
 mods/resonant/lab/fg run               # stand still where nothing moves near
