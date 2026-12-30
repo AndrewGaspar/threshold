@@ -573,11 +573,11 @@ after it: `$P save new`, then `EXTRA='debug.culling=1 debug.renderer= debug.ui_d
    | 2 | 30 | 0 | 0 |
 
    The same by eye, picture by picture. So the cause is the one in feasibility.md, section 19.
-3. Not done: the other room, with the long run.
+3. Not in this launch; done in the long run, below.
 4. Two places, blocks differing from 3 in per mille, left / right. Hallway: 3 again 0.31 / 0.00, value 1 0.06 / 0.00, value 2 0.00 / 0.00, value 0 0.12 / 0.12. Doorway: 0.25 / 0.19, 0.00 / 0.00, 0.00 / 0.00, 0.06 / 0.06.
    Blocks that come and go: value 1 is within the two runs of 3 in the hallway (9.2 / 11.5 against 8.0 to 13.5) and at the doorway (1.42 against 0.06 to 2.35); value 2 a little above them in the hallway (14.8 / 15.9), where pieces float about all the time.
    Marked blocks lie on what moves. While turning, five pictures a value at each place, by eye: nothing missing.
-5. Not done (no prompt with words here). 6. As in 0.3.1.
+5. Not in this launch (no prompt with words here); done in the long run, below. 6. As in 0.3.1.
 7. Turning and walking, 15 pictures each. With 2 the copies go steadily deeper in the three walking pictures measured, first lamp then its copies: -17.6, -30.3, -35.3, -36.7; copies only: -26.5, -33.2, -34.3; -29.5, -33.1, -36.6 (the smallest one alike by 0.63 to 0.82 only).
    With 0: -6.3, +2.6, -1.5, +0.7. By eye no strip at the side and no doubled edge. Stills, not a film.
 8. A prompt over the player's jacket, over 2 m away: its key at +0.7 to +1.4 where the jacket has 0 (just in front of it); the dot of the same thing at -14.8 like the thing itself, and at -0.3 to -1.3 in the four pictures in which the arm covered it, then back.
@@ -585,9 +585,35 @@ after it: `$P save new`, then `EXTRA='debug.culling=1 debug.renderer= debug.ui_d
 
 Not in it: travel doors, trails and the Hiss with `feedback` 1 and 2, unless one is at hand; the price of `culling` 1 (nothing measurable expected) and 3.
 
-## Half width: the effect graphs (waits for a go)
+## The last launches of 2026-12-30: long run, start with frame generation on, half width at the case
 
-What failed in play: in one room a second, wider copy of the scene lay over the picture, with half width only. The cause is known from the code (raytracing.md, "Effect graphs"), not yet seen.
+rayblaster, 3840x2160 HDR, path tracing with Ray Reconstruction, DLSS Performance, 60 pairs a second at most, the save of the sinkhole room. No Xid, no NVRM line in any of them. Pictures looked at one by one.
+
+**The long run** (r23, 05:03:55 to 05:30:17, `step3-fgpt-9d8393b`, full width): 25.8 minutes of path tracing in both eyes, no fault. [M]
+- Without generated pictures about 53 pairs a second, with dynamic 32 to 33 and 193 to 200 shown, steady for 12 minutes. The one long pause is the switch to dynamic, 1.2 s. Memory 13.5 to 14.5 GB, with dynamic 15.6 GB, level.
+- Rows 3, 5 and 6 above. **Row 3:** a second place that specks, 30 pictures a value and 10 more at 1: none in either eye at 1, 2 and 3; specks at 0, in the left eye only. **Row 5:** key and icon -10.36 and -10.37 texels; dump: kind 18, `looked at`, `1 instances of 4`.
+  In one picture, 1 s after walking, the key was at -0.08 and the icon at -10.70: a part left on the screen after the camera stops. 3c5e88a is the fix, checked by its stand-in case only (0.4.1), not in the game. **Row 6:** on the screen.
+
+**Start with frame generation already on** (r25, 05:39:11 to 05:42:49, the same build, `FG=1`: the game's own setting at dynamic in the lab's copy). [M]
+- The logo screens are flat, with the log line that generation is on. 25 s after the start, 16.5 s after the first picture, 3D follows by itself, before the first screen that wants a key. A pause of 1.2 s and some of 0.3 to 0.8 s while the start loads.
+- Title 60 pairs, 241 shown. In the world 38 to 39 and 232 to 234. Half width on 60 (the limit) and 241, off again 39 and 234. Nothing refused, both eyes whole.
+- Three minutes in the world, nearly all in one spot. Not tried: choosing it in the game's menu while in 3D, and whether the game keeps the choice.
+
+**The second, wider copy of the scene at half width: seen with 0.3.0, gone with 9d8393b** (r26, 05:47:31 to 05:53:05, build 8dc7e0a; r27, 05:55:23 to 06:02:01). By eye, the same save, the same steps and camera.
+
+| Where | 0.3.0 | 9d8393b |
+|---|---|---|
+| where the save starts, turning; half width on, off, on | whole, 30 pictures: **this spot shows nothing**, so the earlier passes here were no proof | whole |
+| at the case, its key in reach; on, off, on | **on: the copy over both eyes, twice as wide** (a wall over the doorway, outlines of rug and figure at the right). Off: gone. On: back | whole, whole, whole |
+| carrying the case, before the lit window, as in the report; on, off, on | not tried | whole, whole, whole |
+| the same with dynamic: standing, turning, walking, half width off and on | not tried | whole, 9 pictures; 58 pairs, 232 shown |
+
+r27 first ran without `stereo.frame_gen=1`, which the lab's file of this build doesn't have, so the first switch to dynamic was refused as meant and the monitor turned 3D off (its `BAD` is that). Set live, it worked. The package of 0.4.0 has the line.
+What is proven is this one effect. Other effect graphs (the Hiss, the Gap at half width) go by the same sizes but weren't compared.
+
+## Half width: the effect graphs (done 2026-12-30: results just above)
+
+What failed in play: in one room a second, wider copy of the scene lay over the picture, with half width only. The cause is in raytracing.md, "Effect graphs". To see it, stand at the case with its key in reach; where the save starts there is nothing to see.
 The room is known and copies of the person's saves reach it, one from just before and one from just after (kept outside the repo; lab copies only). Order: the room with 0.3.0 first, so that the
 fault is known to show there; then 0.3.1; then the Gap, for the fog in stage e against f. The fault may show in the Gap too. `quiver lab shot <instance> --hdr` for each picture.
 

@@ -170,7 +170,7 @@ run once in the game, 2026-12-29: 114 pairs a second against 79 at full width wi
   written by `0x1b44e70` and always full). Each update `0x1b252a0` copies them into the graphs' resource and at a difference sends what restarts the graphs; `0x1b23580` hands the
   resource to the nodes `RenderResolution`, `OutputResolution`, `EngineTextureResolution`, `EngineDepthBufferResolution`, `EnginePassResolution`, and takes the view's jitter from it. So
   a graph that asks for the resolution got twice the width of the textures it works on. Since 0.3.1 the mod hooks `0x1b252a0` and leaves half the width in the resource; the globals stay (the HUD
-  reads them). A switch goes through the game's own change of resolution, once. Stand-in case `half`; **the effect itself hasn't been seen right in the game yet** (LAB.md, "Half width: the effect graphs").
+  reads them). A switch goes through the game's own change of resolution, once. Stand-in case `half`; **In the game** [by eye, 2026-12-30]: 0.3.0 shows the copy at the case in that room with half width on, 9d8393b doesn't (LAB.md, "The last launches of 2026-12-30").
 
 **Every use of the sizes that half width replaces** (all references to the four globals of the renderer and the three of the game, followed one by one; static):
 

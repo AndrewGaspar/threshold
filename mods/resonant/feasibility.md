@@ -619,7 +619,7 @@ The scene's depth is the close-up limit's (72 rows, every fourth texel), copied 
 
 **Checked** [M]: the projection and the page's transform agree (a waypoint on its object: -24.7 against -23.8 texels of 3840; the reticle on a wall: -25.8 against -25.5). Painting the page twice at 3840x2160: 0.4 ms of 19.6.
 A prompt behind the player's own arm goes to the arm's depth and back again when the arm is gone (0.3.2).
-**Not seen yet:** health bars, jump points, a marker behind a wall, a dialog panel, and the outlines.
+**Not seen yet:** health bars, jump points, a marker behind a wall, a dialog panel. **The outlines hold** [M, r23]: key and icon of a prompt at -10.36 and -10.37 texels. A part could stay on the screen for a moment after the camera stopped (seen once); fixed in 0.4.1, on the stand-in only.
 
 ## 18. The infinite hallway: pictures an effect graph feeds back to itself
 
@@ -729,7 +729,7 @@ the old ones back after it. Views that a set brings itself (shadow cascades) are
 | 3 | no such test for meshes in our renders (`0x6128e10`, the engine's own setting): what the second eye has anyway, and slower |
 | 0 | as the game has it |
 
-**In the game** [M, LAB.md, "0.3.2: one short launch"]: 0 specks in the left eye only; 1, 2 and 3 none in 30 pictures each; 1 and 2 take away nothing that 3 shows, in two places. 2 is no better than 1 there, so 1 stays the default. On the stand-in (`test/fake_cull.h`, case `culling`) the shader's arithmetic is done on numbers.
+**In the game** [M, LAB.md, "0.3.2: one short launch"]: 0 specks in the left eye only; 1, 2 and 3 none in 30 pictures each; 1 and 2 take away nothing that 3 shows, in two places. The specks are gone at 1 in a second room too (r23). 2 is no better than 1 there, so 1 stays the default. On the stand-in (`test/fake_cull.h`, case `culling`) the shader's arithmetic is done on numbers.
 
 **Open:** the terrain has the same fault, but its shader takes a matrix the processor makes (`0x31914e0`), so it isn't corrected. Pieces of ground missing beside a near object, in the first eye, would be this. A later fix.
 
