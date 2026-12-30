@@ -249,8 +249,15 @@ def fight():
     arm("now", {}, settle=0, pictures=1, then=go)
 
 
+def halves():
+    """Half width on and off again where the character stands, then once more while turning."""
+    arm("full", {"half_width": 0})
+    arm("half", {"half_width": 1}, then=slow_turn())
+    arm("full-again", {"half_width": 0}, then=slow_turn())
+
+
 PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
-         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "same": same, "page": page, "watch": watch, "fight": fight}
+         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "same": same, "page": page, "watch": watch, "fight": fight, "halves": halves}
 
 
 def act():

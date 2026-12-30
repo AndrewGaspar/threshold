@@ -30,6 +30,7 @@ cd "$HOME"; gone && exit 255; bash -c "$*"; rc=$?; gone && exit 255; exit $rc
 S
 printf '#!/bin/sh\necho busy 1\n' >"$t/.local/bin/vmstat"  # one line: the real one would outlive the rehearsal
 printf '#!/bin/sh\necho "${FREE:-24000}"\n' >"$t/.local/bin/nvidia-smi"
+printf '#!/bin/sh\n[ -e "$HOME/awake" ] && x=true || x=false; echo "[{\\"name\\":\\"DP-1\\",\\"dpmsStatus\\":$x}]"\n' >"$t/.local/bin/hyprctl"
 cat >"$t/.local/bin/quiver" <<'Q'
 #!/usr/bin/env python3
 import json, os, re, sys, time
@@ -39,6 +40,7 @@ home = os.environ["FAKE"]; I = home + "/Games/quiver-lab/instances/aberrant"; in
 a = [x for x in sys.argv[1:]]
 if a[0] == "--machine": a = a[2:]
 if a[0] == "playing": print('{"connected":true,"playing":[]}'); sys.exit()
+if a[0] == "stream": print("%s streaming" % I if os.path.exists(home + "/streams") else "no streams on this machine"); sys.exit()
 a = a[1:]
 if sys.argv[1] == "--machine" and time.time() < float(open(home + "/drop").read() if os.path.exists(home + "/drop") else 0):
     sys.exit("Error: lost the connection")
@@ -276,10 +278,10 @@ if [[ -n ${LONG:-} ]]; then
   [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
 fi
 if [[ -n ${NIGHT:-} ]]; then
-  export FULL=1 QUICK=.03 BUILDS=$t/builds SAVES=$t/saves; P=$here/night; T=$t/.cache/aberrant-long; g_=$t/.cache/aberrant-guard; st=$inst/lab/steam
+  lab=$inst/prefix/$at/renderer.ini; export FULL=1 QUICK=.03 BUILDS=$t/builds SAVES=$t/saves; P=$here/night; T=$t/.cache/aberrant-long; g_=$t/.cache/aberrant-guard; st=$inst/lab/steam
   for m in mod-3026cf2 mod-8dc7e0a; do mkdir -p "$BUILDS/$m"; cp "$here"/../dist/* "$BUILDS/$m/"; echo "$m" >"$BUILDS/$m/dxgi.dll"; done
   mkdir -p "$SAVES"/user-1229-{sinkhole,hallway/remote}; echo user-1229-hallway | tee "$SAVES/user-1229-hallway/remote/slot" >"$SAVES/user-1229-hallway/remote/preferences"
-  mkdir -p "$SAVES/user-1230-boss/remote"; echo user-1230-boss >"$SAVES/user-1230-boss/remote/slot"; echo x >"$SAVES/user-1230-boss/remotecache.vdf"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-hall-light"; echo user-1230-hall-light >"$SAVES/user-1230-hall-light/remote/slot"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-field-office"; echo user-1230-field-office >"$SAVES/user-1230-field-office/remote/slot"; mkdir -p "$BUILDS/mod-314068d"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-314068d/"; echo mod-314068d >"$BUILDS/mod-314068d/dxgi.dll"
+  mkdir -p "$SAVES/user-1230-boss/remote"; echo user-1230-boss >"$SAVES/user-1230-boss/remote/slot"; echo x >"$SAVES/user-1230-boss/remotecache.vdf"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-hall-light"; echo user-1230-hall-light >"$SAVES/user-1230-hall-light/remote/slot"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-field-office"; echo user-1230-field-office >"$SAVES/user-1230-field-office/remote/slot"; mkdir -p "$BUILDS/mod-314068d"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-314068d/"; echo mod-314068d >"$BUILDS/mod-314068d/dxgi.dll"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/package-0.4.2"; echo package-0.4.2 >"$BUILDS/package-0.4.2/dxgi.dll"
   printf 'x slot-0 auto-6- x' >"$SAVES/user-1229-hallway/remote/preferences_savegame"; echo last >"$SAVES/user-1229-hallway/remote/slot-0_auto-6-header"; echo wanted >"$SAVES/user-1229-sinkhole/slot-0_auto-4-header"
   echo user-1229-sinkhole >"$SAVES/user-1229-sinkhole/slot"; touch -d 2026-12-01 "$SAVES/user-1229-sinkhole/slot"  # some slots only
   mkdir -p "$st/remote"; echo own >"$st/remote/slot"
@@ -289,7 +291,8 @@ if [[ -n ${NIGHT:-} ]]; then
   game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }
   begin() { cp "$BUILDS/$1/dxgi.dll" "$inst/install/"; want 0 start "$2"; is "$(cat "$st/remote/slot")" "$3" "the save for it"; }
   want 1 start new; [[ ! -f $t/game ]] && echo "ok: not while an instance is up" || { echo FAIL; rc=1; }
-  touch "$t/down"; want 1 start new; is "$(cat "$st/remote/slot")" own "no build there: the saves are untouched"; want 0 put
+  touch "$t/down"; for f in awake streams; do touch "$t/$f"; want 1 start new; rm "$t/$f"; done; [[ ! -f $t/game ]] && echo "ok: not while the desktop is in use" || { echo FAIL; rc=1; }
+  want 1 start new; is "$(cat "$st/remote/slot")" own "no build there: the saves are untouched"; want 0 put
   touch "$t/wall-deaf"; want 1 start new; [[ ! -f $t/game ]] && echo "ok: no launch with the wallpaper playing" || { echo FAIL; rc=1; }; rm "$t/wall-deaf"; wall playing "as it was"
   begin mod-3026cf2 new user-1229-sinkhole; is "$(now mode) $(now ray_tracing) $(now half_width) $(now feedback) $(now culling) $(now ui_dump) $(now renderer)|" "sbs 1 0 2 1 0 |" "everything on, full width, the lab's switches there"
   is "$(cat "$st/remote/preferences") $(date -r "$st/remote/slot" +%F)" "user-1229-hallway 2026-12-01" "slots on top of a whole save folder, with their times"
@@ -310,6 +313,10 @@ if [[ -n ${NIGHT:-} ]]; then
   want 2 put nothing; want 0 put new; want 1 start new; is "$([[ -f $t/game ]] && echo up)" "" "no launch without the save for it"; want 0 put saves; is "$(ls "$T/saves" | wc -l)" 5 "the saves alone"
   want 0 put boss office; begin mod-314068d boss user-1230-boss; is "$(ls "$st/remote")" slot "that save whole, with nothing of another"; want 2 fight; want 0 flames 11; want 0 same; is "$(now mode) $(grep -c '"arm"' "$OUT"/same-*/arms.jsonl)" "sbs 4" "3D is on again"; want 0 page; is "$(now ui_dump) $(ls "$OUT"/page-*/shots/*.jpg | wc -l)" "0 3" "a page looked at"; want 0 watch 5; want 0 fight 5; is "$(now hiss_mask) $(now ui_dump) $(now mode)" "0 0 sbs" "as it was after the fight"; want 0 down; game_off
   begin mod-314068d office user-1230-field-office; want 0 page; want 0 fight 3; want 0 down; game_off
+  want 0 put evening light; begin package-0.4.2 evening user-1230-field-office; grep -q '"m_eDLSSFGMode": 6' "$lab" && echo "ok: with frame generation" || { echo "FAIL: no frame generation: $(cat "$lab")"; rc=1; }
+  want 0 halves; is "$(now half_width) $(now frame_gen)" "0 1" "full width again, generation allowed"; want 2 series; want 0 series 3
+  touch "$t/awake"; sleep 12; [[ -f $t/down ]] && grep -q 'desktop is in use' "$g_/ABORT" && echo "ok: down when the person comes back" || { echo "FAIL: goes on with the screens awake"; rc=1; }; rm "$t/awake"; want 1 page; game_off; wall playing "back after that"
+  touch "$t/down"; begin package-0.4.2 light user-1230-hall-light; want 0 series 3; want 0 down; game_off
   want 0 start plain; is "$(cat "$st/remote/slot") $(ls "$inst/install/dxgi.dll" 2>/dev/null | wc -l)" "user-1230-hall-light 0" "the game without the mod, with its save"; grep -q '"env.VKD3D_FRAME_RATE": "60"' "$t/edit" || { echo "FAIL: no limit without the mod"; rc=1; }
   grep -q '"env.VKD3D_CONFIG": "fault"' "$t/edit" && grep -q '"env.VKD3D_DEBUG": "err"' "$t/edit" || { echo "FAIL: no fault reports"; rc=1; }; echo "a line" >"$inst/lab/runs/r1/vkd3d.log"
   want 0 shot 1; want 0 key Return; want 1 same; is "$([[ -f $t/down ]] && echo down)" "" "still up after a look and a key"; want 0 down; game_off; wall playing "back after it"; is "$(cat "$OUT"/vkd3d-*.log | sort -u)" "a line" "vkd3d's log kept"

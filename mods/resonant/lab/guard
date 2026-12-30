@@ -2,7 +2,8 @@
 """Runs on rayblaster itself, so that a lost connection doesn't matter: takes the instance down and stays gone.
   guard INSTANCE MINUTES     (session watch starts it; its files are in ~/.cache/aberrant-guard)
   guard INSTANCE @EPOCH      until that moment instead
-Ends the run at the first: an Xid or NVRM line, a game of the person's, a present that hangs (the mod's stall report),
+  guard desk                 only says whether somebody uses the desktop; exit code 0: nobody does, 1: somebody, 2: can't tell
+Ends the run at the first: an Xid or NVRM line, a game of the person's, the desktop in use (a screen awake, a stream; twice running), a present that hangs (the mod's stall report),
 the game gone, no answer to whether the person plays (three times running), or MINUTES since the start.
 Writes why into ABORT; every later step of `session` then refuses. After a line of the kernel's it also leaves CARD-FAULT (nothing here removes
 it: no launch with rays until somebody has read it) and copies of the kernel's lines and the mod's log in fault/. It only ever touches
@@ -11,8 +12,8 @@ processes in its own instance's container, and never the driver, the session or 
 parents (a test of another agent's looks the same to the GPU). WHO stays on rayblaster; sign-in arguments are masked."""
 import glob, json, os, re, signal, subprocess, sys, threading, time
 
-inst = sys.argv[1]
-minutes = (float(sys.argv[2][1:]) - time.time()) / 60 if sys.argv[2][:1] == "@" else float(sys.argv[2])
+inst, until = (sys.argv[1:] + ["0"])[:2]
+minutes = (float(until[1:]) - time.time()) / 60 if until[:1] == "@" else float(until)
 home = os.path.expanduser("~")
 os.environ["PATH"] = f"{home}/.local/bin:{home}/.cargo/bin:" + os.environ["PATH"]
 os.environ["QUIVER_SOURCE"], os.environ["QUIVER_LAB_OWNER"] = "agent:aberrant", "claude:aberrant"
@@ -175,13 +176,32 @@ def plays():
         return None
 
 
+def desk():
+    """Who uses the desktop: "" if nobody does, None if that can't be told. The person's rule of 2026-12-30: our games only while the screens are asleep and nothing streams."""
+    run = f"/run/user/{os.getuid()}"
+    try:
+        sig = max(glob.glob(run + "/hypr/*/"), key=os.path.getmtime).rstrip("/").rsplit("/", 1)[1]
+        os.environ["XDG_RUNTIME_DIR"], os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = run, sig
+        awake = [m["name"] for m in json.loads(out("hyprctl", "monitors", "-j", t=5)) if m["dpmsStatus"]]
+    except Exception:
+        return None
+    s = out("quiver", "stream", "--list")
+    if s is None:
+        return None
+    return ", ".join([f"the screen {m} is awake" for m in awake] + ([] if s.startswith("no streams") else ["a stream goes out"]))
+
+
 def newest():
     d = sorted(glob.glob(runs + "/r[0-9]*"), key=lambda d: int(d.rsplit("r", 1)[1]))
     return d[-1] if d else ""
 
 
+if inst == "desk":
+    d = desk()
+    print("can't tell whether the desktop is in use" if d is None else d or "nobody uses the desktop")
+    sys.exit(2 if d is None else bool(d))
 threading.Thread(target=follow, daemon=True).start()
-old, blind, seen = newest(), 0, False
+old, blind, used = newest(), 0, 0
 say(f"watching {inst} for {minutes:.4g} minutes")
 n = 0
 while True:
@@ -202,9 +222,13 @@ while True:
             except Exception as e:  # never in the way of the take-down
                 say(f"WHO: {e!r}")
             down("the person started: " + ", ".join(p))
-        blind = blind + 1 if p is None or k is None else 0
+        d = desk()
+        used = used + 1 if d else 0
+        if used >= 2:
+            down("the desktop is in use: " + d)
+        blind = blind + 1 if p is None or k is None or d is None else 0
         if blind >= 3:
-            down("can't tell whether the person plays, or can't read the kernel log")
+            down("can't tell whether the person plays or uses the desktop, or can't read the kernel log")
         s = out("quiver", "lab", "status", inst, "--json")
         try:
             run = json.loads(s)["state"].get("run") or {}
