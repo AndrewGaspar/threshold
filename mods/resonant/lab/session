@@ -258,7 +258,6 @@ print(v.get("layout") if isinstance(v, dict) else v)'; }
   [[ $rc == 0 ]] && echo "layout: ok" || echo "layout: FAILED, see above"; exit $rc ;;
 half)
   ready; n=${2:?name}; rc=0; now_ok
-  S "grep -q '^half_width = ' $R/install/aberrant.ini || sed -i 's/^mode = .*/&\nhalf_width = 0/' $R/install/aberrant.ini" || exit 1; sleep 1
   for w in 0 1 2; do
     conf "[stereo]half_width=$((w % 2))"; sleep 3; now_ok; state >"$OUT/half-$n-$w.json"; L shot $I "$OUT/half-$n-$w.png" --settle 1
   done

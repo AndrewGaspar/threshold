@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Twenty minutes of play with path tracing in both eyes, with the exact package, before the person gets it. LAB.md has the plan.
+# Only after the coordinator's word, each launch. Everything that must not depend on the laptop's connection runs on rayblaster: the guard with
+# its end time, the launch, the monitor that turns 3D and rays off at a fault, and the parts (lab/longrun.py). Only menus need a look and a key from here.
+#   MOD=(the frozen mod folder) for every command; DRY=1 prints the lab commands
+#   put                         the package and the scripts to rayblaster, checked there; no game (do it before the slot: the upload is the slow part)
+#   END='45 minutes' launch      as the person starts: the package's own settings file, 3D off; their game settings with path tracing, DLSS Performance
+#   END='12 minutes' launch on   everything on from the first picture (the options and 3D), film grain off
+#   shot N, key K               into the world and through menus: a look before each key
+#   part NAME                   what goes on now, for the table: load, menu, scene
+#   do PART[:SECONDS] ...       parts on rayblaster, one after the other (list in lab/longrun.py); the first one is always `first`, or `stand` after `launch on`
+#   follow                      until those are done; can be cut off and called again
+#   flat                        3D and rays off, now, and no more parts
+#   down                        the end: stop, logs, kernel lines
+#   fetch NAME                  everything there into build/lab/longrun/NAME, pictures as JPEG but for `stills`, and the report
+set -uo pipefail
+me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/longrun}
+. "$me/common.sh"
+T=.cache/aberrant-long
+Q="export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER QUICK=${QUICK:-1}; quiver lab"
+sums() { (cd "$MOD" && sha256sum dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml); }
+bad() { S "cd $T; cat BAD 2>/dev/null"; }
+
+case ${1:-} in
+put)
+  sums >"$OUT/package.sha256" || exit 1
+  tar -C "$MOD" -c dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml >"$OUT/package.tar"
+  S "mkdir -p $T && rm -rf $T/mod && mkdir $T/mod && tar -x -C $T/mod" <"$OUT/package.tar" && S "cat >$T/longrun.py" <"$me/longrun.py" || exit 1
+  S "cd $T/mod && sha256sum -c -" <"$OUT/package.sha256" ;;
+launch)
+  how=${2:-off}; [[ $how == on || $how == off ]] || exit 2
+  "$me/rays3d" clear || exit 1; : "${END:?when the guard ends it, for date -d: 21:05, or 45 minutes from now as \"45 minutes\"}"
+  [[ -n ${DRY:-} ]] || { sums >"$OUT/package.sha256" && S "cd $T/mod && sha256sum -c --quiet -" <"$OUT/package.sha256"; } || { echo "rayblaster hasn't got this package: $0 put"; exit 1; }
+  "$me/session" unwatch 2>/dev/null; rm -f "$OUT/ABORT" "$OUT/stalls"; date +%s >"$OUT/t0"
+  "$me/session" settings 3840x2160 hdr rays half $([[ $how == off ]] || echo nograin) || exit 1
+  # 3D off is the package's own file. On: the same file with the person's three choices.
+  S "cd $T || exit 1; pkill -f '[l]ongrun.py .*$I'; rm -rf STOP BAD PART samples.jsonl bad-state.json shots perf monitor.log parts.log launch.log run
+     cp -r mod run; [ $how = off ] || sed -i 's/^mode = .*/mode = sbs/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 1/' run/aberrant.ini
+     echo menu >PART; grep -E '^(mode|ray_tracing|half_width|output) =' run/aberrant.ini" || exit 1
+  S "$Q edit $I net=quiver-only proton=$PROTON mod_dir=\$HOME/$T/run display=3840x2160@240 display.hdr=on sight=on log_file=run:aberrant.log \
+       'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= &&
+     quiver lab up $I && quiver lab exec $I -- test -w /dev/ntsync" || { echo "the instance isn't ready"; L down $I; exit 1; }
+  # The guard first, with its end as a time of day: nothing after this needs us.
+  S "mkdir -p $G && cat >$G/guard" <"$me/guard" || exit 1
+  S "cd $G; $MINE && kill \$(cat pid); rm -f ABORT WHO; e=\$(date -d '$END' +%s); [ \$e -gt \$((\$(date +%s) + 120)) ] || { echo 'END is over'; exit 1; }
+     setsid nohup python3 -I guard $I @\$e >log 2>&1 </dev/null & echo \$! >pid; sleep 4; cat log; $MINE" || { echo "no guard: not started"; L down $I; exit 1; }
+  ready; p=$(person_plays) && { echo "the person started something: $p"; "$0" down; exit 1; }
+  # A launch isn't sent twice: a second one would find launch.log.
+  S "cd $T || exit 1; [ -e launch.log ] && exit 0
+     setsid nohup python3 -I longrun.py launch $I >launch.log 2>&1 </dev/null &
+     setsid nohup python3 -I longrun.py monitor $I >monitor.log 2>&1 </dev/null &"
+  [[ -n ${DRY:-} ]] || for ((n = 0; n < 70; n++)); do sleep 3; x=$(S "grep '^launched' $T/launch.log" 2>/dev/null) && break; done
+  [[ -n ${DRY:-} || ${x:-} == 'launched: 0' ]] || { S "tail -20 $T/launch.log"; "$0" down; exit 1; }
+  sync_ok || abort "not on ntsync"
+  [[ -n ${DRY:-} ]] || for f in dxgi.dll aberrant.ini; do
+    x=$(S "cmp $T/run/$f $R/install/$f && sha256sum <$T/run/$f") || abort "$f in the game isn't the one given"; echo "$f: ${x:0:12}, the file given"; done
+  log | grep -aE 'swapchain|game build|engine:|rays:'
+  echo "into the world, a look before each key, then: $0 do $([[ $how == on ]] && echo stand:60 stills || echo first stills)" ;;
+part) ready; S "echo '${2:?name}' >$T/PART" ;;
+do)
+  ready; x=$(bad); [[ -z $x ]] || { echo "a fault is on record: $x"; exit 1; }; shift; [[ $# -gt 0 ]] || exit 2
+  S "pgrep -f '[l]ongrun.py act $I' >/dev/null" && { echo "parts are running: $0 follow"; exit 1; }
+  S "cd $T || exit 1; echo \"== $*\" >>parts.log; QUICK=${QUICK:-1} setsid nohup python3 -I longrun.py act $I $* >>parts.log 2>&1 </dev/null &" ;;
+follow)
+  [[ -z ${DRY:-} ]] || exit 0; sleep 2
+  while S "pgrep -f '[l]ongrun.py act $I' >/dev/null" 2>/dev/null; do sleep 5; done
+  S "cd $T; sed -n '/^== /h;//!H;\${x;p}' parts.log; tail -1 samples.jsonl; cat ~/$G/ABORT 2>/dev/null; exit 0"; x=$(bad); [[ -z $x ]] || { echo "BAD: $x"; exit 1; }; ready ;;
+flat)
+  S "touch $T/STOP; $Q set $I 'install:aberrant.ini:[stereo]mode=off' --wait; quiver lab set $I 'install:aberrant.ini:[stereo]ray_tracing=0' --wait" ;;
+down) S "touch $T/STOP; sleep 1; pkill -f '[l]ongrun.py .*$I'; exit 0"; "$me/session" down ;;
+fetch)
+  d=$OUT/${2:?name}; [[ ! -e $d ]] || { echo "$d is there already"; exit 1; }; mkdir -p "$d"
+  S "cd $T && for f in shots/*.png; do case \$f in *stills*) ;; *) magick \"\$f\" -resize 50% -quality 88 \"\${f%.png}.jpg\" && rm \"\$f\" ;; esac; done; exit 0"
+  [[ -n ${DRY:-} ]] || for try in 1 2 3; do
+    "${SSH[@]}" "cd $T && tar -c samples.jsonl *.log run/aberrant.ini shots \$(ls -d BAD bad-state.json perf 2>/dev/null)" </dev/null | tar -x -C "$d" && [[ ${PIPESTATUS[0]} == 0 ]] && break; reach || exit 1; done
+  log >"$d/aberrant.log"; k=$(kernel "$(cat "$OUT/t0")"); echo "kernel lines since the launch: ${k:-none}"
+  python3 -I "$me/longrun.py" report "$d" | tee "$d/report.txt"; [[ ${PIPESTATUS[0]} == 0 && -z $k ]] ;;
+shot | key) exec "$me/session" "$@" ;;
+*) sed -n 2,19p "$0"; exit 2 ;;
+esac
