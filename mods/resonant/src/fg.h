@@ -15,7 +15,8 @@ bool fg_wanted();  // the switch
 bool fg_install();  // between hook_batch_begin and hook_batch_end, once; false: frame generation goes on being refused
 
 // The renderer's thread, before every update's renders: is frame generation on, and may a pair run with it?
-// `reason`: why not; empty while the switch is off.
+// `reason`: why not; empty while the switch is off; kFgWaits: only until the game is ready, at its start.
+constexpr char kFgWaits[] = "waiting";
 bool fg_takes(const void* self, bool on, bool own_viewports, bool half_width, std::string* reason);
 
 // Around each render of a pair (eye 1 or 2; 0 does nothing): the second eye gets its own set of the pictures the game copies

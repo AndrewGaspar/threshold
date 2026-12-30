@@ -1638,6 +1638,21 @@ int main(int argc, char** argv) {
       frame(w), frame(w);
       CHECK(eyes(mode, frames));
     }
+    CHECK(read_log().find("for 3D, turn on \"Frame generation in 3D\"") != std::string::npos);
+    // On from the launch: during the logos there is no upscaler yet. The game's own picture, one line that asks for nothing, then 3D.
+    CHECK(read_log().find("still starting it") == std::string::npos);
+    at<uint32_t>(0x6117cd4) = 0;
+    frame(w), frame(w);
+    CHECK(screen.size() == 1 && sl[1].mode == 3 && sl[2].mode == 0 && count_of(read_log(), "still starting it: 3D follows by itself") == 1);
+    at<uint32_t>(0x6117cd4) = 2;
+    frame(w), frame(w);
+    CHECK(eyes(3, 5) && read_log().find("it needs DLSS") == std::string::npos);
+    at<uint32_t>(0x6117cd4) = 1;  // another upscaler is said
+    frame(w), frame(w);
+    CHECK(screen.size() == 1 && read_log().find("it needs DLSS as the upscaler") != std::string::npos);
+    at<uint32_t>(0x6117cd4) = 2;
+    frame(w), frame(w);
+    CHECK(eyes(3, 5));
     CHECK(!sl_apart && !sl_alone);
     if (getenv("SHOW")) puts(read_log().c_str());
     puts(fails ? "FAILED" : "PASSED");

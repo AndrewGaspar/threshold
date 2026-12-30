@@ -223,6 +223,7 @@ std::string refusal(const Frame& f, bool* refused) {
   }
   // One instance for the whole engine (raytracing.md section 4).
   if (global<uint8_t>(kNrd) && rt) return "ray tracing uses the NRD denoiser: 3D doesn't work with that. Turn on Ray Reconstruction in the game's display settings";
+  if (g_frame_gen && g_fg_reason == kFgWaits) return "frame generation is on, and the game is still starting it: 3D follows by itself";
   if (g_frame_gen)
     return g_fg_reason.empty() ? "frame generation is on in the game's display settings: for 3D, turn on \"Frame generation in 3D\" in the mod's options "
                                  "(frame_gen = 1 in aberrant.ini), or turn it off there"

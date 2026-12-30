@@ -141,9 +141,12 @@ void hk_tag_pictures(void* picture, uint8_t format) {
 GetState_t o_get_state;
 SetOptions_t o_send_options;
 
+// Pictures shown for the last present. Its own options come after both questions; with those off Streamline repeats an old number.
+uint32_t shown_last(const State& s) { return g_mode == kModeOff ? 1 : s.presented; }
+
 int our_get_state(const Viewport& v, State& s, const void* options) {
   const int r = o_get_state(v, s, options);
-  if (!r) g_status[0] = s.status, g_presented[0] += s.presented, g_most = s.most, g_now = s.presented, g_dynamic = s.dynamic != 0;
+  if (!r) g_status[0] = s.status, g_presented[0] += g_now = shown_last(s), g_most = s.most, g_dynamic = s.dynamic != 0;
   return r;
 }
 
@@ -202,7 +205,7 @@ int our_send_options(const Viewport& v, GameOptions& o) {
     g_result[1] = o_send_options(right, o);
     g_right_used = shown != kOwn;
     State s;
-    if (!o_get_state(right, s, nullptr)) g_status[1] = s.status, g_presented[1] += s.presented;
+    if (!o_get_state(right, s, nullptr)) g_status[1] = s.status, g_presented[1] += shown_last(s);
     if (shown == kPair && (r || g_result[1])) {  // one eye refused: the other doesn't generate alone, not even for this present
       o.mode = kModeOff, o.frames = 1;  // 1: a count it finds too high is refused even with the mode off
       o_send_options(v, o), o_send_options(right, o);
@@ -278,10 +281,11 @@ bool fg_takes(const void* self, bool on, bool own_viewports, bool half_width, st
   else if (!g_installed) *reason = "its functions aren't what the mod expects";
   else if (g_failed) *reason = "Streamline refused it for two eyes";
   else if (fsr) *reason = "only DLSS frame generation works for two eyes, not FSR's";
+  else if (!global<uint32_t>(kUpscaler)) *reason = kFgWaits;  // the logos: the game chooses it only after them
   else if (global<uint32_t>(kUpscaler) != 2 || !own_viewports) *reason = "it needs DLSS as the upscaler, and stage d or later";
   else if (!half_width) *reason = "not yet with full side-by-side";
   // Or a first pair would get the options for one eye only. In the game they are there from its first present on.
-  else if (!global<void*>(kGetState) || !global<void*>(kSendOptions)) *reason = "the game hasn't asked Streamline for it yet";
+  else if (!global<void*>(kGetState) || !global<void*>(kSendOptions)) *reason = kFgWaits;
   else return g_running = true;
   return g_running = false;
 }
