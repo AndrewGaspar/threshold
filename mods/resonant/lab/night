@@ -19,7 +19,7 @@ export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/bui
 T=.cache/aberrant-long
 B=${BUILDS:-$HOME/.cache/threshold/scratch/aberrant} V=${SAVES:-$HOME/.cache/threshold/saves/control-resonant}
 #                 the frozen mod folder; the save; settings on top of "everything on"; minutes for the guard, menus included
-declare -A MODS=([new]=mod-cf1a6d4 [old]=mod-8dc7e0a [hall]=mod-hallway-25b51fc) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway)
+declare -A MODS=([new]=mod-e735509 [old]=mod-8dc7e0a [hall]=mod-hallway-25b51fc) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway)
 # The one of its slots that is wanted; else the last one written. `start` puts it where the game's "Continue" looks, in the lab copy.
 declare -A SLOT=([user-1229-sinkhole]=auto-4)
 declare -A HALF=([new]=0 [old]=1 [hall]=0) END_=([new]=35 [old]=15 [hall]=55)
