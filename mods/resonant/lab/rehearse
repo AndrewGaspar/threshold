@@ -232,7 +232,9 @@ fi
 if [[ -n ${NIGHT:-} ]]; then
   export FULL=1 QUICK=.03 BUILDS=$t/builds SAVES=$t/saves; P=$here/night; T=$t/.cache/aberrant-long; g_=$t/.cache/aberrant-guard; st=$inst/lab/steam
   for m in mod-cf1a6d4 mod-8dc7e0a mod-hallway-25b51fc; do mkdir -p "$BUILDS/$m"; cp "$here"/../dist/* "$BUILDS/$m/"; echo "$m" >"$BUILDS/$m/dxgi.dll"; done
-  for v in user-1229-sinkhole user-1229-hallway; do mkdir -p "$SAVES/$v/remote"; echo "$v" >"$SAVES/$v/remote/slot"; done; mkdir -p "$st/remote"; echo own >"$st/remote/slot"
+  mkdir -p "$SAVES"/user-1229-{sinkhole,hallway/remote}; echo user-1229-hallway | tee "$SAVES/user-1229-hallway/remote/slot" >"$SAVES/user-1229-hallway/remote/preferences"
+  echo user-1229-sinkhole >"$SAVES/user-1229-sinkhole/slot"; touch -d 2026-12-01 "$SAVES/user-1229-sinkhole/slot"  # some slots only
+  mkdir -p "$st/remote"; echo own >"$st/remote/slot"
   : >"$t/kernel"; printf '#!/bin/sh\ncase " $* " in *" -kf "*) exec tail -f -n0 %s ;; *) cat %s ;; esac\n' "$t/kernel" "$t/kernel" >"$t/.local/bin/journalctl"; chmod +x "$t/.local/bin/journalctl"
   trap 'kill $g $(cat "$t/game" "$g_/pid" 2>/dev/null) 2>/dev/null; pkill -f "^tail -f -n0 $t/kernel"; pkill -f "(longrun|night).py .* aberrant( |$)"; rm -rf "$t"' EXIT
   game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }
@@ -240,6 +242,7 @@ if [[ -n ${NIGHT:-} ]]; then
   want 1 start new; [[ ! -f $t/game ]] && echo "ok: not while an instance is up" || { echo FAIL; rc=1; }
   touch "$t/down"; want 1 start new; is "$(cat "$st/remote/slot")" own "no build there: the saves are untouched"; want 0 put
   begin mod-cf1a6d4 new user-1229-sinkhole; is "$(now mode) $(now ray_tracing) $(now half_width) $(now feedback) $(now ui_dump) $(now renderer)|" "sbs 1 0 0 0 |" "everything on, full width, the lab's switches there"
+  is "$(cat "$st/remote/preferences") $(date -r "$st/remote/slot" +%F)" "user-1229-hallway 2026-12-01" "slots on top of a whole save folder, with their times"
   want 0 key w; want 1 hallway; want 2 forms sbs; want 2 specks 5; want 0 basics; want 0 look; want 0 sinkhole; want 0 costs
   is "$(ls -d "$OUT"/basics-*/shots/*basics-fade-front*.jpg | wc -l) $(grep -c '"arm"' "$OUT"/sinkhole-*/arms.jsonl)" "2 4" "pictures and numbers fetched"
   is "$(now half_width) $(now ui_hidden) $(now ui_fade) $(now mode)" "0 front 60 sbs" "as it was after the parts"

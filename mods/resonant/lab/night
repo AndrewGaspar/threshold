@@ -29,17 +29,23 @@ put)
     S "mkdir -p $T/builds && rm -rf $T/builds/$b && mkdir $T/builds/$b && tar -x -C $T/builds/$b" <"$OUT/put.tar" && S "cd $T/builds/$b && sha256sum -c --quiet -" <"$OUT/$b.sha256" || exit 1
     echo "$b: $(cut -c1-12 "$OUT/$b.sha256" | head -1) there"
   done
+  # Whole save folders have `remote`. One with some slots only goes on top of the whole one: nothing the game expects is missing then.
+  w=$V/${SAVE[hall]}/remote; trap 'rm -f "$OUT/put.tar"' EXIT
   for v in $(printf '%s\n' "${SAVE[@]}" | sort -u); do
-    tar -C "$V/$v" -c remote >"$OUT/put.tar" || exit 1
-    S "umask 077; mkdir -p $T/saves && rm -rf $T/saves/$v && mkdir $T/saves/$v && tar -x -C $T/saves/$v && ls $T/saves/$v/remote | wc -l" <"$OUT/put.tar" || exit 1
-  done; rm -f "$OUT/put.tar"
+    tar -C "$w" -c . >"$OUT/put.tar" && S "umask 077; mkdir -p $T/saves && rm -rf $T/saves/$v && mkdir -p $T/saves/$v/remote && tar -x -C $T/saves/$v/remote" <"$OUT/put.tar" || exit 1
+    [[ $V/$v/remote == "$w" ]] || { tar -C "$V/$v" -c . >"$OUT/put.tar" && S "tar -x -C $T/saves/$v/remote" <"$OUT/put.tar" || exit 1; }
+    have=$([[ -d $V/$v/remote ]] && cd "$V/$v/remote" || cd "$V/$v"; find . -type f -exec sha256sum {} + | sort)
+    there=$(S "cd $T/saves/$v/remote && find . -type f -exec sha256sum {} + | sort") || exit 1
+    [[ -n $have && -z $(comm -23 <(echo "$have") <(echo "$there")) ]] || { echo "$v isn't there as it is here"; exit 1; }
+    echo "$v: $(wc -l <<<"$there") files there, $(wc -l <<<"$have") of its own"
+  done
   for f in longrun.py night.py; do S "cat >$T/$f" <"$me/$f" || exit 1; done ;;
 start)
   b=${2:?new, old or hall}; [[ -n ${MODS[$b]:-} ]] || exit 2; v=${SAVE[$b]}
   "$me/rays3d" clear || exit 1
   [[ -n ${DRY:-} ]] || S "cd $T/builds/$b && sha256sum -c --quiet -" <"$OUT/$b.sha256" || { echo "rayblaster hasn't got this build: $0 put"; exit 1; }
   # The instance is down (clear says so). Its own saves are kept once; each start gets fresh copies of the ones for it.
-  S "set -e; [ -d $T/saves/$v/remote ]; cd $R/lab/steam; [ -e remote.own ] || mv remote remote.own; rm -rf remote; cp -r ~/$T/saves/$v/remote remote; ls remote | wc -l
+  S "set -e; [ -d $T/saves/$v/remote ]; cd $R/lab/steam; [ -e remote.own ] || mv remote remote.own; rm -rf remote; cp -a ~/$T/saves/$v/remote remote; ls remote | wc -l
      cd ~/$T; rm -rf mod arms.jsonl; cp -r builds/$b mod" || { echo "the save isn't in place: not started"; exit 1; }
   for f in longrun.py night.py; do S "cat >$T/$f" <"$me/$f" || exit 1; done
   echo "$b" >"$OUT/build"
