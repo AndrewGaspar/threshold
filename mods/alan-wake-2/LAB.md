@@ -584,6 +584,26 @@ r5, 36 minutes, 88,196 pairs (25 minutes with 3D), failed 0. Ended when the pers
 Not reached: a fight, being hit, dying, a video on a screen in the world.
 For the next time: the pause menu's Load list has Chapter Select (hold space; only in our copy). Drive with one script on rayblaster (`lab/walk`): calls through the laptop hung for up to 100 s, `slot stop` among them, which now takes the instance down first and over there.
 
+## Results: the timing slot, `overlap-long` r7 to r9, 2026-12-30 15:42-16:10 [measured, under the GPU lock]
+
+c96e049 (0.1.8 with the profiler), GE-Proton11-12-hypxr-aw2 on ntsync, 1920x1080 at 240 Hz, DLSS from 720p, no vertical sync, no limit, RT, PT, RR and FG off. Start of chapter "Return 7", nobody moved. Medians of 3 rounds of 20 s. rayblaster otherwise idle: every round "quiet", 0.6 to 0.8 of a core used by others, the user out, screens asleep, the video wallpaper paused (it already was). No Xid or NVRM line in three launches.
+
+| | 2D fps | slowest 1 % | ms | 3D fps | slowest 1 % | ms | 3D of 2D |
+|---|---|---|---|---|---|---|---|
+| r7, as shipped (all 32 processors) | 75.7 | 63.5 | 13.2 | 42.4 | 35.8 | 23.6 | 56 % |
+| r7, `perf cache`: all 32 | 75.8 | 63.5 | 13.2 | 42.3 | 36.7 | 23.7 | 56 % |
+| r7, `perf cache`: affinity moved live to the 16 with the large cache | 96.3 | 85.2 | 10.4 | 54.1 | 48.7 | 18.5 | 56 % |
+| r8, launched with `PROTON_CPU_TOPOLOGY=16:0,...,7,16,...,23` | **100.7** | 88.6 | 9.9 | **55.6** | 49.6 | 18.0 | 55 % |
+
+- **82 and 47 (r6) are not confirmed**: 75.7 and 42.4, 8 to 10 % less, twice in the same launch. The ratio is the same. Why the level differs isn't known: another build (the profiler, idle here), and r6 didn't record where the busy thread ran.
+- **The large cache brings +27 % in 2D and +28 % in 3D** live, +33 % and +31 % when the game is launched for it (another launch, so that extra part is less certain). Without it the busiest thread runs on the half with the small cache: at most 10 % of the samples on the large one. 3D still stays under 60 here.
+- **The second eye** [profiler, 10 s each, all 32 processors, it slows the game by 7 to 9 %]: 25.3 ms an update, first eye 13.9, second 10.3, our own work and the rest about 1. 2D: 13.5 for the world. The renderer's thread doesn't wait (0.01 ms): it's all processor work, and the second eye costs 74 % of the first.
+- It isn't one thing. The second eye's 10.3 ms are the same passes at 0.6 to 0.9 of the first eye's time: 9.8 in running the frame's passes (0x22cf3d0), of these 2.3 in 0x22cd530, 1.7 in the scene update (0x2233b20), 1.0 in 0x2257ee0, 1.1 in 0x22cdf00.
+- **One candidate to save**: 0x22ff820, 1.5 ms in the second eye, copies the same descriptors into the same frame slot as in the first (STEP3.md) [static]. Skipping it would bring at most 6 % in 3D. Not tried.
+- The other 30 or so workers use about 4 ms each an update in the kernel and wait 90 % of the samples.
+
+**The fade (r9, 7a98827: 0.1.6 with the recorder, 1080p60)**: earliest save, fade from black into the world. **0.1.6 gets it wrong**: 35 frames with the left half black while the right shows the picture (mean 0.0 against 45.3), then 20 frames with the left darker (11.0 against 26.3). 0.1.8 showed the same fade alike in both halves in r5 (6.28/6.29 up to 25.10/24.98). So the fix of 0.1.7 is confirmed in the game at this fade.
+
 ## Results: the slow chapter start, `overlap-long` r6, 2026-12-30 12:08-12:20 [measured, under the GPU lock]
 
 47cd913 (0.1.8), Proton and settings as in r5, but 1920x1080 at 240 Hz, no vertical sync, no frame limit, vkd3d's messages off. Start of chapter "Return 7", nobody moved. `quiver lab bench`, 2D, 3D, 3D with our trace on in turn, 3 rounds of 20 s. Quiver r2840 on rayblaster; `QUIVER_REPLAY_CAPTURE_SOCKET` was not in the game's environment, so no 3D replay was recorded. No Xid or NVRM line.
@@ -610,7 +630,7 @@ For the next time: the pause menu's Load list has Chapter Select (hold space; on
 
 ## The next launches, planned 2026-12-29 [not run]
 
-**Next slot, 2026-12-30, on the coordinator's word, nothing else running on rayblaster:**
+**The slot of 2026-12-30, 15:42 (done, results above):**
 
 1. New build with the profiler, slow chapter start, 1080p at 240 Hz, no limit: `THIRD=none perf run 3` (three clean rounds of 2D and 3D, the baseline), `perf cache 3` (all 32 logical processors against the 16 with the large cache, live, in turn), `perf profile 10` (last: it slows the game a little).
 2. If the large cache helps: a second launch with `env.PROTON_CPU_TOPOLOGY=16:0,1,2,3,4,5,6,7,16,17,18,19,20,21,22,23`, `THIRD=none perf run 3`. The game then makes its workers for 16 processors, which is what a user could set per game.
