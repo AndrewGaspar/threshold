@@ -14,8 +14,9 @@
 #     only         generated pictures alone on the screen, if Streamline lets us
 #     dynamic      the game's dynamic mode, aimed at the display's refresh rate (HZ)
 #     factors      the same, aimed at 2, 3 and 4 times the rate measured here, then in turns, so that the factor changes while running
-#     menu         pause and back: nothing generated for the menu, both eyes after it
 #     twod         3D off and on: the game's own frame generation in between
+#     menu         last, everything else is saved by then (the card hung in a menu once): pause and back, nothing generated for the menu,
+#                  both eyes after it. THEN=6: opened with FG, changed to dynamic mode while it is open, so once is enough for both
 #   FG=6           before menu, twod or hold: with dynamic mode instead of 2x (`run` does both)
 #   hold NAME SEC  while something else happens (a load, a cutscene, walking): no half black in any picture, no refusal
 #   down           stop, fetch the log, down
@@ -146,6 +147,7 @@ continue_from() {  # SLOT, in the lab's copy of the saves, goes where the game's
      [ \"\$last\" = $SLOT ] || for f in slot-0_$SLOT-*; do cp \"\$f\" slot-0_\$last-\${f#slot-0_$SLOT-}; done" || { echo "the save $SLOT isn't in place: not started"; return 1; }
 }
 unlaunch() { echo "$*"; "$me/step3" down; wallpaper restore; keep_kernel failed; exit 1; }  # a launch that came to nothing leaves nothing up
+save_all() { log >"$OUT/$1.log"; keep_kernel "$1"; }  # pictures and results are here already
 menu_rate() {  # the first menu ran at over 200 a second without a limit
   [[ -z ${DRY:-} ]] || return 0
   state >"$OUT/a.json"; sleep 3; state >"$OUT/b.json"
@@ -221,6 +223,7 @@ factors)
 menu)
   begin "menu, FG=$FG"; conf "[debug]renderer=fg$FG$PT"; sleep 3; L key $I Escape; sleep 8; look menu
   viewports menu || bad "in the menu"
+  if [[ -n ${THEN:-} ]]; then FG=$THEN; conf "[debug]renderer=fg$FG$PT" || bad "the config wasn't read"; sleep 4; viewports menu || bad "in the menu, changed to FG=$FG"; fi
   L key $I Escape; sleep 3; look after-menu; viewports $(asked) && record after-menu still "$(each)" || bad "after the menu"; now_ok ;;
 twod)
   begin "3D off and on, FG=$FG"; conf "[debug]renderer=fg$FG$PT" '[stereo]mode=off'; sleep 4; look twod; viewports own || bad "3D off"
@@ -228,8 +231,10 @@ twod)
   viewports $(asked) && record after-2d still "$(each)" || bad "3D on again"; now_ok ;;
 run)
   # 2x and all that goes with it first, then 3x and 4x, then dynamic.
-  for s in control "on 1" only menu twod "on 2" "on 3" dynamic factors; do "$0" $s || exit 1; done
-  for s in menu twod; do FG=6 "$0" $s || exit 1; done
+  for s in control "on 1" only twod "on 2" "on 3" dynamic factors; do "$0" $s || exit 1; done
+  FG=6 "$0" twod || exit 1
+  save_all before-menu; say "ALL STEPS but the menu ok by the numbers"
+  FG=1 THEN=6 "$0" menu || exit 1
   conf '[debug]renderer=fg0'; say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png" ;;
 hold)
   n=${2:?name} s=${3:?seconds}; begin "$n for $s s, FG=$FG"; conf "[debug]renderer=fg$FG$PT"; [[ -n ${DRY:-} ]] || from=$(log | wc -l)
@@ -238,5 +243,5 @@ hold)
   ! grep -qaE 'refused it|(LEFT|RIGHT) BLACK after' "$OUT/hold-$n.log" || bad "$n: see above"; say "  $n ok" ;;
 down)
   "$me/step3" down; rc=$?; wallpaper restore || { echo "the wallpaper isn't back"; rc=1; }; keep_kernel end || rc=1; exit $rc ;;
-*) sed -n 2,28p "$0"; exit 2 ;;
+*) sed -n 2,24p "$0"; exit 2 ;;
 esac

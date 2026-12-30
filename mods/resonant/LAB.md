@@ -902,6 +902,7 @@ mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world
 mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 15 minutes; UPTO=2x: only the first part
 mods/resonant/lab/fg-pt hold walk 120      # then hold load 60, hold cutscene 60
 mods/resonant/lab/fg-pt perf               # camera still; takes the GPU lock; the only part without the limit of 60
+FG=1 THEN=6 mods/resonant/lab/fg-pt menu   # last: the pause menu, once
 mods/resonant/lab/fg-pt down
 ```
 
@@ -912,10 +913,10 @@ mods/resonant/lab/fg-pt down
 | half, control | half width | the same; every picture ok: the reference for the rest |
 | on 1 | 2x | both viewports, two pictures per pair, every one ok |
 | switch | the size changes while pictures are generated | six times without a fault; memory doesn't grow from round to round |
-| menu, twod, stand | menus, 3D off and on, a minute | as for `lab/fg`, with the rays' counts still right |
+| twod, stand; menu last | 3D off and on, a minute; the pause menu | as for `lab/fg`, with the rays' counts still right |
 | on 2, on 3 | 3x and 4x | only after all of 2x: 3 and 4 pictures for each pair, every one ok |
 | dynamic, factors | dynamic mode, and the factor changing while running | as for `lab/fg` |
-| switch, menu, twod, stand with `FG=6` | the same as with 2x, in dynamic mode | the same |
+| switch, twod, stand with `FG=6` | the same as with 2x, in dynamic mode | the same |
 
 **Not faults of frame generation**: the build has 0.3.1, whose markers and reticle at their depth, dialog backdrops and effect graphs at half width have not run in the
 game either. A wrong picture is first compared with `renderer=fg0`, then with `half_width = 0`, `ui_markers = 0` and `ui_reticle = 0` (all live), before anything is
@@ -948,7 +949,9 @@ mods/resonant/lab/fg down              # after every end, a bad one too: it puts
 - `launch` asks `rays3d clear`: nothing else up, no Xid in the last hour, no lab run on rayblaster for 2 minutes. It keeps the kernel's lines at the start and at the end (`kernel-TIME-….log`).
 - The video wallpaper is paused before the game starts and put back by `down`. The code is `lab/night`'s, shared in `lab/common.sh`; until it is there, `launch` refuses.
 - Into the world with "Continue", not through the Load Game screen: it takes the save played last, or the one named with `SLOT=auto-4 … launch` (only in the lab's copy). `hold load` is a reload from the pause menu; if that goes
-  through the Load Game screen, leave it out. `run` opens the pause menu twice, which `menu` is there to check.
+  through the Load Game screen, leave it out.
+  `run` opens the pause menu once, as its last step, with the log and the kernel's lines saved before it: opened with 2x and changed to dynamic mode while it is open. Not checked any more: coming
+  back from the menu with 2x. `lab/fg-pt run` doesn't open it: there `menu` is a command of its own, after `perf`.
 - `key` takes a picture 1 s after each key. A launch that comes to nothing (no hooks, no limit, not on ntsync) takes the instance down itself.
 
 | Step | Question | Done when |
@@ -956,11 +959,12 @@ mods/resonant/lab/fg down              # after every end, a bad one too: it puts
 | control | what do the checks say without generated pictures? | every picture ok |
 | on 1 | 2x: does Streamline take both viewports? | status 0 for both, both present, 2 pictures for each pair; every picture ok |
 | only | generated pictures alone | the same, one picture per pair |
-| menu, twod | menus, 3D off and on | nothing generated in halves for a menu; both eyes afterwards |
+| twod | 3D off and on | both eyes afterwards |
 | on 2, on 3 | 3x and 4x | as for 2x, with 3 and 4 pictures for each pair |
 | dynamic | the game's dynamic mode, aimed at the display | supported; it generates; every picture ok. Read the pictures per second: near 240? |
 | factors | aimed at 2, 3 and 4 times the rate measured there; then at 2 and 4 in turns | the factor asked for each time; then both, changing, with every picture ok, still and turning |
-| menu, twod with `FG=6` | the same in dynamic mode | the same |
+| twod with `FG=6` | the same in dynamic mode | the same |
+| menu, last | the pause menu, opened with 2x, dynamic mode from then on | nothing generated in halves for the menu in either mode; both eyes afterwards, in dynamic mode |
 
 **How every picture is checked.** With `[debug] pictures = 1` the mod reads nine rows of each picture right before it goes to the real swapchain, which is
 where Streamline presents its generated ones too [G: seen for rendered ones only]. Each is checked for a black or darker half. `record = 240:NAME` keeps

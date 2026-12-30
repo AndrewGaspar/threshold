@@ -146,6 +146,7 @@ if [[ $rays && $PART == run ]]; then
 is "$(sed -n 's/^max_fps = //p' "$inst/install/aberrant.ini")" 60 "the limit is back after perf"
   grep -q '50.0/s), 1500 presented' "$OUT/result.txt" && echo "ok: perf notes the rates" || { echo "FAIL: no rates"; rc=1; }
   want 0 hold load 2
+  FG=1 THEN=6 SHOW=20 want 0 menu
   want 0 down
   finish
 fi
@@ -205,6 +206,7 @@ is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is 
 is "$(ls "$inst/lab/steam/remote" | wc -l)" 4 "a copy of the saves"
 [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
 SHOW=150 want 0 run
+is "$(grep -c "^== menu" "$OUT/result.txt") $(ls "$OUT"/before-menu.log | wc -l)" "1 1" "the menu once, the log saved before it"
 want 0 hold load 2
 echo '[1.0 1] picture: pair 9: LEFT BLACK after 3 pictures' >"$t/line"; (sleep 1.5; cat "$t/line" >>"$inst/lab/runs/r1/aberrant.log") & want 1 hold load 3
 echo stopped >"$t/.cache/$name-guard/ABORT"; want 1 on 1

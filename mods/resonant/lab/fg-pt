@@ -14,10 +14,11 @@
 #     control      half width: every picture checked, still and turning; what the next steps are compared with
 #     on 1         2x: both viewports, every presented picture, still and turning
 #     switch       half width off and on three times while pictures are generated
-#     menu, twod   as in lab/fg
-#     on 2, on 3, dynamic, factors   as in lab/fg: 3x, 4x, then dynamic mode; then switch, menu and twod again with FG=6 (dynamic)
+#     twod         as in lab/fg
+#     on 2, on 3, dynamic, factors   as in lab/fg: 3x, 4x, then dynamic mode; then switch and twod again with FG=6 (dynamic)
 #   hold NAME SEC  while something else happens (stand, walk, load, cutscene)
 #   perf           camera still, under the GPU lock: pairs and pictures per second without, with 2x, 3x, 4x and dynamic
+#   menu           not in `run`: the very last command, after perf, as in lab/fg: FG=1 THEN=6 menu
 #   down           stop, fetch the log, down
 # Files: build/lab/fg-pt (never into the repo). PAN, PAN_STEP: as in lab/fg.
 set -uo pipefail
@@ -76,11 +77,11 @@ switch)
   record after-switch still "$(each)" || bad "after switching half width" ;;
 run)
   # 2x and all that goes with it first, then 3x and 4x, then dynamic. UPTO=2x: only the first.
-  for s in flat full half control "on 1" switch menu twod; do "$0" $s || exit 1; done
+  for s in flat full half control "on 1" switch twod; do "$0" $s || exit 1; done
   "$0" hold stand 60 || exit 1; viewports 1 1 || bad "after standing a minute"
   if [[ ${UPTO:-} != 2x ]]; then
     for s in "on 2" "on 3" dynamic factors; do "$0" $s || exit 1; done
-    for s in switch menu twod "hold stand-dynamic 60"; do FG=6 "$0" $s || exit 1; done; viewports 3 || bad "after standing a minute"
+    for s in switch twod "hold stand-dynamic 60"; do FG=6 "$0" $s || exit 1; done; viewports 3 || bad "after standing a minute"
   fi
   say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png. Frame generation is still on" ;;
 perf)
@@ -93,5 +94,5 @@ perf)
   conf "[debug]max_fps=$CAP" '[debug]pictures=1' "[debug]renderer=fg0$PT" || bad "the limit isn't back"; sleep 2; now_ok; [[ -z ${DRY:-} ]] || exit $rc
   say "  $SIZE${HDR:+ HDR}, DLSS Performance, half width per eye, no limit on the rate, under the GPU lock, 5 s of settling included:"
   log | tail -n +$((from + 1)) | grep -aoE 'renderer: "fg[0-9].* for .*' | sed -E 's/"(fg[0-9])[^"]*"/\1/; s/^/  /' | tee -a "$OUT/result.txt"; exit $rc ;;
-*) sed -n 2,22p "$0"; exit 2 ;;
+*) sed -n 2,23p "$0"; exit 2 ;;
 esac
