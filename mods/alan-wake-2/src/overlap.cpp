@@ -217,7 +217,7 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
     std::lock_guard lk(g_mu);
     if (why != g_no_pair) {
       static int said = 0;
-      if (said++ < 60) TH_LOG("stereo: %s: %s", why.empty() ? "3D is possible now" : "no 3D", why.empty() ? settings_read(ri).c_str() : why.c_str());
+      if (said++ < 100) TH_LOG("stereo: %s: %s", why.empty() ? "3D is possible now" : "no 3D", why.empty() ? settings_read(ri).c_str() : why.c_str());
       g_no_pair = why;
     }
   }

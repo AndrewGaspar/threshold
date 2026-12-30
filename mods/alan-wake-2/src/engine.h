@@ -56,7 +56,7 @@ constexpr uintptr_t kRaysQueue = 0x227b6d0;    // (builder*, fence*): counts the
 // is: each has an exit function that gives it back (0x25f6c50 to 0x2608550). A pass makes the one it misses.
 constexpr uintptr_t kRayTextures[] = {
     0x3ae3bf0, 0x3ae3bf8, 0x3ae3c00, 0x3ae3c08, 0x3ae3c10,                       // 0x236c500
-    0x3c23388, 0x3c23680, 0x3c23410, 0x3c23ea0, 0x3c23690, 0x3c23658,            // 0x236c500; whether they last isn't established
+    0x3c23388, 0x3c23680, 0x3c23410, 0x3c23ea0, 0x3c23690, 0x3c23658,            // 0x236c500, swapped in pairs at its end
     0x3ae3c40,                                                                   // 0x233a030
     0x3ae39d0, 0x3ae39d8,                                                        // 0x2388e80
     0x3ae3a88,                                                                   // 0x22a7520
@@ -69,6 +69,9 @@ constexpr uintptr_t kCameraCut = 0x38a4962;      // u8
 constexpr uintptr_t kPathTracing = 0x38a494e;    // u8: PathTracing::realTimePathTrace runs
 constexpr uintptr_t kRtScene = 0x38a494f;        // u8: ray-tracing structures are kept up to date
 constexpr uintptr_t kNrd = 0x38a4957;           // u8: the NRD denoiser runs; never with Ray Reconstruction (0x2268550)
+// Modes that add up one picture over many frames, for one camera: the path tracer's (0x22c3420) and direct light's (0x22a6db0).
+constexpr uintptr_t kPathReference = 0x38a493e, kLightReference = 0x38a494a;  // u8
+constexpr uintptr_t kPathReservoirs = 0x3792c90;  // u8, 0 as shipped: ReSTIR GI, whose buffer lasts (RI+0x360, +8; 0x22bf3a0)
 constexpr uintptr_t kDeviceCaps = 0x38a6cc8;     // pointer to bytes
 constexpr uintptr_t kDlssReady = 0x377f29e;      // u8
 constexpr uintptr_t kRayRecon = 0x377f29f;       // u8: Ray Reconstruction this frame

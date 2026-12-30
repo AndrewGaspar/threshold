@@ -13,7 +13,7 @@
 namespace overlap {
 namespace {
 
-std::atomic<bool> g_wanted{false}, g_clusters{false}, g_histories{true}, g_tried{false}, g_hooked{false};
+std::atomic<bool> g_rays{false}, g_paths{false}, g_clusters{false}, g_histories{true}, g_tried{false}, g_hooked{false};
 // The builder's two calls come from passes of the render's graph, which may run on another thread. The render waits for them.
 std::atomic<int> g_call{0};             // 0 = not a pair
 std::atomic<uint64_t> g_built_in{0};    // the update whose scene is built, + 1
@@ -21,7 +21,9 @@ std::atomic<bool> g_left_out{false};    // this render's prepare was left out, s
 std::atomic<uint64_t> g_before{0};      // the builder's count of updates, before the pair
 std::atomic<uint32_t> g_done{0}, g_skipped{0}, g_alone{0}, g_uneven{0};
 std::mutex g_mu;
-std::string g_fault;  // why it stays off until the option is set again
+std::string g_fault;  // why it stays off until an option is set again
+
+bool wanted() { return g_rays || g_paths; }
 
 void (*o_prepare)(void*);
 void prepare_hook(void* builder) {
@@ -51,14 +53,14 @@ void rays_config(const std::string& id, const std::string& v) {
   const bool on = v == "1" || v == "true" || v == "on" || v == "yes";
   if (id == "stereo.ray_clusters") g_clusters = on;
   if (id == "stereo.ray_histories") g_histories = on || v.empty();
-  if (id != "stereo.ray_tracing") return;
-  g_wanted = on;
+  if (id != "stereo.ray_tracing" && id != "stereo.path_tracing") return;
+  (id == "stereo.ray_tracing" ? g_rays : g_paths) = on;
   std::lock_guard lk(g_mu);
   g_fault.clear();
 }
 
 void rays_prepare() {
-  if (!g_wanted) return;
+  if (!wanted()) return;
   static std::once_flag once;
   std::call_once(once, [] {
     // Both or none: a prepare without its queue, or the other way round, would drop builds.
@@ -71,15 +73,19 @@ void rays_prepare() {
 }
 
 std::string rays_refusal(const void* ri) {
-  if (!global<uint8_t>(rva::kRtScene) && !global<uint8_t>(rva::kPathTracing) && !global<uint8_t>(rva::kRayRecon)) return {};
-  if (global<uint8_t>(rva::kPathTracing)) return "path tracing is on: turn it off in the game's display settings";
-  if (!g_wanted) return std::string(global<uint8_t>(rva::kRtScene) ? "ray tracing" : "Ray Reconstruction") + " is on: turn it off in the game's display settings";
-  if (!g_tried) return "ray tracing is on: getting ready";
-  if (!g_hooked) return "ray tracing is on: the mod can't build one scene for both eyes. Turn it off in the game's display settings";
-  if (!builder_of(ri)) return "ray tracing is on, but its scene isn't there";
+  const bool paths = global<uint8_t>(rva::kPathTracing), recon = global<uint8_t>(rva::kRayRecon);
+  if (!global<uint8_t>(rva::kRtScene) && !paths && !recon) return {};
+  const std::string on = std::string(paths ? "path tracing" : global<uint8_t>(rva::kRtScene) ? "ray tracing" : "Ray Reconstruction") + " is on";
+  if (!(paths ? g_paths : g_rays)) return on + ": turn it off in the game's display settings";
+  if (!g_tried) return on + ": getting ready";
+  if (!g_hooked) return on + ": the mod can't build one scene for both eyes. Turn it off in the game's display settings";
+  if (!builder_of(ri)) return on + ", but its scene isn't there";
+  if (global<uint8_t>(rva::kPathReference) || global<uint8_t>(rva::kLightReference) || (paths && global<uint8_t>(rva::kPathReservoirs)))
+    return on + ", in a mode that keeps one picture for both eyes";
+  if (paths && !recon) return on + " without Ray Reconstruction: turn that on in the game's display settings";
   if (const auto* caps = global<const uint8_t*>(rva::kDeviceCaps); !g_clusters && caps && caps[kCapsClusters])
-    return "ray tracing is on, with NVIDIA's cluster structures, which aren't tested in 3D";
-  if (global<uint8_t>(rva::kNrd)) return "ray tracing is on, with a denoiser that keeps one picture for both eyes: turn Ray Reconstruction on in the game's display settings";
+    return on + ", with NVIDIA's cluster structures, which aren't tested in 3D";
+  if (global<uint8_t>(rva::kNrd)) return on + ", with a denoiser that keeps one picture for both eyes: turn Ray Reconstruction on in the game's display settings";
   std::lock_guard lk(g_mu);
   return g_fault;
 }
@@ -98,18 +104,18 @@ RaysCall::~RaysCall() {
   std::lock_guard lk(g_mu);
   if (g_fault.empty()) {
     g_fault = "ray tracing is on, and its scene was built " + std::to_string(steps) + " times in one update";
-    TH_LOG("rays: %s: no 3D with ray tracing until stereo.ray_tracing is set again", g_fault.c_str());
+    TH_LOG("rays: %s: no 3D with it until stereo.ray_tracing or stereo.path_tracing is set again", g_fault.c_str());
   }
 }
 
 void rays_histories(void** where[kRayHistories]) {
   static_assert(std::size(rva::kRayTextures) == kRayHistories);
-  const bool split = g_wanted && g_hooked && g_histories;
+  const bool split = wanted() && g_hooked && g_histories;
   for (int i = 0; i < kRayHistories; i++) where[i] = split ? reinterpret_cast<void**>(global_at<uint8_t>(rva::kRayTextures[i])) : nullptr;
 }
 
 std::string rays_status() {
-  if (!g_wanted && !g_tried) return {};
+  if (!wanted() && !g_tried) return {};
   const auto* caps = global<const uint8_t*>(rva::kDeviceCaps);
   char b[240];
   snprintf(b, sizeof b, "{\"hooked\":%s,\"built\":%u,\"left_out\":%u,\"second_alone\":%u,\"uneven\":%u,\"clusters\":%u,\"nrd\":%u}",

@@ -582,7 +582,16 @@ int main(int argc, char**) {
   config("stereo.ray_clusters", "1"), with(rt); CHECK(both());
   caps[0xaf] = 0;
   Settings pt = rt;
-  pt.pt = 1, refused(pt, "no 3D: path tracing is on", "path tracing 1 (setting 1)");
+  pt.pt = 1, refused(pt, "no 3D: path tracing is on: turn it off", "path tracing 1 (setting 1)");
+  // Path tracing has an option of its own, and wants Ray Reconstruction; each option speaks for its own kind.
+  config("stereo.path_tracing", "1"), refused(pt, "no 3D: path tracing is on without Ray Reconstruction", "path tracing 1 (setting 1)");
+  pt.rr = true, fresh(), with(pt); CHECK(both() && said.empty() && scene_fault.empty() && tops == 12);
+  mixed = 0, updates(5); CHECK(!mixed && hists == 8);
+  for (uintptr_t mode : {0x38a493e, 0x38a494a, 0x3792c90})
+    var<uint8_t>(mode) = 1, refused(pt, "no 3D: path tracing is on, in a mode that keeps", "path tracing 1 (setting 1)"), var<uint8_t>(mode) = 0;
+  config("stereo.ray_tracing", "0"), with(pt); CHECK(both());
+  refused(rt, "no 3D: ray tracing is on: turn it off", "ray tracing 1");
+  config("stereo.path_tracing", "0"), config("stereo.ray_tracing", "1");
   config("stereo.ray_tracing", "0"), refused(rt, "no 3D: ray tracing is on: turn it off", "ray tracing 1");
   fresh(), with(r18);
   CHECK(both() && !tops);
