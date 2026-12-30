@@ -1323,6 +1323,57 @@ static void test_pair(const Opt& world) {
 
 #include "fake_hall.h"
 
+static void test_culling() {
+  const Opt world = make_options(true, true);
+  cull_on = true;
+  auto run = [&](const char* mode, const char* debug, int n = 6) {
+    write_ini((std::string("[stereo]\nmode = ") + mode + "\nseparation = 50\nconvergence = 4\nmax_crossed = 0\n[debug]\n" + debug + "\n[trace]\nenabled = 1\n").c_str());
+    Sleep(600);
+    frame(world), frame(world);
+    looked[0].clear(), looked[1].clear(), cull_left_block = cull_left_constants = 0;
+    for (int i = 0; i < n; i++) frame(world);
+  };
+  auto worst = [&](int what, bool tested_only) {
+    double d = 0;
+    for (const Looked& l : looked[what])
+      if (l.tested || !tested_only) d = std::max(d, l.off);
+    return d;
+  };
+  auto tested = [&](size_t eye) {  // of six pairs
+    int n = 0;
+    for (size_t i = eye; i < looked[0].size(); i += 2) n += looked[0][i].tested;
+    return n;
+  };
+  const double shift = .05 * .9 / 4, right = 1e-3;
+  auto untouched = [&] { return cull_left_block < 1e-4 && cull_left_constants < 1e-4 && at<uint8_t>(0x6128e10) == 1; };
+  run("sbs", "");  // as shipped, before the key is ever written: taking it out of the file again wouldn't bring the default back
+  CHECK(looked[0].size() == 12 && tested(0) == 6 && worst(0, false) < right && untouched());
+  run("off", "culling = 1");  // 2D: the game's own, and it is right
+  const int blocks = cull_blocks;
+  frame(world);
+  CHECK(cull_blocks == blocks + 1 && worst(0, false) < right && untouched());
+  run("sbs", "culling = 0");  // the fault: beside it by the shift, and only the first eye tests
+  CHECK(looked[0].size() == 12 && tested(0) == 6 && tested(1) == 0);
+  CHECK(fabs(worst(0, true) - shift) < right && fabs(worst(1, false) - shift) < right && untouched());
+  run("sbs", "culling = 1");
+  CHECK(looked[0].size() == 12 && tested(0) == 6 && worst(0, false) < right && untouched());
+  double depth = 0;
+  for (const Looked& l : looked[0]) depth = std::max(depth, l.depth);
+  CHECK(depth < 1e-4);
+  CHECK(fabs(worst(1, false) - shift) < right);
+  run("sbs", "culling = 2");  // the particles too, and the constants they set are put right again
+  CHECK(worst(0, false) < right && worst(1, false) < right && untouched());
+  run("sbs", "culling = 3");  // neither eye tests, and the setting is back after each render
+  CHECK(tested(0) == 0 && tested(1) == 0 && untouched());
+  run("left", "culling = 0");  // one eye's camera only: the same fault, the same cure
+  CHECK(fabs(worst(0, true) - shift) < right);
+  run("left", "culling = 1");
+  CHECK(looked[0].size() == 6 && looked[0].back().tested && worst(0, false) < right && untouched());
+  run("off", "culling = 3");
+  CHECK(looked[0].back().tested && untouched());
+  cull_on = false;
+}
+
 int main(int argc, char** argv) {
   std::string how = argc > 1 ? argv[1] : "";
   size_t image = 0x65c3000;
