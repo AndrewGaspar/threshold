@@ -543,7 +543,7 @@ saves back and removes ours from rayblaster.
 Not known: whether these saves come near the Gap, the curtain, an enemy or a jump point; a part without its content is left out and said so. Not in it: "Forms" without the mod, which is only needed if the number is sliced
 with `forms off` too.
 
-## 0.3.2: one short launch (waits for the coordinator's word)
+## 0.3.2: one short launch (done 2026-12-30, results below the table)
 
 `$P start hall` (`P=mods/resonant/lab/night`): 0.3.2 with the save in the hallway, 3840x2160 HDR, path tracing, DLSS Performance, full width, 60 pictures a second at most, the package's own `aberrant.ini`. The other room, with the prompt, comes in the launch
 after it: `$P save new`, then `EXTRA='debug.culling=1 debug.renderer= debug.ui_dump=0' lab/longrun launch`, rows 3, 5 and 6 there once
@@ -559,6 +559,29 @@ after it: `$P save new`, then `EXTRA='debug.culling=1 debug.renderer= debug.ui_d
 | 6 | the gauge at the top right and the sign at the lower right | on the screen, as in 0.3.1 | outlines are taken for a marker's |
 | 7 | `$P hallway-motion`: turning and walking with pictures all the time, `feedback` 2, then 0 | copies at one depth in every picture, no strip at the side, no doubled edge | |
 | 8 | `$P look`: a marker behind a wall or an enemy, if one is near | in front of what hides it | |
+
+**Results** (r22, 04:12:28 to 04:26:08, build 3026cf2, the hallway save; 60 pictures a second at most; no Xid, no NVRM line; over 32,000 pairs):
+
+1. `culling.hooked` 1, 1, 1, `strange` 0; `meshes` 4 a pair here, not 2. No `not on this build`.
+2. At a dark doorway with the figure's back to the camera, `lab/culling.py specks DIR 863 130 930 330` (counts what is much darker than in the other eye of the same picture; the first way of counting, against other pictures, failed because the figure sways):
+
+   | `debug.culling` | pictures | with specks, left eye | right eye |
+   |---|---|---|---|
+   | 0 | 30, later 10 | 16, 7 (by eye in nearly all: the count leaves out faint ones) | 0, 0 |
+   | 1 | 30, later 10 | 0, 0 | 0, 0 |
+   | 3 | 30 | 0 | 0 |
+   | 2 | 30 | 0 | 0 |
+
+   The same by eye, picture by picture. So the cause is the one in feasibility.md, section 19.
+3. Not done: the other room, with the long run.
+4. Two places, blocks differing from 3 in per mille, left / right. Hallway: 3 again 0.31 / 0.00, value 1 0.06 / 0.00, value 2 0.00 / 0.00, value 0 0.12 / 0.12. Doorway: 0.25 / 0.19, 0.00 / 0.00, 0.00 / 0.00, 0.06 / 0.06.
+   Blocks that come and go: value 1 is within the two runs of 3 in the hallway (9.2 / 11.5 against 8.0 to 13.5) and at the doorway (1.42 against 0.06 to 2.35); value 2 a little above them in the hallway (14.8 / 15.9), where pieces float about all the time.
+   Marked blocks lie on what moves. While turning, five pictures a value at each place, by eye: nothing missing.
+5. Not done (no prompt with words here). 6. As in 0.3.1.
+7. Turning and walking, 15 pictures each. With 2 the copies go steadily deeper in the three walking pictures measured, first lamp then its copies: -17.6, -30.3, -35.3, -36.7; copies only: -26.5, -33.2, -34.3; -29.5, -33.1, -36.6 (the smallest one alike by 0.63 to 0.82 only).
+   With 0: -6.3, +2.6, -1.5, +0.7. By eye no strip at the side and no doubled edge. Stills, not a film.
+8. A prompt over the player's jacket, over 2 m away: its key at +0.7 to +1.4 where the jacket has 0 (just in front of it); the dot of the same thing at -14.8 like the thing itself, and at -0.3 to -1.3 in the four pictures in which the arm covered it, then back.
+   Not a wall or an enemy, but the same rule.
 
 Not in it: travel doors, trails and the Hiss with `feedback` 1 and 2, unless one is at hand; the price of `culling` 1 (nothing measurable expected) and 3.
 

@@ -616,14 +616,15 @@ The scene's depth is the close-up limit's (72 rows, every fourth texel), copied 
 **It gives up** (log: `markers go back to the screen: ...`) when the page is drawn with more than one sample or in pieces that begin without a target. With another UI library it never starts.
 
 **Checked** [M]: the projection and the page's transform agree (a waypoint on its object: -24.7 against -23.8 texels of 3840; the reticle on a wall: -25.8 against -25.5). Painting the page twice at 3840x2160: 0.4 ms of 19.6.
-**Not seen yet:** health bars, jump points, a marker behind a wall, a dialog panel, and all that is new above.
+A prompt behind the player's own arm goes to the arm's depth and back again when the arm is gone (0.3.2).
+**Not seen yet:** health bars, jump points, a marker behind a wall, a dialog panel, and the outlines.
 
 ## 18. The infinite hallway: pictures an effect graph feeds back to itself
 
 The user's report: a room that repeats without end "doesn't read as infinite" in 3D. The fix is on by default since 0.3.2 (`stereo.feedback` = 2), and on the options page.
 
 **In the game** [M, 2026-12-30, that hallway, 3840 wide]: a lamp's copies 1, 2, 3 at -37, -37, -39 with 2, where 0 gave +19.5, -9.6, +4.2 and 1 gave -18, -8.5, -4.2. 0.25 ms of 25 ms; 18 textures, 197 MB, 102 at half width.
-The Gap looks right with it. Looked at standing, turning by steps and walking up, in stills; not in motion. **Not tested in the game: everything else that 1 and 2 touch**, which is the travel doors, the trails
+The Gap looks right with it. Looked at standing, turning and walking, in stills taken while moving: every copy deeper than the one before it, no doubled edge; not as a film. **Not tested in the game: everything else that 1 and 2 touch**, which is the travel doors, the trails
 of a dodge and of double exposure, and the Hiss (below). If one of those looks wrong in 3D, `feedback` 0 tells whether it is this.
 
 **How the game draws it** [S: `boss_gate_generic.gfxgraph` and `boss_gate.binshader`, technique `recursion_pattern_feedback`]. No mirror, portal, second
@@ -681,6 +682,10 @@ wide as A/2 at one edge of the kept picture is unmoved.
 - 2: also moves the kept picture of draws that have the parameter `g_fFeedbackDistance`, which only this shader has. After the engine's present, on
   its own queue (`0x5ed76a8`, `+0x10`), through a texture in between.
 
+- `failed` with `no texture in between` in the log is harmless [M, run of frame generation, 2026-12-30: 6 over seven changes of `half_width` in a session, first 0.15 s after one]: at a new size the texture in between can't be replaced
+  while the graphics card still works on the last copy, so the kept picture isn't moved in that one update (two counts, one an eye). The next one is right. Rising without a change of size would be something else. Keeping the old
+  texture until it is free, and making the new one at once, would avoid it: not done.
+
 **What else is affected** [S, by the graphs' nodes; none looked at in the game]: the same fault, cured by 1, should be in the travel doors
 (`fast_travel_door_portal`: the same loop, but turned and scaled by the distance, 2.3 - 0.1 d, so 2 leaves it alone), the trails of a dodge and of double
 exposure (`PlayerBlurredPrevRT`, `ObjectBlurredPrevRT`), and the Hiss (`rmd_hiss`: feedback on the screen, with the picture's motion). The last could be the
@@ -701,7 +706,7 @@ The user's report: black specks on the back of the jacket, in the left eye only,
 
 **Not it:** the frustum. Begin's marks at `renderer+0xc8`, suspected at first, are the particle engine's (`0x309e820` reset, `0x309eb00` cull), and every cull gets the eye's own camera [S].
 
-**The cause** [S, read from the shaders `gpupipe_culling_meshlet`, `gpupipe_culling_draw`, `gpupipe_culling`, `particle_engine_culling`, `heightfield_culling`; that it explains the specks is inferred until the switch below has been tried in the game].
+**The cause** [S, read from the shaders `gpupipe_culling_meshlet`, `gpupipe_culling_draw`, `gpupipe_culling`, `particle_engine_culling`, `heightfield_culling`; that it explains the specks: M, by the switch below, 2026-12-30].
 The engine tests on the graphics card whether a thing lies behind what is already in the depth picture (`main_camera_occlusion`): it takes the thing's bounding sphere, works out the rectangle it covers, and looks
 there. For a perspective camera it uses the projection's two scales only (`[0][0]`, `[1][1]`) and leaves out the shift (`[2][0]`, `[2][1]`), which is 0 in the game's own cameras; the branch for parallel cameras has it. An eye's camera
 in 3D has a shift, so the test looks beside the thing, `offset x m00 / convergence` in halves of the width: about 15 texels of 3840 at the defaults. A small patch of the figure next to a nearer part of the same figure is then
@@ -722,7 +727,7 @@ the old ones back after it. Views that a set brings itself (shadow cascades) are
 | 3 | no such test for meshes in our renders (`0x6128e10`, the engine's own setting): what the second eye has anyway, and slower |
 | 0 | as the game has it |
 
-If 1 and 3 both clear the specks, this was the cause; 3 alone: the test has another fault; neither: the cause is elsewhere. **Not run in the game yet.** On the stand-in (`test/fake_cull.h`, case `culling`) the shader's arithmetic is done on numbers.
+**In the game** [M, LAB.md, "0.3.2: one short launch"]: 0 specks in the left eye only; 1, 2 and 3 none in 30 pictures each; 1 and 2 take away nothing that 3 shows, in two places. 2 is no better than 1 there, so 1 stays the default. On the stand-in (`test/fake_cull.h`, case `culling`) the shader's arithmetic is done on numbers.
 
 **Open:** the terrain has the same fault, but its shader takes a matrix the processor makes (`0x31914e0`), so it isn't corrected. Pieces of ground missing beside a near object, in the first eye, would be this. A later fix.
 

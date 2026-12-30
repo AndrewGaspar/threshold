@@ -5,8 +5,8 @@ Per eye, against the pictures without the test (none):
             how much that is without any change
   flicker   blocks that come and go within one setting, in per mille
 Where: MARKED.png in DIR, the differing blocks in red. Smoke, light and people move: compare the rows, and look.
-  culling.py specks DIR X0 Y0 X1 Y1    a `night specks` part, the box around the jacket in the LEFT half, in texels of the strip: per setting and eye, in how many
-            pictures something is darker than half of the darkest that `none` has within 4 texels, and how many texels on average
+  culling.py specks DIR X0 Y0 X1 Y1    a `night specks` part, a box within the jacket in the LEFT half, in texels of the strip (well within: at the outline the
+            two eyes differ by themselves): per setting and eye, in how many pictures something is much darker than in the other eye, and how many texels on average
 `culling.py selftest` takes pieces out."""
 import glob, os, re, sys
 import numpy as np
@@ -58,29 +58,27 @@ def main(d):
             Image.fromarray(im).save(f"{d}/MARKED-{name}.png")
 
 
-def dark_spots(stack, reference):
-    """How many texels of each picture are much darker than the reference is anywhere near."""
-    least = np.asarray(Image.fromarray(np.median(reference, 0).astype(np.uint8)).filter(ImageFilter.MinFilter(9)), np.float32)
-    return ((stack < .5 * least) & (least > 16)).sum((1, 2))
+def dark_spots(eye, other):
+    """How many texels of one eye's cloth are much darker than the other eye has it anywhere within 3 texels, in the same picture: the figure moves, so other pictures are no measure."""
+    least = np.asarray(Image.fromarray(other.astype(np.uint8)).filter(ImageFilter.MinFilter(7)), np.float32)
+    return int(((eye < .7 * least) & (least > 12)).sum())
 
 
 def specks(d, box):
     x0, y0, x1, y1 = box
-    found = {}
-    for name in ("none", "game", "corrected", "particles", "game-again", "corrected-again"):
-        files = [f for f in sorted(glob.glob(f"{d}/shots/specks-{name}-*.png")) if re.fullmatch(rf"specks-{name}-\d+\.png", os.path.basename(f))]
-        if files:
-            found[name] = [np.asarray(Image.open(f).convert("L"), np.float32) for f in files]
-    if "none" not in found:
-        sys.exit("no pictures without the test")
-    more = 40  # the right eye has it a little to the side
-    w = found["none"][0].shape[1] // 2
     print(f"{'':16} {'eye':6} {'pictures':>8} {'with':>5} {'texels':>7}")
-    for name, pictures in found.items():
-        for eye, a, b in (("left", x0, x1), ("right", w + max(0, x0 - more), min(2 * w, w + x1 + more))):
-            cut = lambda ps: np.stack([p[y0:y1, a:b] for p in ps])
-            n = dark_spots(cut(pictures), cut(found["none"]))
-            print(f"{name:16} {eye:6} {len(n):8} {int((n >= 4).sum()):5} {n.mean():7.1f}")
+    for name in ("game", "corrected", "none", "particles", "game-again", "corrected-again"):
+        n = {"left": [], "right": []}
+        for f in sorted(glob.glob(f"{d}/shots/specks-{name}-*.png")):
+            if re.fullmatch(rf"specks-{name}-\d+\.png", os.path.basename(f)):
+                p = np.asarray(Image.open(f).convert("L"), np.float32)
+                w = p.shape[1] // 2
+                l, r = p[y0:y1, x0:x1], p[y0:y1, w + x0:w + x1]
+                n["left"].append(dark_spots(l, r))
+                n["right"].append(dark_spots(r, l))
+        for eye, v in n.items():
+            if v:
+                print(f"{name:16} {eye:6} {len(v):8} {sum(k >= 2 for k in v):5} {np.mean(v):7.1f}")
 
 
 def selftest():
@@ -96,10 +94,10 @@ def selftest():
     assert got["none-again", "left"] == got["none-again", "right"] == (0, 0), got
     assert got["corrected", "left"] == (10, 0) and got["corrected", "right"] == (0, 0), got
     assert got["particles", "right"][1] == 2.5 and got["particles", "left"][1] == 0, got
-    cloth = np.full((60, 80), 90.) + rng.normal(0, 3, (8, 60, 80))
+    cloth = np.full((60, 80), 90.) + rng.normal(0, 3, (60, 80))
     bad = cloth.copy()
-    bad[:, 20:23, 30:33] = 4
-    assert dark_spots(cloth, cloth).max() == 0 and (dark_spots(bad, cloth) == 9).all()
+    bad[20:23, 30:33] = 4
+    assert dark_spots(cloth, cloth) == 0 and dark_spots(bad, cloth) == 9 and dark_spots(cloth, bad) == 0
     print("culling.py: ok")
 
 

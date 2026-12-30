@@ -80,7 +80,7 @@ The Development page is for testing; leave it as it is.
 - Some effects may play too fast.
 - Markers held at the edge of the screen, because their place is out of view, stay at the screen's depth.
 - Markers at their place, the reticle at its target, and the fix for a second, wider copy of an effect with *Half width per eye* are new in 0.3.1.
-- New in 0.3.2: the icon beside a prompt sits with its words, the endless hallway has depth, and small black specks on figures in the left eye should be gone.
+- New in 0.3.2: the icon beside a prompt sits with its words, the endless hallway has depth, and small black specks on figures in the left eye are gone (checked in one place).
 - Conversations, videos in the world and long fights in 3D haven't been checked, least of all with path tracing.
 - Saves are the game's own; the mod doesn't touch them.
 
