@@ -804,6 +804,10 @@ mods/resonant/lab/fg-pt down
 | dynamic, factors | dynamic mode, and the factor changing while running | as for `lab/fg` |
 | switch, menu, twod, stand with `FG=6` | the same as with 2x, in dynamic mode | the same |
 
+**Not faults of frame generation**, in builds from 0.3.0 with half width (found by the person in play): a dialog's backdrop at twice its size, and a second copy
+of the scene in one room. 0.3.1 is to fix both; until it is merged here, a picture that shows either is compared with `half_width = 0` or `renderer=fg0` before
+anything is said about frame generation.
+
 1920x1080 SDR first; if all of it is fine, `SIZE=3840x2160 HDR=1` as the person plays. Without generated pictures that gave 65.5 pairs a second (r16,
 measured); with 2x about 55 pairs, 110 pictures (an estimate: one eye's 2.8 ms for 2x at full output, for two halves). By eye: is the HUD clean in generated pictures (it should be now, as wide as its half), noise, ghosts in one eye.
 If turning is "too fast to follow", `PAN_STEP=2`. In dynamic mode, aimed at 240: about 5x, 47 pairs, 235 pictures (an estimate from the same costs); `perf` measures
@@ -811,7 +815,7 @@ each factor. Fewer pairs means more delay between hand and picture: worth the pe
 
 ## Frame generation in 3D: plan of the first run
 
-**Not run yet.** `lab/fg` does it (its head lists the steps), on the instance `aberrant-fg` with a guard of its own; `lab/rehearse-fg` runs it against stand-ins,
+**Not run yet.** First of the two runs; `lab/fg-pt` (above) follows, each on a word of its own, after the person has stopped playing. `lab/fg` does it (its head lists the steps), on the instance `aberrant-fg` with a guard of its own; `lab/rehearse-fg` runs it against stand-ins,
 once as it should go and once with each fault. Ray tracing, path tracing and Ray Reconstruction off, 1920x1080, SDR, half side-by-side.
 
 ```sh
