@@ -61,11 +61,11 @@ static void hall_barrier(ID3D12Resource* r, uint32_t from, uint32_t to) {
 }
 
 static ID3D12Resource* hall_d3d(const UiTexture* t) { return at_of<ID3D12Resource*>((void*)t->d3d, 0x58); }
-static UiTexture* hall_texture(uint32_t w, uint32_t h, uint32_t levels) {
-  auto* t = new UiTexture{.w = w, .h = h, .format = uint8_t(kHallFormat)};
+static UiTexture* hall_texture(uint32_t w, uint32_t h, uint32_t levels, uint8_t format = kHallFormat, DXGI_FORMAT f = DXGI_FORMAT_R32_FLOAT) {
+  auto* t = new UiTexture{.w = w, .h = h, .format = format};
   D3D12_RESOURCE_DESC d{};
   d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-  d.Width = w, d.Height = h, d.DepthOrArraySize = 1, d.MipLevels = UINT16(levels), d.Format = DXGI_FORMAT_R32_FLOAT, d.SampleDesc.Count = 1;
+  d.Width = w, d.Height = h, d.DepthOrArraySize = 1, d.MipLevels = UINT16(levels), d.Format = f, d.SampleDesc.Count = 1;
   memset((uint8_t*)t->d3d + 8, 0, sizeof t->size - 8);
   at_of<ID3D12Resource*>((void*)t->d3d, 0x58) = hall_resource(D3D12_HEAP_TYPE_DEFAULT, d, D3D12_RESOURCE_STATES(kState));
   at_of<uint32_t>((void*)t->d3d, 0x38) = kState;
@@ -134,6 +134,88 @@ static float hall_sample(const std::vector<float>& row, double u) {
   return float(texel(i) + (texel(i + 1) - texel(i)) * (x - double(i)));
 }
 
+// The Hiss' pattern: the game's texture (512 x 512, BC4, 8 levels of grey between two of a block), three stripes of 8 texels, each over a third of
+// the height or so: at 0.3, across the left edge, at 0.7. What a render's simulation finds in it: where the stripes are.
+constexpr uint32_t kHissSize = 512, kHissRows[3] = {50, 250, 450};
+constexpr int kHissStripe[3] = {152, 0, 360};  // left edges, in texels: whole blocks
+struct HissLook {
+  const void *simulation, *seed;  // the d3d textures that the two draws were given
+  std::vector<float> rows[3];
+};
+static std::vector<HissLook> hiss_seen;
+static UiTexture* hiss_texture;
+static uint8_t hiss_resource[0x190];
+static const void* hiss_slot = hiss_resource;
+static struct { uint32_t name; uint8_t type; const void* value; } hiss_draw[2], hiss_seed[1];
+static ID3D12Resource* hiss_buffer(const D3D12_RESOURCE_DESC& d, D3D12_PLACED_SUBRESOURCE_FOOTPRINT* f, bool up) {
+  D3D12_RESOURCE_DESC b{};
+  hall.dev->GetCopyableFootprints(&d, 0, 1, 0, f, nullptr, nullptr, &b.Width);
+  b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  b.Height = b.DepthOrArraySize = b.MipLevels = 1, b.SampleDesc.Count = 1;
+  return hall_resource(up ? D3D12_HEAP_TYPE_UPLOAD : D3D12_HEAP_TYPE_READBACK, b, up ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COPY_DEST);
+}
+static void hiss_copy(ID3D12Resource* r, ID3D12Resource* b, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& f, bool up) {
+  D3D12_TEXTURE_COPY_LOCATION tex{}, buf{};
+  tex.pResource = r, tex.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  buf.pResource = b, buf.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, buf.PlacedFootprint = f;
+  const uint32_t state = up ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COPY_SOURCE;
+  hall_barrier(r, kState, state);
+  hall.list->CopyTextureRegion(up ? &tex : &buf, 0, 0, 0, up ? &buf : &tex, nullptr);
+  hall_barrier(r, state, kState);
+  hall_run();
+}
+static void hiss_make() {
+  hiss_texture = hall_texture(kHissSize, kHissSize, 1, 33, DXGI_FORMAT_BC4_UNORM);
+  at_of<uint32_t>((void*)hiss_texture->d3d, 0x2c) = 0x10;  // from a file: its state isn't kept
+  at_of<uint32_t>((void*)hiss_texture->d3d, 0x38) = 0;
+  at_of<const void*>(hiss_resource, 0x188) = hiss_texture->d3d;
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT f;
+  ID3D12Resource *r = hall_d3d(hiss_texture), *b = hiss_buffer(r->GetDesc(), &f, true);
+  uint8_t* map = nullptr;
+  b->Map(0, nullptr, (void**)&map);
+  for (uint32_t y = 0; y < kHissSize / 4; y++)
+    for (uint32_t x = 0; x < kHissSize / 4; x++) {
+      const int stripe = kHissStripe[y * 4 * 3 / kHissSize];
+      const bool lit = int(x * 4) >= stripe && int(x * 4) < stripe + 8;
+      const uint8_t block[8] = {200, 0, uint8_t(lit ? 0 : 0x49), uint8_t(lit ? 0 : 0x92), uint8_t(lit ? 0 : 0x24), uint8_t(lit ? 0 : 0x49), uint8_t(lit ? 0 : 0x92), uint8_t(lit ? 0 : 0x24)};
+      memcpy(map + y * f.Footprint.RowPitch + x * 8, block, 8);
+    }
+  b->Unmap(0, nullptr);
+  hiss_copy(r, b, f, true);
+  b->Release();
+}
+static void hiss_look() {
+  // As the engine takes a texture given by pointer: the parameter's value, what it points to, the d3d texture in that.
+  auto given = [](const auto& p) { return at_of<const void*>(const_cast<void*>(*static_cast<void* const*>(p.value)), 0x188); };
+  HissLook l{given(hiss_draw[0]), given(hiss_seed[0]), {}};
+  if (l.simulation != hiss_texture->d3d) {
+    ID3D12Resource* r = at_of<ID3D12Resource*>(const_cast<void*>(l.simulation), 0x58);
+    hall.faults += at_of<uint32_t>(const_cast<void*>(l.simulation), 0x38) != kState;  // or the shader couldn't read it
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT f;
+    ID3D12Resource* b = hiss_buffer(r->GetDesc(), &f, false);
+    hiss_copy(r, b, f, false);
+    uint8_t* map = nullptr;
+    b->Map(0, nullptr, (void**)&map);
+    for (int i : {0, 1, 2}) {
+      const uint8_t* row = map + kHissRows[i] * f.Footprint.RowPitch;
+      l.rows[i].assign(row, row + f.Footprint.Width);
+    }
+    b->Unmap(0, nullptr), b->Release();
+  }
+  hiss_seen.push_back(std::move(l));
+}
+// The middle of a row's stripe, on the circle: 0..1.
+static double hiss_place(const std::vector<float>& row) {
+  constexpr double kTurn = 6.283185307179586;
+  double c = 0, s = 0;
+  for (size_t x = 0; x < row.size(); x++) {
+    const double a = kTurn * (double(x) + .5) / double(row.size());
+    c += row[x] * std::cos(a), s += row[x] * std::sin(a);
+  }
+  const double u = std::atan2(s, c) / kTurn;
+  return u < 0 ? u + 1 : u;
+}
+
 // The graph's part of a render: the room with a lamp 100 m away, seen by the camera it was given; the opening shows the kept picture at half its
 // size around the middle; then the picture is kept. The trail's is only looked at and replaced.
 static double hall_lamp(const uint8_t* options) {
@@ -156,6 +238,7 @@ static void hall_render(const uint8_t* options) {
   const HallRows now = hall_levels(s.picture, hall.levels);
   hall_copy(hall_at(kHallPrev), &now), hall_copy(hall_at(kHallTrail), &now);
   hall.seen.push_back(std::move(s));
+  hiss_look();
 }
 
 // The middle of what is bright within `reach` of a place, in 0..1; -1 if nothing is.
@@ -169,11 +252,12 @@ static double hall_place(const std::vector<float>& row, double middle, double re
 }
 
 // The engine's side: names, the description of an entry's texture, and the pool for textures of this format.
-constexpr uint32_t kHallDistance = 20, kHallReads = 21, kHallWrites = 22;
+constexpr uint32_t kHallDistance = 20, kHallReads = 21, kHallWrites = 22, kHissMask = 23, kHissFade = 24;
 static void* t_name_id(uint32_t* out, const void* name) {
   struct { const char* p; uint64_t n; } s;
   memcpy(&s, name, sizeof s);
-  *out = std::string(s.p, s.n) == "g_fFeedbackDistance" ? kHallDistance : 0;
+  const std::string n(s.p, s.n);
+  *out = n == "g_fFeedbackDistance" ? kHallDistance : n == "g_tHissMask" ? kHissMask : n == "g_fHissCameraFadeScale" ? kHissFade : 0;
   return out;
 }
 static void* t_pool_desc(uint32_t* out, const void* e) {
@@ -181,7 +265,9 @@ static void* t_pool_desc(uint32_t* out, const void* e) {
   const uint32_t d[11] = {t->w, t->h, 1, hall.levels, kHallFormat, 1, 0, 0, 0, 0, ~0u};
   return memcpy(out, d, sizeof d);
 }
+static int hiss_taken = 0;
 static UiTexture* hall_take(const uint32_t* desc) {
+  if (desc[4] == 4) return hiss_taken++, hall_texture(desc[0], desc[1], desc[3], 4, DXGI_FORMAT_R8_UNORM);
   hall.taken++;
   UiTexture* t = hall_texture(desc[0], desc[1], desc[3]);
   const HallRows rubbish = hall_levels(std::vector<float>(desc[0], 9.f), desc[3]);  // a pool's texture has something else in it
@@ -189,7 +275,8 @@ static UiTexture* hall_take(const uint32_t* desc) {
   return t;
 }
 static bool hall_give(UiTexture* t) {
-  if (!hall.dev || t->format != kHallFormat) return false;
+  if (!hall.dev || (t->format != kHallFormat && t->format != 4)) return false;
+  if (t->format == 4) return hiss_taken--, hall_free(t), true;
   return hall.given++, hall_free(t), true;
 }
 
@@ -244,6 +331,13 @@ static void hall_commands() {
   trail[0] = {kHallReads, 0x05, &number};
   at_of<const void*>(sub, 8) = trail, at_of<uint64_t>(sub, 0x10) = 1, at_of<uint32_t>(sub, 0x38) = view;
   at_of<void*>(b, 0x90) = sub, at_of<uint32_t>(b, 0x290) = hall_handles[kHallTrail], at_of<uint32_t>(b, 0x2a0) = 1;
+  // The Hiss' simulation and, in the same command, a draw that seeds it: both have the pattern, by pointer.
+  static uint8_t draws[2][0x40];
+  b = command(7, 0x5206438, 0, nullptr, 0);
+  hiss_draw[0] = {kHissMask, 0x0c, &hiss_slot}, hiss_draw[1] = {kHissFade, 0x05, &number}, hiss_seed[0] = {kHissMask, 0x0c, &hiss_slot};
+  at_of<const void*>(draws[0], 8) = hiss_draw, at_of<uint64_t>(draws[0], 0x10) = 2;
+  at_of<const void*>(draws[1], 8) = hiss_seed, at_of<uint64_t>(draws[1], 0x10) = 1;
+  at_of<void*>(b, 0x90) = draws[0], at_of<void*>(b, 0x98) = draws[1], at_of<uint32_t>(b, 0x2a0) = 2;
 }
 
 static int test_hallway() {
@@ -255,7 +349,8 @@ static int test_hallway() {
   u32(0x654) = W, u32(0x658) = H, u32(0x65c) = W, u32(0x660) = H, u32(0x664) = 1280, u32(0x668) = 720;
   at<uint32_t>(0x6172548) = 1280, at<uint32_t>(0x617254c) = 720;
   hall_make(W);
-  queued_commands = {3, 4, 5, 6};
+  hiss_make();
+  queued_commands = {3, 4, 5, 6, 7};
   // Where infinitely far things are, right of the game's place in the right eye's picture, in widths: separation 50 is 50 mm to each side.
   const double away = .9 * .05 / 2 / 2;
   auto ini = [&](int feedback, const char* more = "", const char* mode = "sbs") {
@@ -268,7 +363,7 @@ static int test_hallway() {
   auto updates = [&](int n) {
     for (int i = 0; i < n; i++) {
       if (const uint32_t now = at<uint32_t>(0x6172540); now != width) hall_make(width = now);  // the graph starts again at another size
-      hall.seen.clear(), frame(w);
+      hall.seen.clear(), hiss_seen.clear(), frame(w);
     }
   };
   // The lamp in the room and in four copies, in both eyes, against the rule, to `most` pixels of W. A copy shows what the eye itself (or in
@@ -353,8 +448,44 @@ static int test_hallway() {
   CHECK(places("2, with levels", false, away) && textures() == 2);
   // The hallway goes out of sight: nothing is moved, the textures stay for the graph.
   queued_commands = {5}, updates(3);
-  queued_commands = {3, 4, 5, 6}, updates(12);
+  queued_commands = {3, 4, 5, 6, 7}, updates(12);
   CHECK(places("2, back in sight", false, away));
+  // The Hiss' pattern. Off: the game's own for both. Else each eye's is moved by what has that distance, and only the simulation's.
+  auto untouched = [&] {
+    for (const HissLook& l : hiss_seen)
+      if (l.simulation != hiss_texture->d3d || l.seed != hiss_texture->d3d) return false;
+    return !hiss_seen.empty() && hiss_draw[0].value == &hiss_slot && hiss_seed[0].value == &hiss_slot;
+  };
+  auto moved = [&](const char* name, double by) {
+    bool ok = hiss_seen.size() == 2 && hiss_draw[0].value == &hiss_slot && hiss_taken == 2;  // after the update, the game's own again
+    printf("     hiss: %-16s", name);
+    for (size_t e = 0; ok && e < 2; e++) {
+      ok = hiss_seen[e].seed == hiss_texture->d3d && hiss_seen[e].simulation != hiss_texture->d3d;
+      for (int i = 0; ok && i < 3; i++) {
+        double off = hiss_place(hiss_seen[e].rows[i]) - (kHissStripe[i] + 4.) / kHissSize - (e ? by : -by);
+        off -= std::round(off);
+        printf(" %+.3f", off * 1024);
+        if (std::abs(off) * 1024 > .3) ok = false;
+      }
+    }
+    puts("  texels of 1024 beside the expected place");
+    return ok;
+  };
+  CHECK(untouched() && hiss_taken == 0);
+  ini(2, "[debug]\nhiss_mask = 1000000\n"), updates(12);
+  CHECK(moved("far away", away) && places("2, with the Hiss", false, away));
+  ini(2, "[debug]\nhiss_mask = 4\n"), updates(12);
+  CHECK(moved("4 m", away / 2));
+  ini(1, "[debug]\nhiss_mask = 2\n"), updates(12);
+  CHECK(moved("on the screen", 0));
+  ini(1, "swap_eyes = 1\n[debug]\nhiss_mask = 4\n"), updates(12);
+  CHECK(moved("eyes swapped", -away / 2));
+  ini(0, "swap_eyes = 0\n[debug]\nhiss_mask = 4\n"), updates(12);
+  CHECK(untouched() && hiss_taken == 0);  // needs an own simulation per eye
+  ini(2, "[debug]\nhiss_mask = 4\n"), updates(12);
+  CHECK(moved("4 m again", away / 2));
+  ini(2, "[debug]\nhiss_mask = 0\n"), updates(12);
+  CHECK(untouched() && hiss_taken == 0);
   // 2D: the game's own, and everything given back.
   ini(2, "", "off"), updates(3);
   CHECK(hall.seen.size() == 1 && textures() == 0);

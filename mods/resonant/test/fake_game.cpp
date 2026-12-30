@@ -280,7 +280,7 @@ static bool hall_give(UiTexture* t);
 static void hall_render(const uint8_t* options);
 static bool hall_on;
 static void t_take(void* pool, const uint32_t* desc, const char* name, UiTexture** out) {
-  if (desc[4] == 0x77) return void(*out = hall_take(desc));
+  if (desc[4] == 0x77 || (hall_on && desc[4] == 4)) return void(*out = hall_take(desc));
   ui_faults += pool != ui_inner || *out || !*name || desc[2] != 1 || desc[3] != 1 || desc[5] != 1 || desc[10] != ~0u;
   ui_taken.push_back(*out = new UiTexture{.w = desc[0], .h = desc[1], .format = uint8_t(desc[4])});
   if (ui_library) at_of<void*>((void*)(*out)->d3d, 0x58) = ui_resource();

@@ -10,6 +10,8 @@
 //                     2  and the hallway's copies recede to infinity (their picture is moved by the eye's offset there)
 // 2 is the default, looked at in the game's hallway and in the Gap. The travel doors, trails and the Hiss (1 and 2 treat them
 // alike) weren't.
+//   debug.hiss_mask = 0  the pattern by which the Hiss' flames dissolve lies on the screen, as the game has it
+//                     N  it lies N metres away (needs feedback 1 or 2). Not yet run in the game. Section 20.
 namespace aberrant {
 
 void feedback_register();  // config
@@ -17,7 +19,7 @@ void feedback_install();   // looks whether the functions are where they should 
 
 // All on the renderer's thread. begin: before the first eye, with each eye's shift of infinitely far things, in widths
 // of the picture (right is positive). swap: before the second eye and after it. idle: no pair in this update.
-void feedback_begin(void* renderer, const double shift[2]);
+void feedback_begin(void* renderer, const double shift[2], double convergence_m);
 void feedback_swap();
 void feedback_idle();
 void feedback_presented();  // after the engine's present: everything is on its queue, the next update hasn't begun

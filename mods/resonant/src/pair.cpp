@@ -490,7 +490,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
     double by[2]{};
     if (o.convergence_m > 0)
       for (int i : {0, 1}) by[i] = m00 * eye_offset_m(o, i ? 1 : -1) / o.convergence_m / 2;
-    feedback_begin(f.self, by);
+    feedback_begin(f.self, by, o.convergence_m);
   } else {
     feedback_idle();
   }
