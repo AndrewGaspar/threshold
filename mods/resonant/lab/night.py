@@ -5,7 +5,7 @@ same place. lab/night starts it. The guard and longrun.py's monitor watch it lik
   night.py act INSTANCE PART [ARG ...]      one part; it presses nothing but walking and looking, and in `forms` the one key it is given
   night.py times                            how long the parts take, counted from the same lists (on any machine)
 """
-import json, os, sys, time
+import json, os, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import longrun as lr
@@ -128,6 +128,25 @@ def hallway():
             lr.shot()
 
 
+def during(cmd):
+    """Pictures one after the other while it moves: about one a second."""
+    t = threading.Thread(target=lr.together, args=(cmd,))
+    t.start()
+    while t.is_alive() and not lr.ended():
+        lr.shot()
+    t.join()
+
+
+def hallway_motion():
+    """Turning slowly there and back, walking up and back, with pictures all the time; the same as the game has it, for comparison."""
+    def go():
+        for cmd in (lr.mouse(500, 0, 400), lr.mouse(-500, 0, 400), lr.key("w", 2500), lr.key("s", 2500)):
+            if not lr.ended():
+                during(cmd)
+    for name, kv in (("moving2", {"feedback": 2}), ("moving0", {"feedback": 0})):
+        arm(name, kv, pictures=1, then=go)
+
+
 def hallway_costs():
     a = ["bench", lr.inst, "--gpu", "--frames", "--rounds", "3", "--settle", "4", "--window", "12", "--samples", "0", "--out", "costs"]
     for f in (0, 1, 2):
@@ -135,22 +154,23 @@ def hallway_costs():
     lr.put(feedback=2)  # so that the first variant changes something: `bench` waits for the mod's reload line
     time.sleep(1)
     lr.say("costs " + ("measured" if lr.lab(*a, t=600) is not None else "FAILED"))
-    lr.put(feedback=0)
+    lr.put(feedback=2)
 
 
 def specks():
-    """args: Y H, the strip of the picture that has the jacket in both halves. Nobody touches anything meanwhile."""
+    """args: Y H, the strip of the picture that has the jacket in both halves. Nobody touches anything meanwhile. The test for what is hidden: as the
+    game has it (specks in the first eye), corrected, corrected for particles too, none; feasibility.md section 19 says what each outcome means."""
     y, h = int(args[0]), int(args[1])
 
     def strip():
-        for i in range(30):
+        for i in range(10):
             if lr.ended():
                 return
             lr.lab("shot", lr.inst, f"shots/{open('PART').read()}-{i:02}.png", "--settle", "0", "--crop", f"3840x{h}+0+{y}")
-    for name, kv in (("sbs", {}), ("left", {"mode": "left"}), ("off", {"mode": "off"}), ("right", {"mode": "right"}), ("swapped", {"swap_eyes": 1}),
-                     ("no-depth", {"separation": 0}), ("d", {"stage": "d"}), ("f", {"stage": "f"}), ("no-pt", {"renderer": "pt0"}),
-                     ("sbs-again", {})):
-        arm(name, kv, settle=8, pictures=0, then=strip)
+    for name, kv in (("as-game", {"culling": 0}), ("corrected", {"culling": 1}), ("no-test", {"culling": 3}), ("particles-too", {"culling": 2}),
+                     ("as-game-again", {"culling": 0}), ("corrected-again", {"culling": 1}), ("corrected-near", {"culling": 1, "convergence": 2}),
+                     ("as-game-near", {"culling": 0, "convergence": 2}), ("corrected-left", {"culling": 1, "mode": "left"}), ("2d", {"mode": "off"})):
+        arm(name, kv, settle=4, pictures=0, then=strip)
 
 
 def forms():
@@ -174,7 +194,7 @@ def curtain():
         arm(name, kv, settle=8)
 
 
-PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-costs": lambda: lr.unlimited(hallway_costs),
+PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
          "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "forms": forms, "gap": gap, "curtain": curtain}
 
 

@@ -494,7 +494,7 @@ What always differs is taken from a pair in 64 before, and listed once. It has s
 4. `perf-launch`, into the world, still, `perf`: 2D against 3D, 3840x2160 with HDR, the person's settings but for RT, PT, RR and frame
    generation; rayblaster's load before, during and after is kept beside it. Then `restore`.
 
-## The evening's parts (wait for a go)
+## The evening's parts (a and b run, results below; `hall` has been 0.3.2 with that save since)
 
 `P=mods/resonant/lab/night`: one command a part, for the three tables below, the hallway's (branch `wip/aberrant-hallway`) and the person's other reports. Each part is a list of settings with
 pictures of the same place and the mod's counters for each; it runs on rayblaster, comes back to `build/lab/night/PART-TIME`, and says what is wrong by the numbers. The pictures decide the rest;
@@ -542,6 +542,24 @@ About 25, 45, 35, 35 and 11 minutes with the `down` of each, and 8 between them:
 saves back and removes ours from rayblaster.
 Not known: whether these saves come near the Gap, the curtain, an enemy or a jump point; a part without its content is left out and said so. Not in it: "Forms" without the mod, which is only needed if the number is sliced
 with `forms off` too.
+
+## 0.3.2: one short launch (waits for the coordinator's word)
+
+`$P start hall` (`P=mods/resonant/lab/night`): 0.3.2 with the save in the hallway, 3840x2160 HDR, path tracing, DLSS Performance, full width, 60 pictures a second at most, the package's own `aberrant.ini`. The other room, with the prompt, comes in the launch
+after it (`lab/longrun`, or `$P start new`). A look before each key.
+
+| | What | Right | Wrong means |
+|---|---|---|---|
+| 1 | log: no line `culling: not on this build`; in `stereo`: `culling.hooked` 1, 1, 1 and `meshes` rising by two a pair, `strange` 0 | so | the fix isn't on: the rest of 2 says nothing |
+| 2 | `$P specks Y H` at an angle that specks with `debug.culling` 0 (find that first; no specks there, no test) | `as-game` specks in the left half, both times; `corrected`, `no-test`, `corrected-left` clean in both; `corrected-near` clean where `as-game-near` has many | only `no-test` clean: the test has a second fault, 3 is a way out that costs time; none clean: the cause is another |
+| 3 | the same in the other room, `as-game` and `corrected` only | as 2 | |
+| 4 | shadows, smoke, ground beside near objects, `culling` 1 against 0, in both halves | no difference but the specks | something else is culled wrongly now: 0, and it stays off |
+| 5 | `$P look` at a prompt with an icon; `offsets.py` on words and icon | the same offset, whole in both halves; in the dump five draws of kind 18, `looked at`, `1 instances of 4` | `NOT looked at`, or other instances: our reading of the second vertex buffer is wrong; then the icon is where it was, on the screen |
+| 6 | the gauge at the top right and the sign at the lower right | on the screen, as in 0.3.1 | outlines are taken for a marker's |
+| 7 | `$P hallway-motion`: turning and walking with pictures all the time, `feedback` 2, then 0 | copies at one depth in every picture, no strip at the side, no doubled edge | |
+| 8 | `$P look`: a marker behind a wall or an enemy, if one is near | in front of what hides it | |
+
+Not in it: travel doors, trails and the Hiss with `feedback` 1 and 2, unless one is at hand; the price of `culling` 1 (nothing measurable expected) and 3.
 
 ## Half width: the effect graphs (waits for a go)
 
@@ -592,7 +610,7 @@ Then, for the person's other reports:
   | sbs, `stage` d, f; then Ray Reconstruction off; path tracing off (`debug.renderer`) | gone with one of them | which pass |
 - **Light on the curtain**: 2D and 3D, path tracing on and off. Ours only if 2D with path tracing doesn't have it.
 
-## The infinite hallway (waits for a go, after 0.3.1)
+## The infinite hallway: the plan (run in launch b), results below)
 
 `stereo.feedback`, feasibility.md section 18: branch `wip/aberrant-hallway`, right on the stand-in (case `hallway`), never run in the game.
 In a lab instance only, with a copy of the private save `user-1229-hallway`; no pictures into the repo.

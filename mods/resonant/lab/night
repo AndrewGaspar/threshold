@@ -4,11 +4,11 @@
 # parts run on rayblaster; an Xid takes the game down there and leaves CARD-FAULT, and nothing here starts again after it. DRY=1 prints the lab commands.
 #   put [BUILD ...]      before the slot, no game: builds, saves (lab copies) and scripts to rayblaster, checked there; with names: those builds and the
 #                        scripts only. At most RATE MB a second (5), nice: others may be measuring there
-#   start new|old|hall   a launch: 0.3.1, 0.3.0, or 0.3.1 with the hallway; 3840x2160 HDR, path tracing, 3D on. Then into the world:
+#   start new|old|hall   a launch: 0.3.2, 0.3.0, or 0.3.2 with the save in the endless hallway; 3840x2160 HDR, path tracing, 3D on. Then into the world:
 #                        "Continue" is the save for it: no Load Game menu. 60 pictures a second at most but in the timing parts (0.3.0: all through)
 #   shot N, key K        a look before each key; `key` takes the next picture itself
 #   PART [ARGS]          one part, its pictures and numbers fetched to build/lab/night/PART-TIME, and a verdict on the numbers:
-#                          basics look sinkhole sinkhole-more hallway [walk] hallway-costs costs specks Y H forms MODE KEY gap curtain
+#                          basics look sinkhole sinkhole-more hallway [walk] hallway-motion hallway-costs costs specks Y H forms MODE KEY gap curtain
 #   flat, down           3D and rays off, now; the end, with the kernel's lines
 #   restore              the instance's own saves back (instance down)
 #   times                how long each part takes
@@ -19,7 +19,7 @@ export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/bui
 T=.cache/aberrant-long
 B=${BUILDS:-$HOME/.cache/threshold/scratch/aberrant} V=${SAVES:-$HOME/.cache/threshold/saves/control-resonant}
 #                 the frozen mod folder; the save; settings on top of "everything on"; minutes for the guard, menus included
-declare -A MODS=([new]=mod-e735509 [old]=mod-8dc7e0a [hall]=mod-hallway-b61d925) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway)
+declare -A MODS=([new]=mod-e735509 [old]=mod-8dc7e0a [hall]=mod-e735509) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway)
 # The one of its slots that is wanted; else the last one written. `start` puts it where the game's "Continue" looks, in the lab copy.
 declare -A SLOT=([user-1229-sinkhole]=auto-4)
 declare -A HALF=([new]=0 [old]=1 [hall]=0) END_=([new]=35 [old]=15 [hall]=55)
@@ -71,10 +71,10 @@ start)
   for f in longrun.py night.py; do S "cat >$T/$f" <"$me/$f" || exit 1; done
   echo "$b" >"$OUT/build"
   [[ $b == old ]] && export CAP=0 VKCAP=60 || export CAP=60 VKCAP=
-  MOD=$B/${MODS[$b]} END=${END:-${END_[$b]} minutes} EXTRA="stereo.half_width=${HALF[$b]} stereo.feedback=0 debug.renderer= debug.ui_dump=0" \
+  MOD=$B/${MODS[$b]} END=${END:-${END_[$b]} minutes} EXTRA="stereo.half_width=${HALF[$b]} debug.culling=1 debug.renderer= debug.ui_dump=0" \
     "$me/longrun" launch on || exit 1
   echo "$b, the save $v, up to ${END:-${END_[$b]} minutes} from the start" ;;
-basics | look | sinkhole | sinkhole-more | hallway | hallway-costs | costs | specks | forms | gap | curtain)
+basics | look | sinkhole | sinkhole-more | hallway | hallway-motion | hallway-costs | costs | specks | forms | gap | curtain)
   p=$1; shift
   case $p in hallway*) [[ $(cat "$OUT/build" 2>/dev/null) == hall ]] || { echo "$p needs: $0 start hall"; exit 1; } ;; specks) [[ $# == 2 ]] || exit 2 ;;
     forms) [[ $# == 2 && $1 =~ ^(off|sbs)$ ]] || exit 2 ;; esac

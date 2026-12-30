@@ -49,7 +49,7 @@ def put(**kv):
     kv = {k: str(v) for k, v in kv.items() if conf(k) != str(v)}
     if not kv:
         return True
-    lab("set", inst, *(f"install:aberrant.ini:[{'debug' if k in ('renderer', 'ui_dump', 'max_fps') else 'stereo'}]{k}={v}" for k, v in kv.items()), "--wait")
+    lab("set", inst, *(f"install:aberrant.ini:[{'debug' if k in ('renderer', 'ui_dump', 'max_fps', 'culling') else 'stereo'}]{k}={v}" for k, v in kv.items()), "--wait")
     ok = all(conf(k) == v for k, v in kv.items())
     say(f"set {kv}{'' if ok else ': NOT WRITTEN'}")
     nap(1)
@@ -301,7 +301,7 @@ def first():
 
 def options():
     for kv in ({"half_width": 0}, {"half_width": 1}, {"mode": "off"}, {"mode": "sbs"}, {"ray_tracing": 0}, {"ray_tracing": 1},
-               {"ui_markers": 0, "ui_reticle": 0}, {"ui_markers": 1, "ui_reticle": 1}, {"ui_hidden": "fade"}, {"ui_hidden": "front"}, {"stage": "f"}, {"stage": "e"}):
+               {"ui_markers": 0, "ui_reticle": 0}, {"ui_markers": 1, "ui_reticle": 1}, {"ui_hidden": "fade"}, {"ui_hidden": "front"}, {"feedback": 0}, {"feedback": 2}, {"stage": "f"}, {"stage": "e"}):
         if ended():
             return
         put(**kv)
