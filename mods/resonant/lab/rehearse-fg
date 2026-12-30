@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
 # Runs lab/fg against stand-ins for quiver and ssh, in a throwaway home: no rayblaster, no game. The whole of it once as it
 # should go, then with each fault its checks are there for. PT=1: lab/fg-pt instead (path tracing, half width, 2x).
+# In parts that run side by side, each in a home and with a game of its own; PART=NAME: only that one.
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
+here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch
+if [[ -z ${PART:-} ]]; then
+  parts=(run faults factors) said=$(mktemp -d -p ~/.cache/threshold/scratch) pids=() rc=0
+  trap 'kill "${pids[@]}" 2>/dev/null; wait; rm -rf "$said"' EXIT; trap 'exit 1' TERM INT
+  for p in "${parts[@]}"; do PART=$p "$0" >"$said/$p" 2>&1 & pids+=($!); done
+  for i in "${!parts[@]}"; do
+    wait "${pids[i]}" || rc=1
+    echo "#### ${parts[i]}"; cat "$said/${parts[i]}"; tail -1 "$said/${parts[i]}" | grep -qx PASSED || rc=1
+  done
+  [[ $rc == 0 ]] && echo "ALL PASSED" || echo "NOT ALL PASSED"; exit $rc
+fi
+t=$(mktemp -d -p ~/.cache/threshold/scratch)
 stop() { kill $(cat "$t/game" "$t/.cache/$name-guard/pid" 2>/dev/null) 2>/dev/null; }
 trap 'stop; rm -rf "$t"' EXIT
 rays=${PT:+1}; unset PT; name=aberrant-fg${rays:+-pt}
@@ -108,7 +120,12 @@ unset INSTANCE
 want() { local w=$1; shift; echo "== ${FAULT:-as it should} ${XID:+Xid }${FREE:+$FREE MiB }: $*"; echo "${FAULT:-}" >"$t/fault"; "$P" "$@" >"$t/said" 2>&1 </dev/null; local got=$?; : >"$t/fault"; grep -vE '^\+|^config' "$t/said" | tail -"${SHOW:-3}"
   [[ $got == "$w" ]] || { echo "FAIL: exit code $got, expected $w"; tail -20 "$t/said"; rc=1; }; }
 is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
-if [[ $rays ]]; then
+finish() { [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc; }
+again() { "$P" full >"$t/again" 2>&1 </dev/null && "$P" half >>"$t/again" 2>&1 </dev/null || { echo "FAIL: 3D doesn't come back after a fault"; tail -5 "$t/again"; rc=1; }; }
+why() { grep -q "$1" "$t/said" && echo "ok: for that reason" || { echo "FAIL: not \"$1\""; cat "$t/said"; rc=1; }; }
+# The parts with faults start from a game in the world and the recording that the checks compare with.
+[[ $PART == run ]] || { want 0 launch; [[ -z $rays ]] || again; want 0 control; }
+if [[ $rays && $PART == run ]]; then
   want 0 pre
   FREE=9000 want 1 pre; FREE=9000 want 1 launch; FAULT=plays want 1 launch; SIZE=3840x2160 FREE=16000 want 1 launch
   XID=1 want 1 launch
@@ -126,8 +143,10 @@ if [[ $rays ]]; then
   want 0 perf
   grep -q '50.0/s), 1500 presented' "$OUT/result.txt" && echo "ok: perf notes the rates" || { echo "FAIL: no rates"; rc=1; }
   want 0 hold load 2
-  again() { "$P" full >"$t/again" 2>&1 </dev/null && "$P" half >>"$t/again" 2>&1 </dev/null || { echo "FAIL: 3D doesn't come back after a fault"; tail -5 "$t/again"; rc=1; }; }
-  why() { grep -q "$1" "$t/said" && echo "ok: for that reason" || { echo "FAIL: not \"$1\""; cat "$t/said"; rc=1; }; }
+  want 0 down
+  finish
+fi
+if [[ $rays && $PART == faults ]]; then
   USED=30000 want 1 on 1; why "30000 MiB in use"; again
   FAULT=no-pt want 1 flat
   is "$(sed -n 's/^mode = //p' "$inst/install/aberrant.ini")" off "after a fault 3D is off"
@@ -136,8 +155,12 @@ if [[ $rays ]]; then
     [one]="presented nothing" [swap]="own eye" [copy]="stands still\|is a copy" [black]="own eye")
   for f in "${!says[@]}"; do FAULT=$f want 1 on 1; why "${says[$f]}"; is "$(sed -n 's/^mode = //p' "$inst/install/aberrant.ini")" off "3D is off"; again; done
   want 0 on 1
+  want 0 down
+  finish
+fi
+if [[ $rays && $PART == factors ]]; then
   # The factor: too low for 4x; dynamic mode that isn't there, generates nothing, keeps its factor, or has one eye follow another.
-  says=([fewer]="not 4 pictures for each"); FAULT=fewer want 1 on 3; why "${says[fewer]}"; again
+  declare -A says=([fewer]="not 4 pictures for each"); FAULT=fewer want 1 on 3; why "${says[fewer]}"; again
   says=([no-dynamic]="has no dynamic mode" [stuck]="next to nothing" [copy]="stands still\|is a copy" [swap]="own eye")
   for f in "${!says[@]}"; do FAULT=$f want 1 dynamic; why "${says[$f]}"; again; done
   FAULT=steady want 1 factors; why "didn't change"; again
@@ -146,7 +169,20 @@ if [[ $rays ]]; then
   rm "$t/.cache/$name-guard/ABORT"; again
   FAULT=deaf USED=30000 want 1 on 1; [[ -f $t/down ]] && echo "ok: 3D can't be switched off: taken down" || { echo "FAIL: still up"; rc=1; }
   want 0 down
-  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+  finish
+fi
+if [[ $PART == faults ]]; then
+  FAULT=ignored want 0 only
+  for f in refused status one swap copy black; do FAULT=$f want 1 on 1; done
+  FAULT=all-swapped want 1 only; FAULT=all-swapped want 1 on 3; FAULT=menu want 1 menu
+  want 0 down
+  finish
+fi
+if [[ $PART == factors ]]; then
+  FAULT=fewer want 1 on 2; FAULT=stuck want 1 dynamic; FAULT=no-dynamic want 1 dynamic; FAULT=copy want 1 dynamic; FAULT=steady want 1 factors
+  want 0 dynamic
+  want 0 down
+  finish
 fi
 want 0 pre
 FREE=5000 want 1 pre; FREE=5000 want 1 launch; FAULT=plays want 1 launch; [[ ! -f $t/game ]] && echo "ok: nothing was launched" || { echo FAIL; rc=1; }
@@ -160,12 +196,7 @@ is "$(ls "$inst/lab/steam/remote")" save "a copy of the saves"
 [[ -f $t/created ]] && echo "ok: the instance was created" || { echo "FAIL: not created"; rc=1; }
 SHOW=150 want 0 run
 want 0 hold load 2
-FAULT=ignored want 0 only
-for f in refused status one swap copy black; do FAULT=$f want 1 on 1; done
-FAULT=fewer want 1 on 2; FAULT=stuck want 1 dynamic; FAULT=no-dynamic want 1 dynamic; FAULT=copy want 1 dynamic; FAULT=steady want 1 factors
-FAULT=all-swapped want 1 only; FAULT=all-swapped want 1 on 3; FAULT=menu want 1 menu
-"$t/.local/bin/quiver" lab key $name Escape  # that one left the menu open
 echo '[1.0 1] picture: pair 9: LEFT BLACK after 3 pictures' >"$t/line"; (sleep 1.5; cat "$t/line" >>"$inst/lab/runs/r1/aberrant.log") & want 1 hold load 3
 echo stopped >"$t/.cache/$name-guard/ABORT"; want 1 on 1
 want 0 down
-[[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+finish

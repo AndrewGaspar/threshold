@@ -837,8 +837,8 @@ It ends at 29000 MiB in use. `lab/fg-pt` does it, on an instance of its own (`ab
 `NVRM` line kills the game. Same conditions as the first launch with rays: agreed to, and nobody at the machine. After a bad step the script turns 3D off as well.
 
 ```sh
-PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED, 15 minutes
-export MOD=~/.cache/threshold/step3-fgpt-3d05648   # 0.3.0 with this branch's frame generation (dxgi.dll b664fa8d1604), read-only
+PT=1 mods/resonant/lab/rehearse-fg         # stand-ins for quiver, ssh and the game: PASSED for 0.3.0; to be repeated with 0.3.1
+export MOD=~/.cache/threshold/step3-fgpt-cd69b75   # 0.3.1 with this branch's frame generation (dxgi.dll 2e25c9f11857), read-only
 mods/resonant/lab/fg-pt pre                # reads only; `launch` wants 22 GB of graphics memory free
 mods/resonant/lab/fg-pt launch             # path traced, 3D off; into the world, a look before each key
 mods/resonant/lab/fg-pt run                # stand still where nothing moves near; about 15 minutes; UPTO=2x: only the first part
@@ -859,9 +859,9 @@ mods/resonant/lab/fg-pt down
 | dynamic, factors | dynamic mode, and the factor changing while running | as for `lab/fg` |
 | switch, menu, twod, stand with `FG=6` | the same as with 2x, in dynamic mode | the same |
 
-**Not faults of frame generation**, in builds from 0.3.0 with half width (found by the person in play): a dialog's backdrop at twice its size, and a second copy
-of the scene in one room. 0.3.1 is to fix both; until it is merged here, a picture that shows either is compared with `half_width = 0` or `renderer=fg0` before
-anything is said about frame generation.
+**Not faults of frame generation**: the build has 0.3.1, whose markers and reticle at their depth, dialog backdrops and effect graphs at half width have not run in the
+game either. A wrong picture is first compared with `renderer=fg0`, then with `half_width = 0`, `ui_markers = 0` and `ui_reticle = 0` (all live), before anything is
+said about frame generation. A live switch of `half_width` restarts the effect graphs once. A marker that jumps or doubles only with pictures being generated is ours.
 
 1920x1080 SDR first; if all of it is fine, `SIZE=3840x2160 HDR=1` as the person plays. Without generated pictures that gave 65.5 pairs a second (r16,
 measured); with 2x about 55 pairs, 110 pictures (an estimate: one eye's 2.8 ms for 2x at full output, for two halves). By eye: is the HUD clean in generated pictures (it should be now, as wide as its half), noise, ghosts in one eye.
@@ -875,7 +875,7 @@ once as it should go and once with each fault. Ray tracing, path tracing and Ray
 
 ```sh
 mods/resonant/lab/rehearse-fg          # PASSED
-export MOD=~/.cache/threshold/step3-fgpt-3d05648   # dxgi.dll b664fa8d1604, read-only. step2-fg-bfc2632 goes with the scripts of 76cf3c4 only
+export MOD=~/.cache/threshold/step3-fgpt-cd69b75   # dxgi.dll 2e25c9f11857, read-only (step3-fgpt-3d05648, with 0.3.0, runs with the same scripts). step2-fg-bfc2632 goes with the scripts of 76cf3c4 only
 mods/resonant/lab/fg pre               # nobody plays, 12 GB of graphics memory free
 mods/resonant/lab/fg launch            # then into the world, a look before each key
 mods/resonant/lab/fg run               # stand still where nothing moves near
