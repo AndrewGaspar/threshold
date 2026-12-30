@@ -5,7 +5,7 @@ export QUIVER_SOURCE=agent:aberrant QUIVER_LAB_OWNER=claude:aberrant
 OUT=${OUT:-$W/build/lab/step3}; mkdir -p "$OUT"
 MOD=${MOD:-$W/build/resonant/mod}  # the package to run: a frozen copy, or the last build
 PROTON=${PROTON:-GE-Proton11-19-hypxr-r2}  # the person's for this game (Steam's setting, read 2026-12-29)
-G=.cache/aberrant-guard R="Games/quiver-lab/instances/$I" INI='install:aberrant.ini:[stereo]'
+G=${GUARD_DIR:-.cache/aberrant-guard} R="Games/quiver-lab/instances/$I" INI='install:aberrant.ini:[stereo]'
 run() { echo "+ $*" >&2; [[ -n ${DRY:-} ]] || "$@"; }
 # The laptop's connection to rayblaster drops now and then, for minutes. A dropped connection is never an answer: wait for
 # it to come back (PATIENCE seconds), then ask again. What must not happen twice (a key, a launch) isn't sent again: exit

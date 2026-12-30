@@ -16,9 +16,11 @@
 #include "core/module.h"
 #include "core/quiver.h"
 #include "game.h"
+#include "fg.h"
 #include "live.h"
 #include "pair.h"
 #include "rays.h"
+#include "record.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
 #include "stereo_common/view.h"
@@ -90,7 +92,11 @@ const uint8_t* eye_options(const uint8_t* options) {
 // One renderFrame, as the trace sees it.
 uintptr_t render_once(const Frame& f) {
   trace_enter('F', f.options[kOptWorld] != 0, f.options[kOptHud] != 0);
-  uintptr_t r = o_render(f.self, f.options, f.capture, f.debugger);
+  uintptr_t r;
+  {
+    FgPictures own(pair_eye());
+    r = o_render(f.self, f.options, f.capture, f.debugger);
+  }
   trace_leave('F');
   return r;
 }
@@ -144,7 +150,7 @@ uintptr_t hk_present(void* self) {
 enum class State { idle, on, refused };
 std::atomic<State> g_state{State::idle};
 std::mutex g_install_mu;
-bool g_started = false, g_pair_tried = false, g_ends = false, g_pair_ok = false;
+bool g_started = false, g_pair_tried = false, g_pair_ok = false, g_fg_tried = false, g_ends = false;
 
 // Install the hooks the first time something needs them; the pair's own ones when sbs does.
 void update() {
@@ -179,6 +185,13 @@ void update() {
     }
     TH_LOG("engine: both eyes per update %s", ok ? "available" : "off (a hook is missing)");
     g_pair_ok = ok;
+  }
+  if (pair && g_pair_ok && fg_wanted() && !g_fg_tried) {
+    g_fg_tried = true;
+    hook_batch_begin();
+    const bool ok = fg_install();
+    hook_batch_end();
+    TH_LOG("engine: frame generation for both eyes %s", ok ? "available" : "off (a hook is missing)");
   }
   if (g_pair_ok) rays_install();
 }
@@ -273,6 +286,8 @@ void engine_report_build() {
 
 void engine_register() {
   pair_register();
+  fg_register();
+  record_register();
   live_register();
   auto changed = [](const std::string&, const std::string&) { update(); };
   cfg_listen("stereo.", changed);

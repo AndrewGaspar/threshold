@@ -20,6 +20,7 @@
 #include "core/quiver.h"
 #include "effects.h"
 #include "engine.h"
+#include "fg.h"
 #include "flares.h"
 #include "game.h"
 #include "probe.h"
@@ -111,7 +112,8 @@ std::atomic<uint32_t> g_first_ms{0}, g_second_ms{0};  // longest calls since the
 std::atomic<uint32_t> g_draw_gamma{0}, g_draw_colour{0}, g_draw_hdr{0}, g_clears_skipped{0}, g_stores_skipped{0},
     g_paints{0}, g_paints_skipped{0}, g_restarts{0}, g_fences_dropped{0}, g_resets_repeated{0}, g_undrawn{0},
     g_videos_skipped{0}, g_shapes_again{0};
-std::atomic<bool> g_frame_gen{false};  // DLSS or FSR frame generation is on, as of this update
+std::atomic<bool> g_frame_gen{false};  // DLSS or FSR frame generation is on as of this update, and 3D has to do without
+std::string g_fg_reason;               // why, if stereo.frame_gen is on (the renderer's thread only)
 std::atomic<uint32_t> g_fg_refused{0};
 std::atomic<bool> g_no_halves{false};  // end doesn't draw the way we know: the game's own picture
 
@@ -165,7 +167,7 @@ Now now_from_config() {
   Now n{options(), g_stage, false, false};
   if (!g_ready) return n;
   n.pair = n.o.mode == Mode::sbs;
-  // Frame generation takes its depth, motion and HUD-less picture from one full-width frame, so it gets
+  // Frame generation the game's way takes one full-width frame, so unless each eye has its own (fg.h) it gets
   // the game's own picture. A swapchain made twice as wide has no such picture: both halves, always, and
   // no frame generation (hk_swapchain_mode).
   bool halves = n.pair && n.stage >= 'b' && !g_no_halves && !g_frame_gen;
@@ -215,8 +217,10 @@ std::string refusal(const Frame& f, bool* refused) {
   if (global<uint8_t>(kRayTracing) && !may.rt) return "ray tracing is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   if (global<uint8_t>(kSlFlags + 7) && !may.rr) return "Ray Reconstruction is on: 3D doesn't work with it yet, turn it off in the game's display settings";
   // One instance for the whole engine (raytracing.md section 4).
-  if (global<uint8_t>(kNrd)) return "the NRD denoiser is on: 3D doesn't work with it, use Ray Reconstruction or the other denoiser";
-  if (g_frame_gen) return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings";
+  if (global<uint8_t>(kNrd) && global<uint8_t>(kRayTracing)) return "the NRD denoiser is on: 3D doesn't work with it, use Ray Reconstruction or the other denoiser";
+  if (g_frame_gen)
+    return "frame generation is on: 3D doesn't work with it yet, turn it off in the game's display settings" +
+           (g_fg_reason.empty() ? "" : " (" + g_fg_reason + ")");
   *refused = false;
   if (!f.options[kOptWorld] || g_now.stage == '0' || !g_world_seen) return "-";
   if (!global<void*>(kFrameBuffer)) return "this update has no per-frame constants";
@@ -532,9 +536,12 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
 }  // namespace
 
 int pair_eye() { return g_eye; }
+Output pair_output() { return g_layout; }
+bool pair_packed() { return g_packed; }
 
 bool pair_render(const Frame& f, RenderCall render, uintptr_t* result) {
-  g_frame_gen = frame_gen_on(f.self) && g_layout != Output::sbs;
+  const bool fg = frame_gen_on(f.self) && g_layout != Output::sbs;
+  g_frame_gen = !fg_takes(f.self, fg, g_stage >= 'd' && probe_parts().own_viewport, g_layout == Output::hsbs, &g_fg_reason) && fg;
   g_now = now_from_config();
   bool refused = false;
   std::string why = g_now.pair ? refusal(f, &refused) : "";
@@ -677,6 +684,7 @@ void pair_trace(std::vector<std::string>& kv) {
   kv.push_back("pair.flares=" + flares_json());
   kv.push_back("pair.effects=" + effects_json());
   kv.push_back("pair.closeup=" + closeup_json());
+  fg_trace(kv);
   if (!why.empty() && why != "-") kv.push_back("pair.why=" + why);
 }
 
@@ -700,7 +708,7 @@ std::string pair_json() {
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
            g_videos_skipped.load(), g_shapes_again.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
   return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"closeup\":" + closeup_json() +
-         ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
+         ",\"fg\":" + fg_json() + ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
          ",\"display\":" + hypr_status() + "}";
 }
 

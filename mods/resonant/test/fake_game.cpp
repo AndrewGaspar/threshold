@@ -187,6 +187,8 @@ static uint32_t& fx_count(int off) { return *reinterpret_cast<uint32_t*>(fx_obj 
 static void fake_begin() {
   ++at<uint32_t>(0x5ed7400), ++at<uint64_t>(0x6172590);
   ui_queue++;
+  static uint8_t tokens[8];
+  at<const void*>(0x5cd49e0) = &tokens[at<uint32_t>(0x5ed7400) % 8];
   at<void*>(0x6172618) = constants_obj;
   at<uint8_t>(0x611975b) = std::exchange(scene_reset, false);
   if (std::exchange(settings_changed, false)) at<uint8_t>(0x611975e) = 1;
@@ -242,6 +244,65 @@ static void set_fg(uint32_t dlss, uint32_t fsr) {
   swapchain_mode();
 }
 static void count_fg() { fg_frames += at<uint32_t>(0x5cd4a24) || at<uint8_t>(0x5cd4a1d) || swapchain_kind || fg_fsr; }
+
+// Streamline's part (feasibility.md section 15): tags per viewport and frame, options per viewport, and at each present what
+// it would generate from. The game copies its pictures for it into five textures, made where there is none.
+struct Texture {
+  uint8_t b[0x40];
+  size_t call;  // the render whose picture it holds
+};
+struct SlView {
+  uint32_t mode = 0, frames = 0, flags = 0, part[4]{};  // part: top, left, width, height; no width: all of it
+  int options = 0;                                      // times the options came
+  const void* tagged = nullptr;                         // the frame its pictures were tagged for
+  Texture* pictures[5]{};
+};
+static std::map<uint32_t, SlView> sl;
+static constexpr uintptr_t kFgPictures[] = {0x5cd4a38, 0x5cd4a40, 0x5cd4a48, 0x5cd4a50, 0x5cd4a58};
+static int textures_made, textures_ended, textures_freed, sl_refuses;  // sl_refuses: this viewport's options
+static void t_tag_pictures(void*, uint8_t) {
+  if (!at<uint32_t>(0x5cd4a24)) return;
+  SlView& v = sl[at<uint32_t>(0x5cd49d0)];
+  v.tagged = at<const void*>(0x5cd49e0);
+  for (int i = 0; i < 5; i++) {
+    auto*& t = at<Texture*>(kFgPictures[i]);
+    if (!t) t = new Texture{}, textures_made++;
+    t->call = calls.size(), v.pictures[i] = t;
+  }
+}
+static int t_set_tag(const void* token, const uint8_t* viewport, const uint8_t* tag, uint32_t n, void*) {
+  uint32_t view, type;
+  memcpy(&view, viewport + 0x20, 4), memcpy(&type, tag + 0x28, 4);
+  if (n != 1 || type != 53 || token != at<const void*>(0x5cd49e0) || *reinterpret_cast<void* const*>(tag + 0x20)) return 9;
+  memcpy(sl[view].part, tag + 0x30, 16);
+  return 0;
+}
+static int t_get_state(const uint8_t*, uint8_t* state, const void*) {
+  state[0x30] = 2, state[0x34] = 5;
+  return 0;
+}
+static int t_send_options(const uint8_t* viewport, const uint8_t* o) {
+  uint32_t view;
+  memcpy(&view, viewport + 0x20, 4);
+  if (sl_refuses == int(view)) return 7;
+  SlView& v = sl[view];
+  memcpy(&v.mode, o + 0x20, 12), v.options++;
+  return 0;
+}
+static void t_fg_options() {
+  uint8_t state[0x58]{}, o[0x78]{};
+  auto& get = at<int (*)(const uint8_t*, uint8_t*, const void*)>(0x5ed7938);
+  auto& send = at<int (*)(const uint8_t*, const uint8_t*)>(0x5ed7940);
+  if (!get) get = t_get_state;
+  get(&at<uint8_t>(0x5cd49b0), state, nullptr);
+  const uint32_t type = 0xfac5f1cb, mode = at<uint8_t>(0x5cd4a1d) ? 3 : at<uint32_t>(0x5cd4a24) != 0,
+                 more[] = {mode, std::min(std::max(at<uint32_t>(0x5cd4a24), 1u), 5u), 8};
+  memcpy(o + 8, &type, 4), memcpy(o + 0x20, more, 12);
+  if (!send) send = t_send_options;
+  send(&at<uint8_t>(0x5cd49b0), o);
+}
+static void t_end_texture(uint8_t*) { textures_ended++; }
+static void t_free_texture(void*) { textures_freed++; }
 
 // The probe ([debug] probe): a constant and a shader per render; at a cut the second render lacks both.
 static bool lacks;       // from the next cut on
@@ -327,6 +388,7 @@ static void fake_render(void* self, const uint8_t* o) {
     if (at<uint8_t>(0x61190f3)) ray_passes();
   }
   if (o[9]) game(0x353e040, self, 0, 0, 0, 0);
+  if (o[8]) game(0x1d9d240, (void*)src_obj, uint8_t(24));
   if (o[8] && at<int>(0x5ed7d10 + 5 * 0x10 + 8)) probe_draws();
   if (o[8]) {
     std::vector<Flare*> in;
@@ -399,6 +461,7 @@ static void fake_end(void*) {
 static void fake_present(void*) {
   presents++;
   count_fg();
+  if (swapchain_kind == 1) game(0x1d9d5f0);
 }
 
 // "Apply settings" as far as it matters here: the block becomes the renderer's own, and one that doesn't fit is corrected.
@@ -528,6 +591,16 @@ static void build_code() {
   fn(0x1da3c10, "48 89 6c 24 10 48 89 74 24 18 57 48 83 ec 20 48 63 c1 48 8b f2 48 03 c0 48 8d 0d 00 00 00 00", (void*)t_constant,
      "48 83 c4 20 5f 48 8b 6c 24 10 48 8b 74 24 18 c3");
   fn(0x31dfed0, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 48 83 ec 10 48 8b 41 50 8b 49 58", (void*)t_shader, "48 83 c4 10 5f c3");
+  fn(0x1d9d240, "48 89 5c 24 08 57 48 81 ec 50 02 00 00 83 3d d0 77 f3 03 00 0f b6 fa 48 8b d9 0f 86 00 00 00 00", (void*)t_tag_pictures,
+     "48 81 c4 50 02 00 00 5f 48 8b 5c 24 08 c3");
+  fn(0x1d9d5f0, "48 89 5c 24 08 55 48 8d 6c 24 a9 48 81 ec 00 01 00 00 33 db 38 1d e9 73 f3 03 0f 84 00 00 00 00", (void*)t_fg_options,
+     "48 81 c4 00 01 00 00 5d 48 8b 5c 24 08 c3");
+  fn(0x1d4d3b0, "40 53 48 83 ec 20 48 8b d9 80 79 1c 00 74 07 48 c7 01 00 00 00 00 48 83 c1 30", (void*)t_end_texture, "48 83 c4 20 5b c3");
+  fn(0x3304140, "48 85 c9 74 1d 53 48 83 ec 20 48 8b d9", (void*)t_free_texture, "48 83 c4 20 5b c3");
+  p = base + 0x3a35ca2;
+  put(p, "ff 25 90 65 15 00");
+  at<void*>(0x3a35ca8 + 0x156590) = (void*)t_set_tag;
+  at<uint32_t>(0x5cd49d0) = 1, at<uint8_t>(0x5cd49f3) = 1;
   // Its 7th and 8th arguments become the body's 2nd and 3rd.
   p = base + 0x3018de0;
   put(p, "48 89 5c 24 10 48 89 6c 24 18 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 60 41 8b f1 45 8b e0 44 8b ea "
@@ -1132,6 +1205,89 @@ int main(int argc, char** argv) {
     Sleep(600);
     frame(w);
     CHECK(calls.size() == 4 && calls[3].cut && both(3, 3));
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "fg") {  // the game's frame generation in 3D: one per eye
+    auto ini = [](const char* more, const char* debug = "") {
+      write_ini((std::string("[stereo]\nseparation = 50\n") + more + "[trace]\nenabled = 0\n[debug]\n" + debug).c_str());
+      Sleep(600);
+    };
+    const std::vector<uint8_t> tag_code(base + 0x1d9d240, base + 0x1d9d250), options_code(base + 0x1d9d5f0, base + 0x1d9d600);
+    auto untouched = [&] { return !memcmp(tag_code.data(), base + 0x1d9d240, 16) && !memcmp(options_code.data(), base + 0x1d9d5f0, 16); };
+    ini("mode = sbs\n");
+    CHECK(LoadLibraryW(L"dxgi.dll") != nullptr);
+    Sleep(1500);
+    const Opt w = make_options(true, true), menu = make_options(false, true);
+    set_fg(2, 0);
+    frame(w), frame(w);
+    CHECK(untouched() && calls.size() == 2 && screen.size() == 1 && sl[1].mode == 1 && !sl.count(2));  // off: as before
+    ini("mode = sbs\nframe_gen = 1\n");
+    CHECK(!untouched() && read_log().find("frame generation for both eyes available") != std::string::npos);
+    auto part = [](const SlView& v, uint32_t l, uint32_t t, uint32_t ww, uint32_t h) {
+      return v.part[0] == t && v.part[1] == l && v.part[2] == ww && v.part[3] == h;
+    };
+    // At the present: both viewports on alike, each with its half and with pictures of its own render.
+    auto eyes = [&](uint32_t mode, uint32_t n) {
+      const SlView &a = sl[1], &b = sl[2];
+      const void* token = at<const void*>(0x5cd49e0);
+      bool ok = a.mode == mode && b.mode == mode && a.frames == n && b.frames == n && a.tagged == token && b.tagged == token &&
+                part(a, 0, 0, W / 2, H) && part(b, W / 2, 0, W / 2, H) && halves(calls.size() - 2, calls.size() - 1);
+      for (int i = 0; i < 5; i++) ok &= a.pictures[i]->call == calls.size() - 2 && b.pictures[i]->call == calls.size() - 1;
+      return ok;
+    };
+    calls.clear();
+    frame(w);
+    CHECK(calls.size() == 2 && eyes(1, 2));
+    const int made = textures_made;
+    for (int i = 0; i < 5; i++) {
+      frame(w);
+      CHECK(eyes(1, 2));
+    }
+    CHECK(made == 10 && textures_made == made && at<uint32_t>(0x5cd49d0) == 1);
+    frame(menu);  // one picture for both: nothing is generated, the memory stays
+    CHECK(halves(calls.size() - 1, calls.size() - 1) && sl[1].mode == 0 && sl[2].mode == 0 && sl[1].flags == 8 && sl[2].flags == 8);
+    frame(w);
+    CHECK(eyes(1, 2) && textures_made == made);
+    at<uint8_t>(0x6119109) = 1;  // path tracing is refused: the game's own picture, with the game's own frame generation
+    frame(w);
+    CHECK(screen.size() == 1 && sl[1].mode == 1 && sl[2].mode == 0 && part(sl[1], 0, 0, 0, 0));
+    at<uint8_t>(0x6119109) = 0;
+    set_fg(6, 0);  // dynamic
+    frame(w);
+    CHECK(eyes(3, 5));
+    set_fg(3, 0);
+    frame(w);
+    CHECK(eyes(1, 3));
+    for (uintptr_t p : kFgPictures) at<void*>(p) = nullptr;  // a new size: the game drops its set
+    frame(w);
+    CHECK(eyes(1, 3) && textures_ended == 5 && textures_freed == 5 && textures_made == made + 10);
+    set_fg(0, 0);
+    frame(w), frame(w);
+    CHECK(halves(calls.size() - 2, calls.size() - 1));
+    set_fg(0, 1);
+    frame(w), frame(w);
+    CHECK(screen.size() == 1 && read_log().find("not FSR's") != std::string::npos);
+    set_fg(1, 0);
+    frame(w), frame(w);
+    CHECK(eyes(1, 1));
+    ini("mode = sbs\nframe_gen = 1\n", "only_generated = 1\n");
+    frame(w);
+    CHECK(eyes(1, 1) && sl[1].flags == 9 && sl[2].flags == 9);
+    ini("mode = off\nframe_gen = 1\n");  // 2D: the game's own again, and the second viewport lets go
+    frame(w);
+    CHECK(screen.size() == 1 && sl[1].mode == 1 && part(sl[1], 0, 0, 0, 0) && sl[2].mode == 0 && sl[2].flags == 0);
+    const int sent = sl[2].options;
+    frame(w), frame(w);
+    CHECK(sl[2].options == sent && sl[1].mode == 1);
+    ini("mode = sbs\nframe_gen = 1\n");
+    frame(w), frame(w);
+    CHECK(eyes(1, 1));
+    sl_refuses = 2;  // Streamline takes one viewport only: the refusal of before
+    frame(w), frame(w);
+    CHECK(screen.size() == 1 && read_log().find("Streamline refused it for two eyes (0, 7)") != std::string::npos);
+    sl_refuses = 0;
+    if (getenv("SHOW")) puts(read_log().c_str());
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }

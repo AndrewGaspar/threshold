@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+#include "stereo_common/output.h"
+
 // Step 3: both eyes in one game update ([stereo] mode = sbs). renderFrame runs twice, each call's own
 // end draws its picture into one half of the back buffer, and the game presents once. An update
 // without a pair (menu, video, a refused setting) shows its one picture in both halves.
@@ -21,7 +23,7 @@
 //      from the binary, not yet run in the game
 // From stage a on, what one update makes for one render is there for the second one too: begin's
 // constants, the frame's memory, the engine's reset flags.
-// Ray tracing, path tracing, Ray Reconstruction and frame generation are refused with a log line.
+// Ray tracing, path tracing, Ray Reconstruction and frame generation (but see fg.h) are refused with a log line.
 namespace aberrant {
 
 struct Frame {
@@ -47,6 +49,8 @@ uintptr_t pair_end(void* self, End_t original);  // in place of end
 void pair_presented();                           // after the game's present
 // The render in progress: 0 = the update's only one, 1 = the first eye (left), 2 = the second.
 int pair_eye();
+th::stereo_common::Output pair_output();  // how the back buffer is shared
+bool pair_packed();  // the renderer's thread: this update's picture goes into the halves
 
 void pair_trace(std::vector<std::string>& kv);
 std::string pair_json();

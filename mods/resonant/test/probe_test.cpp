@@ -4,6 +4,8 @@
 
 #include <cstdarg>
 #include <functional>
+#include <fstream>
+#include <iterator>
 
 static int fails = 0;
 #define CHECK(c) \
@@ -17,7 +19,10 @@ static ID3D12Device* dev;
 static ID3D12CommandQueue* queue;
 static ID3D12Resource* buffer;
 static std::string said;
-static std::function<void(const std::string&, const std::string&)> config;
+static std::vector<std::function<void(const std::string&, const std::string&)>> listeners;
+static void config(const std::string& id, const std::string& v) {
+  for (auto& f : listeners) f(id, v);
+}
 namespace th {
 void logf(const char* fmt, ...) {
   char b[400];
@@ -25,7 +30,7 @@ void logf(const char* fmt, ...) {
   va_start(a, fmt), vsnprintf(b, sizeof b, fmt, a), va_end(a);
   said += std::string(b) + "\n";
 }
-void cfg_listen(const std::string&, std::function<void(const std::string&, const std::string&)> f) { config = f; }
+void cfg_listen(const std::string&, std::function<void(const std::string&, const std::string&)> f) { listeners.push_back(f); }
 void* present_queue(IDXGISwapChain*) { return queue; }
 const Image& game_image() { static Image m{}; return m; }
 }  // namespace th
@@ -48,8 +53,8 @@ int main() {
   vtable[0] = (void*)query, vtable[2] = (void*)release, vtable[9] = (void*)get_buffer, vtable[36] = (void*)index_now;
   void** object = vtable;
   auto* sc = reinterpret_cast<IDXGISwapChain*>(&object);
-  probe_register();
-  config("debug.probe", "1");
+  probe_register(), record_register();
+  config("debug.pictures", "1");
   ID3D12CommandAllocator* a;
   ID3D12GraphicsCommandList* l;
   dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void**)&a);
@@ -92,6 +97,7 @@ int main() {
     };
     said.clear();
     const uint32_t before = g_pictures;
+    if (w == 1920) config("debug.record", "12:test");
     show(.5f, .5f, 5), show(0, .5f, 4), show(.5f, 0, 3), show(0, 0, 2), show(.5f, .5f, 3), show(.2f, .5f, 2), show(.5f, .5f, 3);
     Sleep(50), read_pictures();
     printf("%s", said.c_str());
@@ -101,6 +107,15 @@ int main() {
     buffer->Release();
   }
   CHECK(g_spells.size() == 12 && g_spells[0].state == 2 && g_spells[0].pictures == 4);
+  // The recording: the first 12 pictures of the 1920 wide run, 9 rows each, as they were.
+  std::ifstream in("rows-test.bin", std::ios::binary);
+  const std::string file{std::istreambuf_iterator<char>(in), {}};
+  uint32_t h[6]{};
+  if (file.size() > 32) memcpy(h, file.data() + 8, sizeof h);
+  constexpr size_t kRow = 1920 * 4, kOne = 16 + 9 * kRow;
+  CHECK(h[0] == 1920 && h[1] == 9 && h[2] == 4 && h[4] == 12 && h[5] == 0 && file.size() == 32 + 12 * kOne);
+  auto red = [&](size_t picture, size_t row, size_t x) { return uint8_t(file[32 + picture * kOne + 16 + row * kRow + x * 4]); };
+  if (!fails) CHECK(red(0, 0, 0) > 120 && red(6, 8, 959) == 0 && red(6, 8, 960) > 120 && red(10, 4, 0) > 120 && red(10, 4, 1919) == 0);
   puts(fails ? "FAILED" : "PASSED");
   return fails != 0;
 }

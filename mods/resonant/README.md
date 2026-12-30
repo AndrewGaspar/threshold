@@ -1,6 +1,6 @@
 # Aberrant: stereoscopic 3D for CONTROL Resonant
 
-First test version (0.2.0), for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
+First test version (0.2.1), for the Steam version of the game (build 27132321; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
 
 ## Before the first start
 

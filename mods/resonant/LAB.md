@@ -664,3 +664,31 @@ On a fault the log has `fault:` lines (address, registers, stack) and `step3` sa
 The HUD is in both halves at every stage, painted by the first call.
 
 What comes next is step 4, above.
+
+## Frame generation in 3D: plan of the first run
+
+**Not run yet.** `lab/fg` does it (its head lists the steps), on the instance `aberrant-fg` with a guard of its own; `lab/rehearse-fg` runs it against stand-ins,
+once as it should go and once with each fault. Ray tracing, path tracing and Ray Reconstruction off, 1920x1080, SDR, half side-by-side.
+
+```sh
+mods/resonant/lab/rehearse-fg          # PASSED
+mods/resonant/lab/fg pre               # nobody plays, 12 GB of graphics memory free
+mods/resonant/lab/fg launch            # then into the world, a look before each key
+mods/resonant/lab/fg run               # stand still where nothing moves near
+mods/resonant/lab/fg hold load 60      # while loading a checkpoint; hold walk 60; hold cutscene 60
+mods/resonant/lab/fg down
+```
+
+| Step | Question | Done when |
+|---|---|---|
+| control | what do the checks say without generated pictures? | every picture ok |
+| on 1, on 3 | does Streamline take both viewports? | status 0 for both, both present; every picture ok |
+| only | generated pictures alone | the same, one picture per pair |
+| dynamic | the game's dynamic mode | the same |
+| menu, twod | menus, 3D off and on | nothing generated in halves for a menu; both eyes afterwards |
+
+**How every picture is checked.** With `[debug] pictures = 1` the mod reads nine rows of each picture right before it goes to the real swapchain, which is
+where Streamline presents its generated ones too [G: seen for rendered ones only]. Each is checked for a black or darker half. `record = 240:NAME` keeps
+the rows of the next 240, and `lab/pictures_fg.py` checks: as many pictures per pair as asked for; standing still, each half shows its own eye, and the
+left half the left eye (against the recording without frame generation); turning, both halves move from picture to picture, alike. A half
+whose generated pictures are copies, the other eye or black fails; `pictures_fg.py selftest` makes each of these faults.
