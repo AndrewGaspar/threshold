@@ -1,14 +1,31 @@
 # Ray tracing, path tracing and Ray Reconstruction in both eyes: the plan
 
-2026-12-30, 16:35. **Steps 1 to 3 are built and pass their stand-ins; nothing has run in the game.** Findings are static (decompiled code and disassembly of our copy of `AlanWake2.exe`) unless a source is named; [inference] marks a conclusion of ours.
+2026-12-30, 20:40. **Path tracing with Ray Reconstruction runs in 3D in the lab, up to 4K HDR (next section). Not yet together with frame generation, and not in 3D on the user's Proton.** Findings are static (decompiled code and disassembly of our copy of `AlanWake2.exe`) unless a source is named; [inference] marks a conclusion of ours.
 The goal: 3D with path tracing, Ray Reconstruction (RR) and frame generation, 3840x2160 from 1920x1080. Overlap 0.1.8 refuses the pair with any of them.
 
 ## State (2026-12-30, evening)
 
 - **Settled (step 0), static:** one scene build per pair and why the skip is safe; which passes run and whose history they keep; NRD doesn't run with RR; what half width needs (last section).
-- **Built, stand-ins pass, nothing run in the game yet:** steps 1 to 4, all options off by default.
+- **Built, all options off by default:** steps 1 to 4 and half width. Stand-ins pass; live runs in the table.
 - **Fixed on the way:** at a change of resolution the engine empties only the kept-texture list in force, and the graph finds textures by name alone, so up to 0.1.8 the right eye's list kept textures of the old size [static]. Ours is now cleared with the engine's own function (0x22cc7b0) once the engine's was emptied, and when 3D goes off (`Pair::drop_kept`).
 - **Open:** the occlusion test in `gpupipe_culling_meshlet` (Aberrant's missing patches); the fog volume `RI+0x1b8` with reflections; the cluster path.
+
+### Live, 2026-12-30, build 166891d
+
+Runs of `overlap`, GE-Proton11-19-hypxr-r2, clusters off, `VKD3D_CONFIG=fault`, station save. In all of them: one scene build per pair, `uneven`, `nrd` and `clusters` 0, no picture failed, no NVRM or Xid line. The pairs are the run's total.
+
+| Run | What | Walking and turning | Pairs |
+|---|---|---|---|
+| r24 | 1080p, reflections 2. RR stayed off: the game left it off with reflections alone | 4 min | 14106 |
+| r25 | 1080p, reflections 2, transparency 3, indirect 2, ReSTIR, RR | 4 min | 10021 |
+| r26 | 1080p, path tracing 4, transparency 3, RR. Also menu, 3D off and on 3 times, half width on and off | 10 min | 21631 at the end of the walk |
+| r27 | 4K HDR, the same path tracing: full width about 1 min, then half width, indoors and outdoors | 8 min, half width | 21026 |
+
+- Pictures looked at: both eyes whole, lit alike. Still check at 4K: "every picture ok" at full and half width.
+- **The turning check has not passed with path tracing** (3 of 3 BAD: r26, r27 at both widths). One recording examined (r27, half width): the distance between the eyes drifts from about 40 to 15 px while the close figures cross the strip, then both halves move alike. So probably the place [inference]. Repeat it facing away from them.
+- `overlap-long` r11 (GE-Proton11-12-hypxr-aw2, the 16 processors, 4K HDR, frame generation 2x wanted): only 2D came up, with path tracing, RR and the game's frame generation on. The person started a game, the guard stopped ours. **Everything together in 3D is untested.**
+- Not measured: speed. The runs above had fault checking on and a 60 cap.
+- Values the game takes (0x22368e0) [static]: reflections and indirect 0 to 2, transparency 0 to 3. Reflections 3 traced nothing (r23), 2 did (r24).
 
 ## What carries over from Aberrant (`wip/aberrant`, `mods/resonant/raytracing.md`)
 
@@ -100,7 +117,7 @@ Step 4 doesn't depend on 1 to 3 and can be tested without rays. Step 1 also need
 3. **A history we miss**: ghosts or flicker in one eye. Not a crash. The eyes at separation 0 show it, apart from noise.
 4. **Speed.** One game thread was near its limit in 3D without rays (46.8 pairs/s in the slow place, provisional). Half width helps only the graphics card; frame generation smooths but doesn't raise the pairs. The skip saves one build per pair.
 5. **Memory** at 4K with path tracing, two sets of histories and frame generation. Resonant used 14 to 16 GB; not measured here.
-6. **Frame generation for two viewports** hasn't run in this game yet. Its own slot comes first.
+6. **Frame generation for two viewports** ran without rays, 2x to 4x (`overlap-long` r10); not yet with path tracing.
 
 ## Lab slots
 
