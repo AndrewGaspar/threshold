@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "core/log.h"
-#include "core/present.h"
 #include "engine.h"
 #include "flat.h"
 #include "places.h"
@@ -186,6 +185,7 @@ void closeup_apply(Options& o, const void* view, bool cut, bool* step) {
   g_board_m = 0;
   if (flat && f.m00 > 0)
     if (const double d = g_board.distance(p); d > 0) o.convergence_m = screen_for(d, g_lift / 100, g_mm > 0 ? g_mm / 1000 : f.separation, f.m00), g_board_m = d;
+  g_grid.board = g_board_m, g_grid.board_then = g_board_m > 0 ? g_board.distance_at(g_grid.pair) : 0;
   f.screen = o.convergence_m;
   const double e = g_limit.update(f);
   if (on || flat || g_every) {
@@ -201,13 +201,16 @@ void closeup_apply(Options& o, const void* view, bool cut, bool* step) {
   o.separation_mm = e * 1000;
 }
 
-void closeup_present(IDXGISwapChain* sc) {
+// The copy goes to the game's own queue, behind the update it is of. Not to the swap chain's: with frame generation that is one of
+// Streamline's, which waits for its turn to present, and by then the game has often cleared the texture for its next update.
+void closeup_present() {
   const uint64_t want = g_want;
   if (!want) return;
   g_want = 0;
   const void* d = linear_depth();
-  if (d && rows_request(kD3dTexture, d, global<uint32_t>(rva::kRenderW), global<uint32_t>(rva::kRenderH),
-                        static_cast<ID3D12CommandQueue*>(th::present_queue(sc)), kRows, want))
+  const uint8_t* direct = global<const uint8_t*>(rva::kDirectQueue);
+  auto* queue = direct ? field<ID3D12CommandQueue*>(direct, kQueueD3d) : nullptr;
+  if (d && rows_request(kD3dTexture, d, global<uint32_t>(rva::kRenderW), global<uint32_t>(rva::kRenderH), queue, kRows, want))
     return;
   g_miss_why = d ? rows_why() : "no linear depth";
   if (!g_missed++) TH_LOG("stereo: the close-up limit has no depth reading: %s", g_miss_why.load());

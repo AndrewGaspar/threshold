@@ -24,6 +24,7 @@ int main() {
   b.update(id, p, true, 0.016);
   CHECK(!b.distance(p));
   CHECK(b.measured(1, 2) && near(b.distance(p), 2));
+  CHECK(near(b.distance_at(1), 2) && !b.distance_at(2) && !b.distance_at(17) && !b.distance_at(0));
   // Zoom by moving nearer, panning sideways: exact at once, and readings from before (3 updates old) change nothing.
   double worst = 0;
   for (int i = 1; i < 60; i++) {

@@ -25,6 +25,8 @@ static void put(uint8_t* p, size_t off, T v) { memcpy(p + off, &v, sizeof v); }
 static uint8_t kept[2 * kKeptSize], texture[0x100], pooled[8], ri[0x700];
 static const uint8_t* kept_ptr = kept;
 static uint32_t kept_count = 2;
+static void* const queue_object[] = {nullptr, nullptr, (void*)0x77};
+static const uint8_t* const direct_queue = reinterpret_cast<const uint8_t*>(queue_object);
 static int fg_wanted, fg_mode;
 static float near_z = 10;  // what the depth reading gives
 static float behind_z = 0; // unless 0: that nearly everywhere, and near_z at the lower edge, on 4 % of the picture
@@ -52,7 +54,7 @@ static uint64_t (*cameras)(const uint8_t*, void*, void*, void*, void*) = f_camer
 static void (*apply)(void*, const uint8_t*, uint32_t) = f_apply;
 
 namespace overlap {
-template <> const uint8_t* global<const uint8_t*>(uintptr_t r) { return r == rva::kKeptTextures ? kept_ptr : nullptr; }
+template <> const uint8_t* global<const uint8_t*>(uintptr_t r) { return r == rva::kKeptTextures ? kept_ptr : r == rva::kDirectQueue ? direct_queue : nullptr; }
 template <> uint32_t global<uint32_t>(uintptr_t r) { return r == rva::kKeptTextures + 8 ? kept_count : r == rva::kRenderW ? 1280 : r == rva::kRenderH ? 720 : 0; }
 template <> int32_t global<int32_t>(uintptr_t r) { return r == rva::kFgWanted ? fg_wanted : r == rva::kFgMode ? fg_mode : 0; }
 bool install(uintptr_t r, void* detour, void** original) {
@@ -67,10 +69,9 @@ bool install(uintptr_t r, void* detour, void** original) {
 }  // namespace overlap
 namespace th {
 void logf(const char*, ...) {}
-void* present_queue(IDXGISwapChain*) { return (void*)0x77; }
 namespace stereo_common {
 bool rows_request(const RowsTexture& l, const void* t, uint32_t w, uint32_t h, ID3D12CommandQueue* q, int rows, uint64_t tag) {
-  CHECK(t == texture && w == 1280 && h == 720 && q == (void*)0x77 && rows == 32 && l.resource == 0x70);
+  CHECK(t == texture && w == 1280 && h == 720 && q == (void*)0x77 /* the game's own */ && rows == 32 && l.resource == 0x70);
   asked.push_back({tag, near_z, behind_z});
   return true;
 }
@@ -108,7 +109,7 @@ static double run(int n, const Options& o, bool cut = false) {
     s = mine.separation_mm, screen_at = mine.convergence_m;
     least = i ? std::min(least, s) : s, most = i ? std::max(most, s) : s;
     steps += step;
-    closeup_present(nullptr);
+    closeup_present();
     Sleep(10);
   }
   return s;

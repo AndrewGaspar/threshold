@@ -64,6 +64,11 @@ class Board {
     const double z = c > 0.5 ? (plane_.d + shift_ - dot3(plane_.n, p.pos)) / c : 0;
     return z > 0.05 ? z : 0;
   }
+  // The same in an earlier update, one of the last few.
+  double distance_at(uint64_t id) const {
+    const Seen& s = ring_[id % kRing];
+    return id && s.id == id ? distance(s.p) : 0;
+  }
 
  private:
   static constexpr double kEaseS = 0.15;

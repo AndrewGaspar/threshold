@@ -97,6 +97,7 @@ constexpr uintptr_t kNrd = 0x38a4957;           // u8: the NRD denoiser runs; ne
 constexpr uintptr_t kPathReference = 0x38a493e, kLightReference = 0x38a494a;  // u8
 constexpr uintptr_t kPathReservoirs = 0x3792c90;  // u8, 0 as shipped: ReSTIR GI, whose buffer lasts (RI+0x360, +8; 0x22bf3a0)
 constexpr uintptr_t kDeviceCaps = 0x38a6cc8;     // pointer to bytes
+constexpr uintptr_t kDirectQueue = 0x38a6ce0;    // the queue all rendering goes to (0x2047d40 gives it for type 0); ID3D12CommandQueue* at kQueueD3d
 constexpr uintptr_t kDlssReady = 0x377f29e;      // u8
 constexpr uintptr_t kRayRecon = 0x377f29f;       // u8: Ray Reconstruction this frame
 constexpr uintptr_t kFgMode = 0x377f2c8;         // i32: 0 = the game's frame generation is off
@@ -229,6 +230,7 @@ constexpr size_t kTlasStaticBuilds = 0x308;   // u32
 constexpr size_t kTlasCompactions = 0x318;    // u32
 constexpr size_t kTlasSkinnedBuilds = 0x4c0;  // u32
 constexpr size_t kTlasUpdates = 0x520;        // u64, counts updates (compaction is timed in these)
+constexpr size_t kQueueD3d = 0x10;            // 0x2047d00 signals it, 0x2047cc0 waits on it
 constexpr size_t kCapsClusters = 0xaf;        // u8 of kDeviceCaps: NVIDIA's cluster structures are in use
 // rt_renderFrame's params
 constexpr size_t kParamsWorld = 8, kParamsHud = 9;  // u8

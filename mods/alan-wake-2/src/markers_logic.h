@@ -26,6 +26,7 @@ struct Grid {
   int rows = 0, cols = 0;
   std::vector<float> z;
   uint64_t pair = 0;
+  double board = 0, board_then = 0;  // in a view of a board: metres to it in this pair and in the grid's, exact; 0: none
   bool ok() const { return rows > 0 && cols > 0 && z.size() >= size_t(rows) * size_t(cols); }
   int row(double y) const { return std::clamp(int(y * rows), 0, rows - 1); }
   int col(double x) const { return std::clamp(int(x * cols), 0, cols - 1); }
@@ -112,11 +113,16 @@ class Depths {
     return p->q = (own + p->extra) * kInFront;
   }
 
-  // The circle: what the left eye saw under its middle. Along the line from the camera, the first surface it meets.
+  // The circle: what the left eye saw under its middle. Along the line from the camera, the first surface it meets. Before a board that
+  // view is carried along with the camera, or zooming would leave the circle behind for a moment, and nothing lies deeper than the board.
   double circle(double x, double y, const Grid& g, double hit) {
     if (circle_pair_ == pair_ && circle_set_) return circle_q_;
     circle_pair_ = pair_, circle_seen_ = now_;
-    const double z = under(x, y, g);
+    double z = under(x, y, g);
+    if (g.board > 0) z = z > 0 && g.board_then > 0 ? std::clamp(z + g.board - g.board_then, 0.05, g.board) : g.board;
+    const double board_q = g.board > 0 ? kInFront / g.board : 0;
+    if (board_q > 0 && circle_board_ > 0) circle_q_ += board_q - circle_board_;
+    circle_board_ = board_q;
     const double goal = z > 0 ? kInFront / z : g.ok() ? 0 : hit > 0 ? kInFront / hit : eyes.flat();
     if (!circle_set_) return circle_set_ = true, wait_ = 0, circle_q_ = goal;
     if (goal >= circle_q_) wait_ = 0, circle_q_ += (goal - circle_q_) * (1 - std::exp(-dt_ / 0.03));
@@ -165,6 +171,7 @@ class Depths {
   std::vector<Place> places_;
   bool circle_set_ = false;
   double circle_q_ = 0, circle_seen_ = -1e9, wait_ = 0;
+  double circle_board_ = 0;  // the board's, when circle_q_ was made
   float text_[3]{};
   double text_q_ = 0, text_seen_ = -1e9;
 };

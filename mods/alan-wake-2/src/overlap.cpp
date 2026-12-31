@@ -387,7 +387,7 @@ uint64_t engine_present(void* obj) {
   g_presenting = GetCurrentThreadId();
   const uint64_t r = o_present(obj);
   g_presenting = 0;
-  if (IDXGISwapChain* sc = g_last_sc) closeup_present(sc);  // does nothing if it was called during the present
+  if (g_last_sc) closeup_present();  // does nothing if it was called during the present
   return r;
 }
 
@@ -606,7 +606,7 @@ void features_register() {
   present_on([](IDXGISwapChain* sc, uint64_t) {
     if (overlap::g_layout == Output::sbs) overlap::g_wide = present_width_scale(sc) == 2;
     overlap::g_last_sc = sc, overlap::g_shown_at = GetTickCount64();
-    if (overlap::g_presenting == GetCurrentThreadId()) overlap::closeup_present(sc);
+    if (overlap::g_presenting == GetCurrentThreadId()) overlap::closeup_present();
     if (!trace_active()) return;
     trace_mark('D');
     std::lock_guard lk(overlap::g_mu);

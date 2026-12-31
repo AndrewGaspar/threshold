@@ -604,7 +604,7 @@ const markers::Grid& closeup_grid() { return depth_picture; }
 void closeup_every_pair(bool on) { every_pair = on; }
 bool closeup_play() { return false; }
 static DWORD renderer;
-void closeup_present(IDXGISwapChain* sc) { depth_reads++; if (!sc || GetCurrentThreadId() != renderer) printf("FAIL: the game's memory is read on another thread\n"), fails++; }
+void closeup_present() { depth_reads++; if (GetCurrentThreadId() != renderer) printf("FAIL: the game's memory is read on another thread\n"), fails++; }
 std::string closeup_status() { return {}; }
 bool picture_prepare() { return true; }
 bool picture_prepare_wide() { return true; }

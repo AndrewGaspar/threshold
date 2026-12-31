@@ -100,6 +100,23 @@ int main() {
   blind.begin(2, 3, 0.02, false);
   CHECK(near(blind.circle(0.5, 0.5, {}, 0.5), kInFront / 0.5));
 
+  // On a board: the reading is an update or two old while the view zooms, 0.8 to 0.4 m in 15 updates and back. The circle stays on the
+  // board and on a clue 1 cm before it, and where nothing was read or something lies behind, it is on the board too.
+  for (const float before : {0.0f, 0.01f, -1.0f, -3.0f}) {
+    Depths on;
+    on.eyes = eyes;
+    double t = 0, off = 0;
+    auto board = [](int i) { return i < 5 ? 0.8 : i < 20 ? 0.8 - (i - 5) * 0.4 / 15 : i < 40 ? 0.4 : i < 55 ? 0.4 + (i - 40) * 0.4 / 15 : 0.8; };
+    for (int i = 0; i < 80; i++) {
+      Grid old{32, 160, std::vector<float>(32 * 160, before == -1 ? 0.0f : float(board(std::max(0, i - 2))) - before), uint64_t(i)};
+      old.board = board(i), old.board_then = board(std::max(0, i - 2));
+      on.begin(uint64_t(i + 1), t += 0.022, 0.022, false);
+      const double q = on.circle(0.5, 0.5, old, 0), want = kInFront / (board(i) - std::max(0.0f, before));
+      off = std::max(off, std::abs(eyes.shift(e, q) - eyes.shift(e, want)));
+    }
+    CHECK(off < 0.001);
+  }
+
   // The text: as deep as the evidence at once, or before what it covers; it doesn't slide, and small changes don't move it.
   step();
   const double first = d.text(on_wall, 0.82, 0.4, 0.95, 0.6, g);
