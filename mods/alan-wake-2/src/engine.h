@@ -48,6 +48,7 @@ constexpr uintptr_t kDrawQueries = 0x22d08f0;  // (engine*, List*): occlusion qu
 constexpr uintptr_t kResetBatches = 0x1356a30;  // (batch table*): empties it. Called, not hooked
 constexpr uintptr_t kVideos = 0x21c18f0;        // (VideoStreamerFactory*, u8 location, float seconds): next pictures. The world's have location 1
 constexpr uintptr_t kTimelineCameras = 0x1e18ca0;  // coregame::timelinecamera::update_cameras (entity*, world, world, time*, share*)
+constexpr uintptr_t kClearKept = 0x22cc7b0;        // (kGraph): empties the kept list, giving its textures back; the engine does at a change of size. Called, not hooked
 constexpr uintptr_t kApplySettings = 0x22368e0;    // (RI*, const settings*, u32 flags): copies them to RI+0x5d0
 // Ray tracing (rays.h): the scene builder's two calls in each render's scene update (0x22584c0, twin 0x2233b20). Both hooked.
 constexpr uintptr_t kRaysPrepare = 0x227ba90;  // (builder*): lists this update's builds and compactions
@@ -93,7 +94,8 @@ constexpr uintptr_t kOutputW = 0x3ae46b8, kOutputH = 0x3ae46bc;  // i32
 constexpr uintptr_t kHistoryReset = 0x3b6f3cb;  // u8: this render resets DLSS and its like, then clears it
 constexpr uintptr_t kModeChanged = 0x3b6f7e7;   // u8: anti-aliasing mode or size changed; the render uses it up
 constexpr uintptr_t kNoShapeText = 0x38a4932;   // u8: 1 = kDrawShapes adds no debug text of its own
-constexpr uintptr_t kKeptTextures = 0x3ae3a70;  // {pointer, u32 count, u32 capacity}
+constexpr uintptr_t kGraph = 0x3ae3a58;         // the render graph
+constexpr uintptr_t kKeptTextures = kGraph + 0x18;  // {pointer, u32 count, u32 capacity}
 constexpr uintptr_t kJobSystem = 0x392f370;     // pointer
 constexpr uintptr_t kLodJob = 0x38a6fb8;        // job handle
 constexpr uintptr_t kTexturePool = 0x38a6f90;   // pointer

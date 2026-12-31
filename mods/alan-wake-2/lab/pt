@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Ray and path tracing in 3D in the lab, one launch per profile (raytracing.md, "Lab slots").
+#   pt prep PROFILE [SIZE]   instance down: the game's settings, display and environment. No launch.
+#                            PROFILE: refl (reflections only), rays (all ray tracing), pt (path tracing as the person plays it); each with Ray Reconstruction
+#                            SIZE: 1080 (default, from 720p), 4k (from 1080p, HDR)
+#                            FG=N the game's own frame generation, N generated pictures; HZ=60
+#   pt start                 guard, launch. The mod's options are on, 3D itself is off (MODE=sbs: on from the start)
+#   (menus: `menus look`, then `menus do sN`)
+#   pt 2d | pt 3d            live; then what the mod says after 8 s, and a picture. 3d fails if there is no 3D
+#   pt state                 the mod's lines, NVIDIA's and vkd3d's complaints, memory on the card
+#   pt soak MIN              walk and turn (lab/long walk), then state
+#   pt end                   take it down, collect; the clone's settings back to no rays
+# Needs RELEASE. INSTANCE: overlap (GE-Proton11-19-hypxr-r2) unless set, with PROTON. FAULT=0: without vkd3d's fault reports, for times.
+# CLUSTERS=1: leaves NVIDIA's cluster extensions to the game. TOPO=1: the person's own PROTON_CPU_TOPOLOGY.
+set -euo pipefail
+SELF=$(realpath "$0"); L=$(dirname "$SELF"); cd "$L/../../.."
+export INSTANCE=${INSTANCE:-overlap} PROTON=${PROTON:-GE-Proton11-19-hypxr-r2} QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap RAYS=1 STALL=${STALL:-90}
+export OUT=${OUT:-$PWD/build/slot} VRAM=${VRAM:-20000}; mkdir -p "$OUT"; S=${SLOT:-$L/slot}; HOST=rayblaster; . "$L/net"
+[[ $INSTANCE == overlap* ]] || { echo "not our instance: $INSTANCE"; exit 1; }
+folder() { Q logs "$INSTANCE" 2>/dev/null | grep -oE '/[^ ]*rayblaster[^ ]*' | head -1 | sed 's|/overlap.log$||'; }
+ini() { # KEY=VALUE..., in our clone only
+  R "$INSTANCE" "$@" <<'S'
+set -eu; d=~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2; shift
+case $(realpath "$d") in */quiver-lab/instances/overlap*/*) ;; *) echo "not our clone: $d"; exit 1;; esac
+for x in "$@"; do k=${x%%=*} v=${x#*=}; sed -i -E "s/(\"$k\": )[^,]*(,?)\$/\1$v\2/" "$d/renderer.ini"; grep -qE "\"$k\": $v,?\$" "$d/renderer.ini" || { echo "not set: $x"; exit 1; }; done
+S
+}
+none=(m_ePTQuality=0 m_ePTDenoisingQuality=0 m_eRTReflectionQuality=0 m_eRTTransparentQuality=0 m_eRTIndirectDiffuseQuality=0 m_eRTReSTIRQuality=0
+      m_eRTDirectLightDenoisingQuality=0 m_eRTDebrisQuality=0 m_DLSSRR=false m_eDLSSFGMode=0 m_eFSRFGMode=0)
+state() {
+  local d; d=$(folder); python3 -I - "$d/overlap.log" <<'P'
+import re, sys
+last = {}
+for l in open(sys.argv[1], errors="replace"):
+    m = re.search(r"trace: +(pair|rays|rt\.builds|picture|fg|flags)=(.*)", l) or re.search(r"(stereo: (?:no 3D|3D is possible)[^:]*|fault):(.*)", l)
+    if m: last[m[1]] = m[2].strip()[:230]
+for k, v in last.items(): print(f"  {k}: {v}")
+P
+  grep -hiE 'device.?(lost|removed)|DEVICE_HUNG|fault|err:' "$d/game.log" 2>/dev/null | grep -viE 'default|fixme' | sort | uniq -c | sort -rn | head -4 | cut -c1-200 || true
+  X nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader
+}
+case ${1:-} in
+prep)
+  k=("${none[@]}")
+  case ${2:?profile} in
+  off) ;;
+  refl) k+=(m_eRTReflectionQuality=3 m_DLSSRR=true) ;;
+  rays) k+=(m_eRTReflectionQuality=3 m_eRTTransparentQuality=3 m_eRTReSTIRQuality=1 m_eRTDirectLightDenoisingQuality=1 m_DLSSRR=true) ;;
+  pt) k+=(m_ePTQuality=4 m_ePTDenoisingQuality=2 m_eRTTransparentQuality=3 m_eRTReSTIRQuality=1 m_eRTDirectLightDenoisingQuality=1 m_DLSSRR=true) ;;
+  *) echo "no such profile: $2"; exit 2 ;;
+  esac
+  case ${3:-1080} in
+  1080) k+=(m_iOutputResolutionX=1920 m_iOutputResolutionY=1080 m_iRenderResolutionX=1280 m_iRenderResolutionY=720); d=1920x1080@${HZ:-60} ;;
+  4k) k+=(m_iOutputResolutionX=3840 m_iOutputResolutionY=2160 m_iRenderResolutionX=1920 m_iRenderResolutionY=1080); d=3840x2160@${HZ:-60}+hdr ;;
+  *) echo "no such size: $3"; exit 2 ;;
+  esac
+  k+=(m_eDLSSFGMode="${FG:-0}" m_eVSync="${VSYNC:-1}" m_eTargetFrameRate="${TARGET:-60}")
+  ini "${k[@]}"
+  off='VK_NV_cluster_acceleration_structure,VK_NV_partitioned_acceleration_structure'; [[ ${CLUSTERS:-} != 1 ]] || off=
+  e=(env.VKD3D_CONFIG=fault env.VKD3D_DEBUG=err); [[ ${FAULT:-1} != 0 ]] || e=(env.VKD3D_CONFIG= env.VKD3D_DEBUG=)
+  t=; [[ ${TOPO:-} != 1 ]] || t=16:0,1,2,3,4,5,6,7,16,17,18,19,20,21,22,23
+  Q edit "$INSTANCE" display="$d" net=quiver-only proton="$PROTON" env.VKD3D_DISABLE_EXTENSIONS="$off" env.PROTON_CPU_TOPOLOGY="$t" env.LD_PRELOAD= env.FDWATCH_LOG= "${e[@]}" | tail -1
+  echo "$2 at $d, ${off:+no }clusters, $PROTON: prepared" ;;
+start)
+  : "${RELEASE:?which build in build/release}"; m=$OUT/pt-mod; rm -rf "$m"; cp -r "build/release/$RELEASE" "$m"; chmod -R u+w "$m"
+  sed -i "s/^mode = off/mode = ${MODE:-off}/; s/^ray_tracing = 0/ray_tracing = 1/; s/^path_tracing = 0/path_tracing = 1/; s/^frame_gen = 0/frame_gen = 1/; s/^half_width = 0/half_width = ${HALF:-0}/" "$m/overlap.ini"
+  [[ $(grep -cxE "mode = ${MODE:-off}|(ray_tracing|path_tracing|frame_gen) = 1" "$m/overlap.ini") == 4 ]] || { echo "the settings aren't as wanted"; exit 1; }
+  MOD=$m "$L/long" start ;;
+2d) "$S" live >/dev/null || { "$S" live; exit 1; }; "$S" opt mode=off >/dev/null; "$S" trace >/dev/null || true; "$S" shot pt-2d 0; state; "$S" live ;;
+3d) "$S" on3d || { state; exit 1; }; sleep 5; state; "$S" live ;;
+state) state; "$S" live ;;
+soak) "$L/long" walk "${2:?minutes}"; state; "$S" live ;;
+end) "$S" stop; ini "${none[@]}"; echo "the clone's settings: no rays" ;;
+*) sed -n '2,/^set/p' "$SELF" | grep '^#'; exit 2 ;;
+esac

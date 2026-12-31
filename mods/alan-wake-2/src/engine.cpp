@@ -78,6 +78,8 @@ constexpr Sig kSigs[] = {
      "c5 f8 29 70 b8"},
     {rva::kApplySettings, "apply settings",
      "48 8b c4 55 53 48 8d 68 a1 48 81 ec 88 00 00 00 c5 f8 10 02 48 89 70 e8 41 8b d8 48 8d b1 d0 05 00 00"},
+    {rva::kClearKept, "empty the kept list",
+     "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 20 48 8b 35 ?? ?? ?? ?? 33 db 48 8b f9 39 59 20 76 6c"},
     {rva::kRaysPrepare, "ray scene: prepare",
      "48 8b c4 53 56 57 41 54 41 55 41 56 41 57 48 81 ec f0 03 00 00 c5 f8 29 70 b8 c5 f8 29 78 a8 c5 78 29 40 98 c5 78 29 48"},
     {rva::kRaysQueue, "ray scene: queue",

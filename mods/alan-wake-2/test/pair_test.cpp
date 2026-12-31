@@ -21,7 +21,9 @@ struct Model {
   int jobs_open = 0;
   bool lost_job = false;
   Pair pair;
-  void* made[8] = {};  // the texture list each eye builds
+  uint32_t size = 1080, sizes[8] = {};  // a kept texture's, by list
+  bool wrong_size = false;
+  void resize(uint32_t s) { size = s, kept.count = 0, mode_changed = 1; }  // 0x226b790
   int lists = 0;
   char tokens[8];
   struct Hist { int eye; uint64_t frame; };
@@ -49,7 +51,10 @@ struct Model {
     if (mode_changed) reset = 1, mode_changed = 0;
     if (cut) reset = 1, view[kPreviousValid] = 0;
     if (!view[kPreviousValid]) cut = 1, reset = 1;
-    if (!kept.list) kept = {&tokens[lists++ % 8], 1, 1};
+    if (!kept.list) kept = {&tokens[lists++ % 8], 0, 1};
+    uint32_t& kept_size = sizes[static_cast<char*>(kept.list) - tokens];
+    if (!kept.count) kept.count = 1, kept_size = size;
+    wrong_size |= kept_size != size;  // found by name, whatever its size
     Seen& s = seen[eye + 1];
     s = {x, previous(), object - object_previous, reset != 0, viewport, kept.list};
     s.blur_eye = int8_t(blur_camera[kBlurCamera - 1]), blur_camera[kBlurCamera - 1] = uint8_t(eye);
@@ -64,7 +69,7 @@ struct Model {
   int unsplit = 0;
   PairEngine engine() {
     return {view, &reset, &mode_changed, &viewport, &kept, {&light[0], unsplit ? nullptr : &light[1]}, blur_camera, frame,
-            [this] { jobs_open = 0; }, [this] { roll(); }, [this](void* t) { delete static_cast<Hist*>(t), live_textures--; }};
+            [this] { jobs_open = 0; }, [this] { roll(); }, [this](void* t) { delete static_cast<Hist*>(t), live_textures--; }, [this] { kept.count = 0; }};
   }
   void update(int shown, char stage, bool fresh = false) {
     object += 1, eye_x += 10;  // the world and the camera move
@@ -124,6 +129,18 @@ int main() {
     m.update(0, 'c');
     CHECK(!m.seen[1].reset && m.seen[1].motion == 1);
     CHECK(!m.lost_job);
+
+    Model z;  // another resolution: in 3D, then while 3D is off, then at stage a
+    z.update(shown, 'd'), z.update(shown, 'd');
+    CHECK(!z.pair.lists_dropped);
+    for (int i = 0; i < 3; i++) z.resize(1440 + i), z.update(shown, 'd'), z.update(shown, 'd');
+    CHECK(!z.wrong_size && z.pair.lists_dropped == 3);
+    z.update(0, 'd'), z.resize(720), z.update(0, 'd'), z.update(shown, 'd');
+    CHECK(!z.wrong_size && z.pair.lists_dropped == 4);
+    z.update(shown, 'a'), z.resize(1080), z.update(shown, 'a'), z.update(shown, 'd'), z.update(shown, 'd');
+    CHECK(!z.wrong_size && z.pair.lists_dropped == 5);
+    z.reset = 1, z.update(shown, 'd'), z.cut = 1, z.update(shown, 'd'), z.update(shown, 'd');
+    CHECK(z.pair.lists_dropped == 5);  // a cut keeps them
 
     Model a;  // stage a: histories shared, nothing moved
     a.update(0, 'a');

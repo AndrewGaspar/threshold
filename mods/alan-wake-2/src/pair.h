@@ -37,6 +37,7 @@ struct PairEngine {
   std::function<void()> join_jobs;   // the jobs a render starts and the end of the frame waits for
   std::function<void()> roll_camera;  // previous camera = current one, as the end of the frame does
   std::function<void(void*)> release;  // give a history texture back to the engine
+  std::function<void()> clear_kept;    // empty the kept list, giving its textures back
 };
 
 // Stages: 0 no second call; a: two calls, one camera, shared histories; b: each eye its own histories,
@@ -57,12 +58,13 @@ class Pair {
   bool skip_store();
 
   std::atomic<uint64_t> pairs{0};
-  std::atomic<uint32_t> restarts{0}, resets_repeated{0}, stores_skipped{0};
+  std::atomic<uint32_t> restarts{0}, resets_repeated{0}, stores_skipped{0}, lists_dropped{0};
 
  private:
   void restart(const PairEngine& e);
   void swap_lighting(const PairEngine& e);
   void drop_lighting(const PairEngine& e);
+  void drop_kept(const PairEngine& e);
   std::atomic<bool> hold_store_{false};
   bool own_ = false;  // the engine's histories are the shown eye's, ours the other's
   int shown_ = 0;

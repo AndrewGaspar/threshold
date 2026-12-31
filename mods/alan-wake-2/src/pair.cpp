@@ -24,6 +24,15 @@ void Pair::drop_lighting(const PairEngine& e) {
     if (void* old = std::exchange(t, nullptr)) e.release(old);
 }
 
+// The engine empties the list in force when a size changes, and finds textures by name alone: ours would keep the old size.
+void Pair::drop_kept(const PairEngine& e) {
+  if (!other_kept_.count) return;
+  std::swap(*e.kept, other_kept_);
+  e.clear_kept();
+  std::swap(*e.kept, other_kept_);
+  lists_dropped++;
+}
+
 void Pair::run(const PairEngine& e, int shown, char stage, bool fresh, const std::function<void(int, bool)>& render) {
   const bool own = stage >= 'b', moved = stage >= 'c', lighting = stage >= 'd';
   const bool reset = *e.history_reset || *e.mode_changed;
@@ -34,6 +43,7 @@ void Pair::run(const PairEngine& e, int shown, char stage, bool fresh, const std
   const bool live = !fresh && own_ && own && shown_ == shown && stage_ == stage && e.frame == frame_ + 1;
   if (!live && (own || own_)) restart(e);
   if (!live || reset) drop_lighting(e);
+  if (!own || !e.kept->count) drop_kept(e);
   // The engine let its own one go, or it isn't split any more: ours goes too.
   for (int i = 0; i < kHistories; i++)
     if (other_lighting_[i] && (!e.lighting[i] || (had_[i] && !*e.lighting[i]))) e.release(std::exchange(other_lighting_[i], nullptr));
@@ -67,7 +77,7 @@ void Pair::run(const PairEngine& e, int shown, char stage, bool fresh, const std
 }
 
 void Pair::single(const PairEngine& e) {
-  if (std::exchange(own_, false)) restart(e), drop_lighting(e);
+  if (std::exchange(own_, false)) restart(e), drop_lighting(e), drop_kept(e);
 }
 
 bool Pair::skip_store() {

@@ -45,7 +45,10 @@ SELF=$(realpath "$0"); cd "$(dirname "$SELF")/../../.."
 export QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
 I=${INSTANCE:-overlap} GAME=epic:dc9d2e595d0e4650b35d659f90d41059 PROTON=${PROTON:-GE-Proton11-12-hypxr-aw2} HOST=${HOST:-rayblaster}
 EXE_SHA=09135f128c07cfa4598b22dd4754a98b2c1f4ff816bfcb1e336ecfb4462b4163
-D3D_SHA=e93902bd04233670a19659f0e3dc0b5733084706aed2851fe883452ba8f875ae
+case $PROTON in   # vkd3d-proton's d3d12core.dll
+GE-Proton11-19-hypxr-r2) D3D_SHA=c36d7113e227c7beb4afad8781a7bfbeff44d307761585a57d27b7195e7165ed ;;
+*) D3D_SHA=e93902bd04233670a19659f0e3dc0b5733084706aed2851fe883452ba8f875ae ;;
+esac
 OUT=${OUT:-$PWD/build/slot}; mkdir -p "$OUT"
 RELEASE=${RELEASE:-1d7734f} BLACK_S=${BLACK_S:-60} HANG_S=${HANG_S:-120} CROP=${CROP:-}
 MOD=${MOD:-$PWD/build/release/$RELEASE}
@@ -185,7 +188,9 @@ up)
   trap 'wallpaper restore || true' EXIT; wallpaper hold || { say "the wallpaper isn't paused for certain: no launch"; exit 1; }
   Q edit $I net=quiver-only | tail -1; Q up $I | tail -2
   Q show $I | grep -E '^(proton|width|height) |net=' | cut -c1-120
-  R "$I" "${FGON:+FSRFG}" <<'S'
+  # RAYS=1: ray and path tracing are what this run is for (lab/pt); then only listed.
+  R "$I" "${FGON:+FSRFG}" "${RAYS:-}" <<'S'
+if [[ ${3:-} ]]; then grep -E "PT|RT|FG|DLSSRR|OutputRes|RenderRes|VSync|Target" ~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini | tr -d '\t"\n'; echo; exit 0; fi
 grep -E "PT|RT|${2:-FG}|DLSSRR" ~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2/renderer.ini | grep -vE ': (0|false),?$' && { echo "RAY TRACING SETTINGS ARE ON: stop"; exit 1; } || echo "RT, PT, ${2:-FG}, RR: off"
 S
   R <<<"date '+%F %T'" >"$OUT/up-since"

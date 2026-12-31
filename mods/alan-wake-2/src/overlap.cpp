@@ -144,6 +144,7 @@ std::string g_no_pair = "nothing drawn yet";  // g_mu: why the last frame had on
 std::string g_tripped;               // g_mu: why there is none until the setting is changed
 void (*g_join)(void*, void*);
 void (*g_roll)(void*);
+void (*g_clear)(void*);
 void (*o_store)(void*);
 
 void store_hook(void* objects) {
@@ -185,6 +186,7 @@ PairEngine pair_engine(void* ri) {
   }
   rays_histories(e.lighting + 2);
   e.release = pool_release;
+  e.clear_kept = [] { g_clear(global_at<uint8_t>(rva::kGraph)); };
   e.frame = global<uint64_t>(rva::kFrameCount);
   e.join_jobs = [ri] { join_jobs(ri); };
   e.roll_camera = [ri] { g_roll(field<void*>(ri, kRiMainView)); };
@@ -417,9 +419,9 @@ void extra(std::vector<std::string>& kv) {
       std::lock_guard lk(g_mu);
       why = g_no_pair;
     }
-    add("pair=stage %c, pairs %llu, longest %u + %u ms, history restarts %u, resets repeated %u, transform stores skipped %u%s%s",
+    add("pair=stage %c, pairs %llu, longest %u + %u ms, history restarts %u, resets repeated %u, transform stores skipped %u, kept lists dropped %u%s%s",
         g_stage.load(), (unsigned long long)g_pair.pairs.load(), g_longest[0].load(), g_longest[1].load(),
-        g_pair.restarts.load(), g_pair.resets_repeated.load(), g_pair.stores_skipped.load(), why.empty() ? "" : "; now no 3D: ",
+        g_pair.restarts.load(), g_pair.resets_repeated.load(), g_pair.stores_skipped.load(), g_pair.lists_dropped.load(), why.empty() ? "" : "; now no 3D: ",
         why.c_str());
   }
   if (pair_wanted() && g_stage >= 'c') kv.push_back("closeup=" + closeup_status());
@@ -488,7 +490,8 @@ void prepare_pair() {
     th::present_log_faults();
     g_join = reinterpret_cast<decltype(g_join)>(function(rva::kJoinJob));
     g_roll = reinterpret_cast<decltype(g_roll)>(function(rva::kRollCamera));
-    g_pair_ready = g_join && g_roll &&
+    g_clear = reinterpret_cast<decltype(g_clear)>(function(rva::kClearKept));
+    g_pair_ready = g_join && g_roll && g_clear &&
                    install(rva::kStorePrevious, reinterpret_cast<void*>(store_hook), reinterpret_cast<void**>(&o_store));
     g_pair_tried = true;
     TH_LOG("overlap: both eyes in one frame: %s", g_pair_ready ? "ready" : "not possible with this game");
