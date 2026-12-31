@@ -37,6 +37,20 @@ int main() {
   page.begin();
   CHECK(is(box(0.5, 0.5, 6, 6)) == What::circle && is(box(0.5, 0.545, 1, 1.5)) == What::circle && is(box(0.506, 0.545, 1, 1.5)) == What::circle);
   CHECK(is(box(0.8, 0.95, 1, 1.5)) == What::flat && is(box(0.52, 0.5, 40, 40)) == What::flat);
+  // As the 4K page draws them (r13): evidence's icons a texel beside their places, and COLLECT below the circle.
+  page.begin(), page.circle = {{0.7227f, 0.6111f}}, page.anchors = {place(0.4963, 0.1330, 2.19f), place(0.7339, 0.6146, 1.87f)};
+  CHECK(is({0.7176, 0.5857, 0.7512, 0.6454}) == What::marker && which == 1);
+  CHECK(is({0.6996, 0.5701, 0.7457, 0.6521}) == What::circle && is({0.7181, 0.5984, 0.7277, 0.6238}) == What::circle);
+  CHECK(is({0.7066, 0.6671, 0.7139, 0.6856}) == What::circle && is({0.7063, 0.6667, 0.7136, 0.6852}) == What::circle);
+  // An answer to choose in a talk: its letters hang on the place by their origin, the key's picture comes after them, before the first.
+  page.begin(), page.has_circle = false, page.anchors = {place(0.9021, 0.4638, 1.41f)};
+  for (const Piece& p : {Piece{0.9221, 0.4726, 0.9247, 0.4939}, Piece{0.9259, 0.4726, 0.9282, 0.4811}, Piece{0.9286, 0.4781, 0.9359, 0.4939}, Piece{1.0020, 0.4777, 1.0088, 0.4939}, Piece{1.0103, 0.4888, 1.0127, 0.4939}}) {
+    Piece q = p;
+    q.ox = 0.9021, q.oy = 0.4638;
+    CHECK(is(q) == What::marker && which == 0);
+  }
+  CHECK(is({0.9017, 0.4701, 0.9158, 0.4951}) == What::marker && which == 0);
+  page.anchors = {place(0.4, 0.3, 0.5f), place(0.7, 0.6, 0.5f)};
   // The text over a piece of evidence at 0.4, 0.3: its box to the right, letters in it; hints elsewhere stay.
   page.has_text = true, page.text_x = 0.4, page.text_y = 0.3, page.has_circle = false;
   for (const Piece& b : {Piece{0.4 + kTextOff, 0.2, 0.6, 0.4}, Piece{0.2, 0.28, 0.4 - kTextOff, 0.4}, Piece{0.3, 0.3 + kTextOffY, 0.5, 0.5}, Piece{0.4, 0.3, 0.66, 0.83}}) {

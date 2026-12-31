@@ -236,7 +236,7 @@ class Page {
     if (round && p.w() > 0.007) {
       const bool prompt = p.w() > 0.7 * kPromptBox && p.w() < 1.3 * kPromptBox;
       int best = -1;
-      double d = 0.0007;  // about a texel at 1080p
+      double d = 0.0013;  // the page puts the middle a texel or so beside the place, 0.0007 on the 4K page
       for (size_t i = 0; i < anchors.size(); i++) {
         const Anchor& a = anchors[i];
         double e = std::min(apart(a.x, a.y, p.cx(), p.cy()), apart(a.x, a.y, p.ox, p.oy));
@@ -245,10 +245,13 @@ class Page {
       }
       if (best >= 0) return start(What::marker, best, p, which);
     }
+    // Words that hang on a place by their own transform (an answer to choose), whatever the letter's shape.
+    for (size_t i = 0; i < anchors.size(); i++)
+      if (apart(anchors[i].x, anchors[i].y, p.ox, p.oy) < 0.0003) return start(What::marker, int(i), p, which);
     // The words beside a prompt or the circle, letter by letter.
-    if (chain_ != What::flat && touches(p, box_, 0.008)) {
+    if (chain_ != What::flat && touches(p, box_, 0.012)) {
       const Piece all{std::min(box_.x0, p.x0), std::min(box_.y0, p.y0), std::max(box_.x1, p.x1), std::max(box_.y1, p.y1)};
-      if (all.w() < 0.3 && all.h() < 0.3) return box_ = all, *which = anchor_, chain_;
+      if (all.w() < 0.5 && all.h() < 0.3) return box_ = all, *which = anchor_, chain_;
     }
     return flat();
   }
@@ -270,7 +273,11 @@ class Page {
            (is(p.x0, text_x) && is(p.y0, text_y));
   }
   What flat() { return chain_ = What::flat; }
-  What start(What what, int i, const Piece& p, int* which) { return chain_ = what, *which = anchor_ = i, box_ = p, what; }
+  What start(What what, int i, const Piece& p, int* which) {
+    const bool more = chain_ == What::marker && what == chain_ && i == anchor_;  // the next letter: what comes after touches any of them
+    box_ = more ? Piece{std::min(box_.x0, p.x0), std::min(box_.y0, p.y0), std::max(box_.x1, p.x1), std::max(box_.y1, p.y1)} : p;
+    return chain_ = what, *which = anchor_ = i, what;
+  }
 
   What chain_ = What::flat;  // of the piece before
   int anchor_ = -1;
