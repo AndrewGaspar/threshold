@@ -223,7 +223,9 @@ class Page {
   // *which: the anchor of a marker.
   What decide(const Piece& p, int* which) {
     *which = -1;
-    if (!(p.w() > 0) || !(p.h() > 0) || p.w() > 0.6 || p.h() > 0.7) return flat();
+    // Nothing to see, or a layer as large as the page: neither moves, and neither comes between a marker and its words.
+    if (!(p.w() > 0) || !(p.h() > 0) || (p.w() > 0.6 && p.h() > 0.7)) return What::flat;
+    if (p.w() > 0.6 || p.h() > 0.7) return flat();
     const bool round = p.w() < p.h() * kAspect * 1.35 && p.h() * kAspect < p.w() * 1.35;
     if (has_circle && round && p.w() < 0.08)
       for (auto [x, y] : circle)

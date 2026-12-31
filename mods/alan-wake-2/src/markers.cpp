@@ -295,7 +295,7 @@ bool markers_look(void* self, const Commands* buffers, uint32_t n, const Constan
   int lines = 0;
   auto say = [&](const char* format, auto... args) {
     char b[300];
-    if (!dump || lines++ > 160) return;
+    if (!dump || lines++ > 600) return;
     snprintf(b, sizeof b, format, args...), TH_LOG("ui: %s", b);
   };
   const int behind = field<int>(self, kBackendBackdropId);
@@ -414,7 +414,7 @@ bool markers_look(void* self, const Commands* buffers, uint32_t n, const Constan
             if (translated) piece.ox = origin.x, piece.oy = origin.y;
             int which;
             const What what = g_page.decide(piece, &which);
-            if (dump && (what != What::flat || (piece.w() > 0.007 && piece.w() < 0.4)))
+            if (dump)
               say("%u.%u: %.4f %.4f to %.4f %.4f, origin %.4f %.4f: %s", b, i, piece.x0, piece.y0, piece.x1, piece.y1, piece.ox, piece.oy, kNames[int(what)]);
             if (what != What::flat) {
               of[k] = {true, depth_of(what, which, piece)};

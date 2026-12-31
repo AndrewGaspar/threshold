@@ -49,6 +49,7 @@ int main() {
     q.ox = 0.9021, q.oy = 0.4638;
     CHECK(is(q) == What::marker && which == 0);
   }
+  CHECK(is({0.95, 0.47, 0.95, 0.47}) == What::flat && is({0, 0, 1, 1}) == What::flat);  // a blank, and the page's own layer
   CHECK(is({0.9017, 0.4701, 0.9158, 0.4951}) == What::marker && which == 0);
   page.anchors = {place(0.4, 0.3, 0.5f), place(0.7, 0.6, 0.5f)};
   // The text over a piece of evidence at 0.4, 0.3: its box to the right, letters in it; hints elsewhere stay.
