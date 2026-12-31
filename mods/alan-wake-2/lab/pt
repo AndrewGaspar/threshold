@@ -36,7 +36,7 @@ for l in open(sys.argv[1], errors="replace"):
     if m: last[m[1]] = m[2].strip()[:230]
 for k, v in last.items(): print(f"  {k}: {v}")
 P
-  grep -hiE 'device.?(lost|removed)|DEVICE_HUNG|fault|err:' "$d/game.log" 2>/dev/null | grep -viE 'default|fixme' | sort | uniq -c | sort -rn | head -4 | cut -c1-200 || true
+  grep -hiE 'device.?(lost|removed)|DEVICE_HUNG|fault|err:' "$d/game.log" "$d/vkd3d.log" 2>/dev/null | grep -v 'command_allocator_Reset' | sed 's/^[0-9a-f]*://' | grep -viE 'default|fixme' | sort | uniq -c | sort -rn | head -4 | cut -c1-200 || true
   X nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader
 }
 case ${1:-} in
@@ -44,8 +44,9 @@ prep)
   k=("${none[@]}")
   case ${2:?profile} in
   off) ;;
-  refl) k+=(m_eRTReflectionQuality=3 m_DLSSRR=true) ;;
-  rays) k+=(m_eRTReflectionQuality=3 m_eRTTransparentQuality=3 m_eRTReSTIRQuality=1 m_eRTDirectLightDenoisingQuality=1 m_DLSSRR=true) ;;
+  # What the game takes (0x22368e0): reflections and indirect light 0 to 2, transparency 0 to 3, the others 0 or 1. Anything else is ignored.
+  refl) k+=(m_eRTReflectionQuality=2 m_DLSSRR=true) ;;
+  rays) k+=(m_eRTReflectionQuality=2 m_eRTTransparentQuality=3 m_eRTIndirectDiffuseQuality=2 m_eRTReSTIRQuality=1 m_eRTDirectLightDenoisingQuality=1 m_DLSSRR=true) ;;
   pt) k+=(m_ePTQuality=4 m_ePTDenoisingQuality=2 m_eRTTransparentQuality=3 m_eRTReSTIRQuality=1 m_eRTDirectLightDenoisingQuality=1 m_DLSSRR=true) ;;
   *) echo "no such profile: $2"; exit 2 ;;
   esac

@@ -67,8 +67,10 @@ record() { # NAME still|pan N [SECONDS of rows only]
   [[ $2 != raw ]] || return 0
   python3 -I "$L/pictures_fg.py" "$2" "$OUT/$n.raw" "$3" ${4:+"$4"} | sed 's/^/  /' | tee -a "$OUT/fg-result.txt"; return "${PIPESTATUS[0]}"
 }
+# The place as it is without generated pictures, for the next still ones: a turn and back doesn't end exactly where it began (r10).
+ref() { call fg 0 >/dev/null; nap 2; record ref-still still 0 >/dev/null || bad "no pictures to compare with"; }
 both_ways() { # NAME N
-  local r=; [[ $1 == control ]] || r=$OUT/fg-control-still.raw
+  local r=; [[ $1 == control ]] || r=$OUT/fg-ref-still.raw
   record "$1-still" still "$2" "$r" || return 1
   record "$1-pan" pan "$2"; local rc=$?
   Q mouse "$INSTANCE" --steps 100 "$(( -PAN ))" 0 >/dev/null; nap 1; return $rc
@@ -85,16 +87,16 @@ start)
 state) call fg ;;
 control) begin control; call fg 0 >/dev/null; setc "${O}mode=sbs" "${O}frame_gen=1"; nap 3
   viewports control && both_ways control 0 || bad "without generated pictures: the checks don't fit this place, or 3D is wrong here"; "$S" shot fg-control 0 ;;
-on) n=${2:?how many}; begin "$n generated"; call fg "$n" >/dev/null || bad "the game wasn't asked"; nap 4
+on) n=${2:?how many}; begin "$n generated"; ref; call fg "$n" >/dev/null || bad "the game wasn't asked"; nap 4
   viewports "$n" && both_ways "on$n" "$n" || bad "$n generated"; "$S" shot "fg-on$n" 0 ;;
-twod) begin "3D off and on"; call fg 1 >/dev/null; setc "${O}mode=off"; nap 4; viewports own || bad "3D off"
+twod) begin "3D off and on"; ref; call fg 1 >/dev/null; setc "${O}mode=off"; nap 4; viewports own || bad "3D off"
   for _ in 1 2 3; do setc "${O}mode=off"; nap 2; setc "${O}mode=sbs"; nap 3; done
-  viewports 1 && record after-2d still 1 "$OUT/fg-control-still.raw" || bad "3D on again" ;;
+  viewports 1 && record after-2d still 1 "$OUT/fg-ref-still.raw" || bad "3D on again" ;;
 menu) begin menu; call fg 1 >/dev/null; nap 2; Q key "$INSTANCE" Escape; nap 6; "$S" shot fg-menu 0; viewports menu || bad "in the menu"
   Q key "$INSTANCE" Escape; nap 3; "$S" shot fg-after-menu 0; viewports 1 && record after-menu still 1 || bad "after the menu" ;;
 run) for s in control "on 1" twod menu "on 2" "on 3"; do "$SELF" $s || exit 1; done; call fg 1 >/dev/null; say "ALL STEPS ok by the numbers: now look at the pictures" ;;
 hold) n=${2:?name} s=${3:?seconds}; begin "$n for $s s"; COUNT=$(( s * 120 > 1800 ? 1800 : s * 120 )) record "$n" raw 1 || bad "$n: no recording"
   nap 1; "$L/halves" "$OUT/fg-$n.raw" | tee -a "$OUT/fg-result.txt"; [[ ${PIPESTATUS[0]} == 0 ]] || bad "$n: a half went dark, or there was no pair"
-  call fg | grep -q '"state":"allowed"' || bad "$n: refused"; say "  $n ok" ;;
+  call fg | tr -d ' \n' | grep -q '"state":"allowed"' || bad "$n: refused"; say "  $n ok" ;;
 *) sed -n '2,/^set/p' "$SELF" | grep '^#'; exit 2 ;;
 esac

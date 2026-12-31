@@ -20,7 +20,7 @@ run prep pt 4k; r=$?
 ok "prep pt 4k: the person's settings, no launch" '((r == 0)) && [[ $(v m_ePTQuality)$(v m_eRTTransparentQuality)$(v m_DLSSRR)$(v m_iOutputResolutionX)$(v m_iRenderResolutionY)$(v m_eDLSSFGMode) == 43true384010800 ]] && ! grep -q launch "$T/calls"'
 ok "prep: display, no clusters, fault reports" 'grep -q "display=3840x2160@60+hdr" "$T/calls" && grep -q "EXTENSIONS=VK_NV_cluster" "$T/calls" && grep -q "VKD3D_CONFIG=fault" "$T/calls" && python3 -c "import json;json.load(open(\"$at/renderer.ini\"))"'
 TOPO=1 FAULT=0 CLUSTERS=1 FG=3 run prep pt; ok "prep: the person's processors, no fault reports, 4x" 'grep -q "TOPOLOGY=16:0" "$T/calls" && grep -q "VKD3D_CONFIG= " "$T/calls" && grep -q "EXTENSIONS= " "$T/calls" && [[ $(v m_eDLSSFGMode) == 3 ]]'
-run prep refl; ok "prep refl: nothing else on" '[[ $(v m_ePTQuality)$(v m_eRTReflectionQuality)$(v m_eRTTransparentQuality)$(v m_eRTReSTIRQuality) == 0300 ]]'
+run prep refl; ok "prep refl: nothing else on" '[[ $(v m_ePTQuality)$(v m_eRTReflectionQuality)$(v m_eRTTransparentQuality)$(v m_eRTReSTIRQuality) == 0200 ]]'
 run start; r=$?; ok "start: the options on, 3D off" '((r == 0)) && grep -q "slot run0 RAYS=1 STALL=90 MOD=$OUT/pt-mod GE-Proton11-19-hypxr-r2" "$T/calls" && [[ $(grep -cxE "mode = off|(ray_tracing|path_tracing|frame_gen) = 1" "$OUT/pt-mod/overlap.ini") == 4 ]]'
 echo '[ 1.0 3] trace:   rays=built 5, left out 5' >"$T/run-rayblaster/overlap.log"
 run 3d; r=$?; ok "3d: says what the mod says" '((r == 0)) && grep -q "rays: built 5" "$T/o"'
