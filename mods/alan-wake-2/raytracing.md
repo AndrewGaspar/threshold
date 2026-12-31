@@ -151,7 +151,7 @@ At half width the end of the frame is what `output = sbs` has already: a back bu
 | DLSS mode | 0x20619f0 picks by ratio | Nothing: both widths are halved |
 | Picture's shape (bars, lens, wide screens) | Three instructions read 0x3ae46b8: 0x223da28, 0x223dd44, 0x2237e99 | Point them to a number of our own that holds the full width; 0x3c28ff0, behind the end of .data, if it is 0 at run time |
 | Effect graphs | 0x1f1a720 compares its copy with 0x377e7f8 (always the full sizes) | As Aberrant's `hk_graph_sizes` |
-| HUD | Paint 0x24bee40 gets the picture's size; backdrop 0x24bf200; the composite 0x24be580 reads **texel by texel** (its shader) | Paint at the full width, backdrop stretched, views squeezed once per update and swapped in for the composite. The engine's copy 0x2367e50 keeps alpha (its shader) |
+| HUD | Paint 0x24bee40 gets the picture's size; backdrop 0x24bf200; the composite 0x24be580 reads **texel by texel** (its shader) | Paint at the full width, backdrop stretched, views squeezed per eye and swapped in for the composite. The engine's copy 0x2367e50 keeps alpha (its shader) |
 | End of the frame | Viewport from 0x3ae46b8 at 0x2239c09 | Our rect hook makes it the back buffer's width, for an unpacked picture too |
 | Frame generation | HUD-less picture 0x377f2e0, made by 0x205fcf0 at the picture's size | Make it at the back buffer's width; `our_set_tag` uses that width |
 | Shapes drawn through a matrix (0x2208f70), HUD bars 0x223aa00 | Fractions | Nothing |

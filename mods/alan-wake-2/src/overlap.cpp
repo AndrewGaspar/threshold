@@ -33,6 +33,7 @@
 #include "framegen.h"
 #include "half.h"
 #include "pair.h"
+#include "panels.h"
 #include "picture_engine.h"
 #include "profile.h"
 #include "rays.h"
@@ -436,6 +437,7 @@ void extra(std::vector<std::string>& kv) {
   if (std::string f = fg_status(); !f.empty()) kv.push_back("fg=" + f);
   if (std::string r = rays_status(); !r.empty()) kv.push_back("rays=" + r);
   if (std::string h = half_status(); !h.empty()) kv.push_back("half=" + h);
+  if (pair_wanted() && g_stage >= 'e') kv.push_back("panels=" + panels_status());
   if (pair_wanted() && g_stage >= 'f') kv.push_back("effects=" + effects_status());
   if (g_wide || (pair_wanted() && g_stage >= 'e')) {
     std::string why;
@@ -510,6 +512,7 @@ void pair_config(const std::string& id, const std::string& v) {
   fg_config(id, v);
   rays_config(id, v);
   half_config(id, v);
+  panels_config(id, v);
   if (id == "stereo.mode") {
     g_longest[0] = g_longest[1] = 0;
     std::lock_guard lk(g_mu);
@@ -530,7 +533,7 @@ void hook_if_wanted() {
     prepare_pair();
     rays_prepare();
     if (g_stage >= 'c') closeup_prepare();
-    if (g_stage >= 'e') picture_prepare(), fg_prepare();
+    if (g_stage >= 'e') picture_prepare(), panels_prepare(), fg_prepare();
     if (g_stage >= 'e' && g_latched && g_layout == Output::hsbs) half_prepare();  // full side by side has a hook of its own on the settings
     if (g_stage >= 'f' && !effects_prepare()) TH_LOG("stereo: distortion, glow and particles stay in one eye");
     if (g_stage >= 'f' && !flares_prepare()) TH_LOG("stereo: the lens flares stay in one eye");

@@ -56,6 +56,11 @@ constexpr uintptr_t kWindowSizes = 0x23a9980;  // (-, list*, u64 count): the sam
 constexpr uintptr_t kGraphSizes = 0x1f1a720;   // (query, const u8* enabled, -, sizes*, -): the effect graphs' copy of kGameSizes
 constexpr uintptr_t kUiBackdrop = 0x24bf200;   // ui::UIRenderer slot 0 (self, d3d texture*): the picture behind the page; null after
 constexpr uintptr_t kUiPaint = 0x24bee40;      // slot 2 (self, w, h, hdr): paints the views. Slot 1 gets kScreenW
+// Blurred panels (panels.h). All hooked.
+constexpr uintptr_t kUiPaintView = 0x24bf810;   // (self, view*, w, h, hdr): one view of kUiPaint
+constexpr uintptr_t kUiExecute = 0x24b47e0;     // ui::UIRendererBackend slot 24 (self, lists of commands, count, constants to write first, count)
+constexpr uintptr_t kUiFindTarget = 0x24b7990;  // (self, colour id, depth id, out d3d colour, out d3d depth, out u8: a view's own)
+constexpr uintptr_t kUiBind = 0x24b5240;        // (self, slot, d3d texture*, u8, float): a texture for the page's shaders
 // Ray tracing (rays.h): the scene builder's two calls in each render's scene update (0x22584c0, twin 0x2233b20). Both hooked.
 constexpr uintptr_t kRaysPrepare = 0x227ba90;  // (builder*): lists this update's builds and compactions
 constexpr uintptr_t kRaysQueue = 0x227b6d0;    // (builder*, fence*): counts the update, starts the jobs that record them
@@ -146,6 +151,11 @@ constexpr size_t kPooledW = 0x08, kPooledH = 0x0c, kPooledFormat = 0x14, kD3dFor
 // ui::UIRenderer's views, a std::map. Of a node: is it the end; is the view shown; its kind (0 = over the whole screen); its texture.
 constexpr size_t kUiViews = 0x20, kNodeEnd = 0x19, kNodeShown = 0x38, kNodeKind = 0x8c, kNodeTexture = 0x98;
 
+constexpr size_t kNodeView = 0x28;  // the view inside its node, which kUiPaintView gets
+// ui::UIRendererBackend: the picture behind the page and the id the page knows it by (0x24b4ee0); pipeline, stencil value, size of
+// the target, what to resolve.
+constexpr size_t kBackendBackdrop = 0xcb8, kBackendBackdropId = 0xcc0, kBackendState = 0x20, kBackendStateSize = 0x5c - 0x20;
+
 // An entry of the kept list; its texture is a pooled one, whose first word is the d3d texture.
 constexpr size_t kKeptSize = 0x70, kKeptKind = 0x54, kKeptTexture = 0x60;  // kind u32, 0 = a texture; +0 the name's hash
 constexpr uint64_t kLinearDepthName = 0xca970354dafdca24;                  // FNV-1a of "lineardepthcopy"
@@ -161,6 +171,7 @@ constexpr size_t kEntrySize = 0x68, kEntryDesc = 8, kDescSize = 0x30, kEntryUsed
 constexpr size_t kTargetsSize = 0x118, kTargetsTextures = 0xc8, kTargetsDepth = 0x108;
 // The renderer's thread-local block: the exe's TLS slot 0. The device context is inside it.
 constexpr size_t kTlsReady = 0x70, kTlsContext = 0x467f0;
+constexpr size_t kContextDepth = 0xaf0;  // d3d texture*: the bound depth
 constexpr size_t kContextRect = 0xa84;  // float x, y, w, h, near, far: the viewport
 
 // rend::GfxGraphEngine: lists {pointer, u32 count, u32 capacity} of commands. All of them; those that draw into a

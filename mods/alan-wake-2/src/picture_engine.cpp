@@ -10,6 +10,7 @@
 #include "core/log.h"
 #include "engine.h"
 #include "half.h"
+#include "panels.h"
 
 namespace overlap {
 namespace {
@@ -110,7 +111,7 @@ void shapes_under() {
 // a second draw finds the same shapes.
 void shapes_hook(void* engine, int when) {
   void* ctx = when == 1 && g_also ? context() : nullptr;
-  if (ctx) memcpy(g_under_rect, static_cast<uint8_t*>(ctx) + kContextRect, sizeof g_under_rect);
+  if (ctx) memcpy(g_under_rect, static_cast<uint8_t*>(ctx) + kContextRect, sizeof g_under_rect), g_depth = field<void*>(ctx, kContextDepth);
   o_shapes(engine, when);
   if (!g_also) return;
   if (ctx) g_under = engine;  // its turn on the other picture comes just before the UI's
@@ -126,12 +127,16 @@ void shapes_hook(void* engine, int when) {
 }
 
 void ui_hook(void* self, void* colour, void* depth, char hdr) {
-  const HalfViews views(self);
-  o_ui(self, colour, depth, hdr);
+  {
+    const HalfViews views(self);
+    o_ui(self, colour, depth, hdr);
+  }
   if (!g_also) return;
   g_depth = depth;
   shapes_under();
-  // It only composites: the views were painted before, once (slot 2).
+  // It only composites: the views were painted before (slot 2).
+  const RightPanels panels(self);
+  const HalfViews views(self);
   o_ui(self, d3d_of(g_also), depth, hdr);
 }
 
@@ -223,6 +228,8 @@ PictureEngine picture_engine(void* ri, Output layout) {
 }
 
 void picture_ui_also(Texture* t) { g_also = t, g_under = nullptr, g_depth = nullptr; }
+Texture* picture_ui_other() { return g_also; }
+void picture_under_now() { shapes_under(); }
 void picture_wide_end(float scale) { g_wide_scale = scale, g_wide_end = scale > 0 ? GetCurrentThreadId() : 0; }
 
 Texture* picture_take(int w, int h, unsigned char format, const char* name) {

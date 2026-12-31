@@ -11,7 +11,9 @@
 #include "core/hook.h"
 #include "core/log.h"
 #include "engine.h"
+#include "panels.h"
 #include "picture_engine.h"
+#include "ui_views.h"
 
 namespace overlap {
 namespace {
@@ -99,24 +101,12 @@ struct Squeezed {
   Texture* to;
 } g_views[8];
 int g_count = 0;
-Texture* g_backdrop = nullptr;
+Texture* g_backdrop[2]{};  // each eye's picture behind the page, as wide as the page
 
 void (*o_paint)(void*, int, int, char);
 void hk_paint(void* ui, int w, int h, char hdr) {
   const int screen = half_screen();
   o_paint(ui, screen ? screen : w, h, hdr);
-}
-
-// Panels of the page show the picture behind them: that one has to be as wide as the page.
-void (*o_backdrop)(void*, void*);
-void hk_backdrop(void* ui, void* picture) {
-  const int screen = half_screen();
-  if (!screen || !picture) return o_backdrop(ui, picture);
-  if (!g_backdrop) {
-    g_backdrop = picture_take(screen, field<int>(picture, 4), field<uint8_t>(picture, kD3dFormat), "Overlap::HUD backdrop");
-    if (g_backdrop) picture_stretch(g_backdrop, picture), g_backdrops++;
-  }
-  o_backdrop(ui, g_backdrop ? field<void*>(g_backdrop, 0) : picture);
 }
 
 Texture* squeezed(void* view, int w) {
@@ -128,18 +118,6 @@ Texture* squeezed(void* view, int w) {
   picture_stretch(t, field<void*>(view, 0)), g_squeezed++;
   g_views[g_count++] = {view, t};
   return t;
-}
-
-// The UI's views are a std::map: nodes {left, parent, right, u8 colour, u8 is the end}.
-uint8_t* next(uint8_t* n) {
-  auto to = [](uint8_t* p, size_t side) { return at<uint8_t*>(p, side); };
-  if (uint8_t* r = to(n, 0x10); !r[kNodeEnd]) {
-    while (!to(r, 0)[kNodeEnd]) r = to(r, 0);
-    return r;
-  }
-  uint8_t* up = to(n, 8);
-  while (!up[kNodeEnd] && n == to(up, 0x10)) n = up, up = to(n, 8);
-  return up;
 }
 
 // --- the picture's shape ---------------------------------------------------------------------------------------------------
@@ -185,10 +163,9 @@ bool half_prepare() {
       {rva::kWindowSizes, reinterpret_cast<void*>(hk_window), reinterpret_cast<void**>(&o_window)},
       {rva::kGraphSizes, reinterpret_cast<void*>(hk_graph_sizes), reinterpret_cast<void**>(&o_graph_sizes)},
       {rva::kFgMakeCopy, reinterpret_cast<void*>(hk_make_copy), reinterpret_cast<void**>(&o_make_copy)},
-      {rva::kUiBackdrop, reinterpret_cast<void*>(hk_backdrop), reinterpret_cast<void**>(&o_backdrop)},
       {rva::kUiPaint, reinterpret_cast<void*>(hk_paint), reinterpret_cast<void**>(&o_paint)},
   };
-  bool ok = build().known && shape_reads_ok() && picture_prepare_wide();
+  bool ok = build().known && shape_reads_ok() && picture_prepare_wide() && panels_prepare();
   for (auto& h : hooks) ok = ok && function(h.rva);
   for (auto& h : hooks) ok = ok && install(h.rva, h.detour, h.original);
   g_ready = ok;
@@ -214,23 +191,31 @@ void half_switch(void* ri, bool want) {
 
 int half_screen() { return g_on ? global<int32_t>(rva::kScreenW) : 0; }
 
+void* half_backdrop(void* picture, int eye) {
+  const int screen = half_screen();
+  if (!screen || !picture) return picture;
+  Texture*& t = g_backdrop[eye];
+  if (!t) {
+    t = picture_take(screen, field<int>(picture, 4), field<uint8_t>(picture, kD3dFormat), "Overlap::HUD backdrop");
+    if (t) picture_stretch(t, picture), g_backdrops++;
+  }
+  return t ? field<void*>(t, 0) : picture;
+}
+
 HalfViews::HalfViews(void* ui) {
   const int screen = half_screen(), w = global<int32_t>(rva::kOutputW);
   if (!screen || !ui) return;
-  uint8_t* const head = at<uint8_t*>(ui, kUiViews);
-  for (uint8_t* node = at<uint8_t*>(head, 0); !node[kNodeEnd] && n_ < int(std::size(swapped_)); node = next(node)) {
-    if (!node[kNodeShown] || at<uint32_t>(node, kNodeKind)) continue;
-    void*& texture = at<void*>(node, kNodeTexture);
+  each_shown_view(ui, [&](void** texture) {
     // One painted before a switch has the picture's own width, and is laid over it as the game does.
-    if (!texture || field<int>(texture, kPooledW) != screen) continue;
-    Texture* t = squeezed(texture, w);
+    if (n_ == int(std::size(swapped_)) || field<int>(*texture, kPooledW) != screen) return;
+    Texture* t = squeezed(*texture, w);
     if (!t) {
       g_unsqueezed++;
-      continue;
+      return;
     }
-    swapped_[n_++] = {&texture, texture};
-    texture = t;
-  }
+    swapped_[n_++] = {texture, *texture};
+    *texture = t;
+  });
 }
 HalfViews::~HalfViews() {
   while (n_) n_--, *swapped_[n_].where = swapped_[n_].own;
@@ -238,7 +223,7 @@ HalfViews::~HalfViews() {
 
 void half_done() {
   while (g_count) pool_release(g_views[--g_count].to);
-  pool_release(std::exchange(g_backdrop, nullptr));
+  for (Texture*& t : g_backdrop) pool_release(std::exchange(t, nullptr));
 }
 
 std::string half_status() {

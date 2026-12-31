@@ -15,6 +15,7 @@
 #include "core/log.h"
 #include "engine.h"
 #include "half.h"
+#include "panels.h"
 #include "picture_engine.h"
 
 using namespace overlap;
@@ -100,7 +101,8 @@ static void f_shapes(void* e, int when) {
   if (when == 2 && !no_text) text_added++;
 }
 static int squeezed_views, half_width;  // half.h
-static void f_ui(void*, void* colour, void*, char) { CHECK(squeezed_views == 1); note_on(colour, 'u'); bound = nullptr, view = {}; }
+static int overlap_right_pages();
+static void f_ui(void*, void* colour, void*, char) { CHECK(squeezed_views == 1 && overlap_right_pages() == (colour != &tex[1].own)); note_on(colour, 'u'); bound = nullptr, view = {}; }
 
 static void (*ui_detour)(void*, void*, void*, char);
 static void (*shapes_detour)(void*, int);
@@ -121,6 +123,9 @@ void* function(uintptr_t r) {
 HalfViews::HalfViews(void*) { squeezed_views++; }
 HalfViews::~HalfViews() { squeezed_views--; }
 int half_screen() { return half_width; }
+static int right_pages;  // panels.h: found by the composite on the other picture only
+RightPanels::RightPanels(void*) { CHECK(!squeezed_views); right_pages++; }  // before their squeezing
+RightPanels::~RightPanels() { right_pages--; }
 bool install(uintptr_t r, void* detour, void** original) {
   if (r == rva::kDrawShapes) return shapes_detour = (decltype(shapes_detour))detour, *original = (void*)f_shapes, true;
   if (r == rva::kUiCompose) return ui_detour = (decltype(ui_detour))detour, *original = (void*)f_ui, true;
@@ -129,6 +134,7 @@ bool install(uintptr_t r, void* detour, void** original) {
 template <> uint8_t* global_at<uint8_t>(uintptr_t r) { return r == rva::kEndViewportReturn ? c_end + 16 : r == rva::kNoShapeText ? &no_text : nullptr; }
 template <> uint8_t** global_at<uint8_t*>(uintptr_t) { return &pool_ptr; }
 }  // namespace overlap
+static int overlap_right_pages() { return overlap::right_pages; }
 namespace th {
 void logf(const char*, ...) {}
 }  // namespace th

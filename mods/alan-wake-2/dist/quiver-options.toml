@@ -20,7 +20,7 @@ options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.converge
 [[page]]
 id = "development"
 title = "Development"
-options = ["stereo.stage", "stereo.effects_once", "stereo.ray_clusters", "stereo.ray_histories", "trace.enabled", "trace.interval_ms"]
+options = ["stereo.stage", "stereo.effects_once", "stereo.ui_panels", "stereo.ray_clusters", "stereo.ray_histories", "trace.enabled", "trace.interval_ms"]
 
 [[preset]]
 id = "path_tracing_3d"
@@ -145,6 +145,14 @@ type = "bool"
 label = "Half width per eye"
 help = "Draws each eye at the width it has on the screen, half the picture's, instead of squeezing it afterwards. Much less work for the graphics card, a little less sharp. Half side-by-side only."
 default = false
+apply = "live"
+
+[option."stereo.ui_panels"]
+type = "bool"
+label = "Blurred panels per eye"
+help = "HUD panels that blur what is behind them show each eye its own picture. Off: the left eye's in both, as a comparison."
+default = true
+level = "debug"
 apply = "live"
 
 [option."stereo.ray_clusters"]

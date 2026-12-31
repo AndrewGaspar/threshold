@@ -4,6 +4,8 @@
 // literal offsets, not the constants of src/engine.h: r18's fault was in such a constant. Under Wine: test/run
 #include <windows.h>
 
+#include <d3d12.h>
+
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -28,6 +30,7 @@
 #include "engine.h"
 #include "framegen.h"
 #include "half.h"
+#include "panels.h"
 #include "picture_engine.h"
 #include "profile.h"
 #include "tape.h"
@@ -76,7 +79,11 @@ static void g_apply(void* r, const uint8_t* s, uint32_t) {  // 0x22368e0
 static int worlds, huds, ends, stores;
 static std::vector<double> eyes;  // each world render's camera, metres right of the game's
 static int picture_no;
-struct D3d { int w = 1920, h = 1080, what[2] = {}; };  // a texture: what is in it, in its halves
+static int samples = 1;
+static D3D12_RESOURCE_DESC* get_desc(void*, D3D12_RESOURCE_DESC* d) { return *d = {}, d->SampleDesc.Count = samples, d; }
+static void* resource_vt[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, reinterpret_cast<void*>(get_desc)};
+static void* resource_obj = resource_vt;
+struct D3d { int w = 1920, h = 1080, what[2] = {}; uint64_t rest[12] = {}; void* resource = &resource_obj; };  // a texture: what is in it, in its halves
 struct Pooled { D3d* d3d; };
 static D3d d3d_of_pictures[8];
 static Pooled pictures[8];
@@ -228,24 +235,73 @@ static uint64_t g_world(void* r, void* view, void*, void*) {  // 0x2267230
 struct View { D3d d3d; struct { D3d* d3d; int w, h, mips; uint8_t format; } pooled; };
 static View views_[4];
 static uint8_t nodes[5][0xa0], ui_[0x80];
-static void* behind;
 static int page_w, hud_faults;
-static void g_backdrop(void*, void* d) { behind = d; if (d && static_cast<D3d*>(d)->w != var<int>(0x3ae4680)) hud_faults++; }       // 0x24bf200
-static void g_paint(void*, int w, int h, char) { page_w = w; for (View& v : views_) v.d3d.w = v.pooled.w = w, v.d3d.h = v.pooled.h = h, v.pooled.d3d = &v.d3d; }  // 0x24bee40
+// What draws the page: the library's commands. A panel blurs what is behind the page in a texture of its own first, in a call of its own.
+static uint8_t backend[0x1000];
+static D3d scratch;
+static bool panel;              // the page has one
+static bool repaint = true;     // the page changed: it is painted
+static int widget, executes;    // something else on the page, drawn where it changed
+static void g_find_target(void*, int colour, int, void** out, void**, uint8_t* view) { *view = colour < 9, *out = colour == 9 ? &scratch : &views_[colour].d3d; }  // 0x24b7990
+static void (*find_target)(void*, int, int, void**, void**, uint8_t*) = g_find_target;
+static void g_bind_texture(void* self, uint32_t slot, void* t, uint8_t, float) { at<void*>(self, 0x358 + 8 * slot) = t; }  // 0x24b5240
+static void (*bind_texture)(void*, uint32_t, void*, uint8_t, float) = g_bind_texture;
+struct List { const uint32_t (*list)[2]; const uint8_t* data; uint32_t count, unused; };
+static void g_execute(void* self, const List* l, uint32_t n, const void*, uint32_t) {  // 0x24b47e0
+  executes++;
+  D3d* target = nullptr;
+  for (; n--; l++)
+    for (uint32_t i = 0; i < l->count; i++) {
+      const int* a = reinterpret_cast<const int*>(l->data + l->list[i][1]);
+      void *t = nullptr, *depth = nullptr;
+      uint8_t view = 0;
+      switch (l->list[i][0]) {
+        case 0: hud_faults += at<int>(self, 0x20) != 0, at<int>(self, 0x20) = a[0]; break;  // each run from the same state
+        case 8: find_target(self, a[0], a[1], &t, &depth, &view), target = static_cast<D3d*>(t); break;
+        case 14: bind_texture(self, a[0], a[2] == at<int>(self, 0xcc0) ? at<void*>(self, 0xcb8) : &scratch, 0, 1); break;
+        case 6: if (a[0]) target->what[1] = a[0]; else target->what[0] = at<D3d*>(self, 0x358)->what[0]; break;
+      }
+    }
+}
+static void (*execute)(void*, const List*, uint32_t, const void*, uint32_t) = g_execute;
+static void g_paint_view(void*, void* v, uint64_t w, uint64_t h, uint8_t) {  // 0x24bf810
+  const int i = int((static_cast<uint8_t*>(v) - 0x28 - nodes[0]) / 0xa0) - 1;
+  View& x = views_[i];
+  x.d3d.w = x.pooled.w = int(w), x.d3d.h = x.pooled.h = int(h), x.pooled.d3d = &x.d3d;
+  if (!repaint || at<int>(v, 0x64) || !at<uint8_t>(v, 0x10)) return;
+  const int args[] = {5, 9, -1, 0, 1, 77, 0, i, -1, 0, 1, 9, widget};
+  const uint32_t blur[][2] = {{0, 0}, {8, 4}, {14, 12}, {6, 24}}, page[][2] = {{0, 0}, {8, 28}, {14, 36}, {6, 24}, {6, 48}}, other[][2] = {{0, 0}, {8, 28}, {6, 48}};
+  const auto* data = reinterpret_cast<const uint8_t*>(args);
+  const List lists[] = {{blur, data, 4, 0}, {page, data, 5, 0}, {other, data, 3, 0}};
+  auto run = [&](int which) { at<int>(backend, 0x20) = 0, execute(backend, &lists[which], 1, nullptr, 0); };
+  if (panel) run(0), run(1);
+  else if (widget) run(2);
+}
+static void (*paint_view)(void*, void*, uint64_t, uint64_t, uint8_t) = g_paint_view;
+static void g_backdrop(void*, void* d) { at<void*>(backend, 0xcb8) = d; if (d && static_cast<D3d*>(d)->w != var<int>(0x3ae4680)) hud_faults++; }       // 0x24bf200
+static void g_paint(void* ui, int w, int h, char) { page_w = w; for (int i = 1; i < 5; i++) paint_view(ui, nodes[i] + 0x28, w, h, 0); }  // 0x24bee40
 static void (*backdrop)(void*, void*) = g_backdrop;
 static void (*paint)(void*, int, int, char) = g_paint;
+static Texture* other_picture;  // the mod's: the HUD goes on it as well
+static int panel_behind[2], panel_faults, widget_faults;  // what is behind the panel for each eye, when it was painted last
 static void make_ui() {
   for (auto& n : nodes) at<uint8_t>(n, 0x19) = &n == &nodes[0], at<void*>(n, 0) = at<void*>(n, 0x10) = nodes[0];
   // Root 2, left 1, right 4 with left 3.
   auto link = [](int p, size_t side, int c) { at<void*>(nodes[p], side) = nodes[c], at<void*>(nodes[c], 8) = nodes[p]; };
   link(2, 0, 1), link(2, 0x10, 4), link(4, 0, 3), at<void*>(nodes[2], 8) = nodes[0], at<void*>(nodes[0], 0) = nodes[1];
   for (int i = 1; i < 5; i++) at<uint8_t>(nodes[i], 0x38) = i != 2, at<int>(nodes[i], 0x8c) = i == 3, at<void*>(nodes[i], 0x98) = &views_[i - 1].pooled;
-  at<void*>(ui_, 0x20) = nodes[0];
+  at<void*>(ui_, 0x20) = nodes[0], at<void*>(ui_, 0x60) = backend, at<int>(backend, 0xcc0) = 77;
 }
 static uint64_t g_hud(void* r) {
   backdrop(ui_, at<Pooled*>(r, 0x448)->d3d), paint(ui_, var<int>(0x3ae46b8), 1080, 0), backdrop(ui_, nullptr);
-  for (int eye = 0; eye < 2; eye++) {
-    const HalfViews mine(ui_);  // as src/picture_engine.cpp's hook on the composite, which reads texel by texel
+  if (panel && repaint) panel_behind[0] = at<Pooled*>(r, 0x448)->d3d->what[0], panel_behind[1] = other_picture ? static_cast<Pooled*>(other_picture)->d3d->what[0] : panel_behind[0];
+  for (int eye = 0; eye < (other_picture ? 2 : 1); eye++) {
+    const RightPanels right(eye ? ui_ : nullptr);  // as src/picture_engine.cpp's hook on the composite, which reads texel by texel
+    const HalfViews mine(ui_);
+    for (int i : {1, 4}) {
+      const int* on = at<Copy*>(nodes[i], 0x98)->d3d->what;
+      panel_faults += panel && on[0] != panel_behind[eye], widget_faults += on[1] != widget;
+    }
     for (int i : {1, 4}) hud_faults += at<Copy*>(nodes[i], 0x98)->w != var<int>(0x3ae46b8);
     for (int i : {2, 3}) hud_faults += at<void*>(nodes[i], 0x98) != &views_[i - 1].pooled;
   }
@@ -363,6 +419,10 @@ bool install(uintptr_t r, void* d, void** o) {
     case 0x1f1a720: return take(graph_sizes, d, o);
     case 0x24bf200: return take(backdrop, d, o);
     case 0x24bee40: return take(paint, d, o);
+    case 0x24bf810: return take(paint_view, d, o);
+    case 0x24b47e0: return take(execute, d, o);
+    case 0x24b7990: return take(find_target, d, o);
+    case 0x24b5240: return take(bind_texture, d, o);
     case 0x205fcf0: return take(make_copy, d, o);
     case 0x227ba90: return take(prepare, d, o);
     case 0x227b6d0: return take(queue, d, o);
@@ -377,7 +437,10 @@ std::string closeup_status() { return {}; }
 bool picture_prepare() { return true; }
 bool picture_prepare_wide() { return true; }
 std::string picture_refusal(void*) { return {}; }
-void picture_ui_also(Texture*) {}
+void picture_ui_also(Texture* t) { other_picture = t; }
+Texture* picture_ui_other() { return other_picture; }
+static int unders;
+void picture_under_now() { unders++; }
 void picture_wide_end(float s) { wide_end = s; }
 static std::vector<Copy*> ours;  // taken from the pool for the HUD
 void pool_release(Texture* t) {
@@ -386,7 +449,7 @@ void pool_release(Texture* t) {
   delete reinterpret_cast<Hist*>(t), hists--;
 }
 Texture* picture_take(int w, int h, unsigned char, const char*) { return taken++, ours.push_back(new Copy{new D3d{w, h}, w, h, {}}), ours.back(); }
-void picture_stretch(Texture* into, void* from) { CHECK(static_cast<Copy*>(into)->w != static_cast<D3d*>(from)->w); }
+void picture_stretch(Texture* into, void* from) { memcpy(static_cast<Copy*>(into)->d3d->what, static_cast<D3d*>(from)->what, 8); }
 void tape_register() {}
 PictureEngine picture_engine(void* r, th::stereo_common::Output) {
   static D3d d3d[8];
@@ -714,6 +777,32 @@ int main(int argc, char**) {
   CHECK(!mixed && hists == 8 && scene_fault.empty() && generated() && widths(960, 640, 1920));
   config("stereo.path_tracing", "0"), config("stereo.frame_gen", "0"), config("stereo.half_width", "0"), with(r18);
   CHECK(both() && widths(1920, 1280, 1920));
+
+  // Blurred panels of the HUD: each eye sees its own picture through them, also while the page isn't painted, and what else is on
+  // the page is the same for both.
+  auto right = [&](int n) { panel_faults = widget_faults = hud_faults = 0, updates(n); return !panel_faults && !widget_faults && !hud_faults; };
+  auto cost = [&] { executes = 0, updates(1); return executes; };
+  CHECK(right(3) && !cost() && !taken && !unders);
+  widget = 5, panel = true; CHECK(cost() == 4);  // two views, two calls each: seen, and drawn once
+  config("stereo.ui_panels", "0"), panel_faults = 0, updates(2); CHECK(panel_faults == 4 && !widget_faults && !taken);  // the fault
+  config("stereo.ui_panels", "1"), updates(1);
+  CHECK(right(5) && cost() == 8 && taken == 3 && unders);
+  widget = 6; CHECK(right(2));
+  repaint = false; CHECK(right(4) && !cost());
+  repaint = true, widget = 7; CHECK(right(2) && taken == 3);
+  config("stereo.half_width", "1"), updates(1); CHECK(right(4) && taken == 3 && var<int>(0x3ae46b8) == 960);
+  config("stereo.half_width", "0"), updates(1); CHECK(right(4) && taken == 3);
+  big.w = 2560, apply(ri, block(big).data(), 5), updates(2); CHECK(right(3) && taken == 3);
+  apply(ri, block(r18).data(), 5), updates(2); CHECK(right(3) && taken == 3);
+  config("stereo.mode", "off"), updates(1); CHECK(right(3) && !taken && cost() == 4);
+  config("stereo.mode", "sbs"), updates(3); CHECK(right(3) && taken == 3);
+  // The panel goes: soon nothing runs twice. While the page isn't painted, nothing is counted.
+  panel = false, widget = 8; CHECK(right(3) && cost() == 4 && taken == 3);
+  repaint = false, updates(700); CHECK(taken == 3);
+  repaint = true, updates(700); CHECK(!taken && right(3) && cost() == 2);
+  // A page with more than one sample: as before, one picture for both.
+  panel = true, samples = 4, updates(3); CHECK(!taken && cost() == 4 && said.find("more than one sample") != std::string::npos);
+  panel = false, samples = 1, widget = 0;
 
   // The lab's profiler gets every part from the hooks: with 3D both eyes, without it one world.
   for (const char* mode : {"sbs", "off"}) {

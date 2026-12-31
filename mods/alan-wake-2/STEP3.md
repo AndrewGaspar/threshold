@@ -169,6 +169,30 @@ so exactly that viewport is doubled, with its scissor, and only while a wide pic
 
 The copy squeezes correctly (r17). Open: whether Streamline accepts the wider back buffer (sbs), and which eye the pause menu's frozen background (`RI+0x430`) shows; both halves had one. The composition uses Northlight's own calls, so little of it can be shared; the halves come from `src/stereo_common/output.h`.
 
+## Blurred panels: each eye its own background
+
+**The fault** (seen by the user in 0.2.0, both eyes' screenshots: the picture inside a blurred panel is the left eye's in both). The page
+is painted once per update, with the picture behind it at hand as a texture (HUD call 0x223aa00: slot 0 of the UI, 0x24bf200, gets the
+shown eye's picture; slot 2 paints; slot 3 composites) [static]. A panel with a blur bakes that picture into the page.
+
+**The fix** (`src/panels.cpp`). The library can't paint twice: its call empties a queue of frames (0x24bf810). What it hands to the
+game's backend can be drawn twice: finished lists of drawing commands (0x24b47e0), which the backend only reads [static]. When the
+page uses the picture behind it, those lists run a second time, into copies of every texture they draw into and with the right eye's
+picture behind; the composite on the right eye's picture then finds these copies in the views. In between the backend's own fields
+are put back (+0x20 to +0x5b: pipeline, stencil value, size, a pending resolve), so nothing takes a step twice: the constants come from the
+arguments, and the map kept for a call is emptied at its end [static]. The shapes under the UI are drawn on the right eye's picture
+before it serves as background, as the game does for the left.
+
+The first paint with such a panel is seen while it happens, so its right eye is one update late. After 600 paints without one the copies
+are given back and nothing runs twice. A page drawn with more than one sample, which the copies can't follow, ends it for the run with
+a line in the log (as before: left eye's picture in both). `stereo.ui_panels = 0` is the old behaviour, live. `status` has `panels=`.
+
+**Cost** [inferred, not measured here]: none without a panel. With one, the page's drawing again: 0.4 ms of 19.6 ms for the same thing in
+Control Resonant at 3840x2160 (its notes); with half width also one more stretched picture.
+
+**Tested** in the stand-in (`test/on3d_test.cpp`): panels right in each eye at full and half width, with a page that isn't repainted, drawn in
+part, at another size, 3D off and on, and the panel gone; with the option off the same check fails. **Not yet run in the game.**
+
 ## From play in Control
 
 The person playing Control reported two things in cutscenes. Both probably apply here [inference], since the engine is related:

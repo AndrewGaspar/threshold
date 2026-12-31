@@ -17,6 +17,9 @@ std::string picture_refusal(void* ri);
 
 // Around the HUD call: the UI is drawn on this picture as well as on its own. Null = off.
 void picture_ui_also(Texture* t);
+Texture* picture_ui_other();
+// The shapes under the UI, on that picture too, before the UI reads it.
+void picture_under_now();
 // Around the end of the frame: its one copy covers a back buffer `scale` times as wide as the picture the game knows. 0 = off.
 void picture_wide_end(float scale);
 

@@ -21,6 +21,8 @@ void half_switch(void* ri, bool want);
 
 // The width of the whole screen while pictures are half as wide; 0: they are as wide as the screen.
 int half_screen();
+// The picture behind the page (a d3d texture; eye: 0 the left one's, 1 the right one's) as wide as the page, until half_done().
+void* half_backdrop(void* picture, int eye);
 // After the end of the frame: what the HUD's squeezing borrowed goes back.
 void half_done();
 
