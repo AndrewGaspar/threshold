@@ -1,7 +1,7 @@
 format = 1
 surface = "overlap"
 title = "Overlap"
-help = "Alan Wake II: stereoscopic 3D (first test version). Turn DLSS on, and ray tracing, path tracing, Ray Reconstruction and frame generation off."
+help = "Alan Wake II: stereoscopic 3D (test version). Turn DLSS on. For path tracing and frame generation in 3D, use the preset or their own options below."
 
 [match]
 files = ["overlap.ini"]
@@ -22,10 +22,16 @@ id = "development"
 title = "Development"
 options = ["stereo.stage", "stereo.effects_once", "stereo.ray_clusters", "stereo.ray_histories", "trace.enabled", "trace.interval_ms"]
 
+[[preset]]
+id = "path_tracing_3d"
+label = "3D with path tracing and frame generation"
+help = "Turns on 3D, path tracing in 3D, frame generation in 3D and half width per eye. Path tracing, Ray Reconstruction and frame generation themselves are switched on in the game's display settings. The four have not been tested all together yet."
+set = { "stereo.mode" = "sbs", "stereo.path_tracing" = true, "stereo.frame_gen" = true, "stereo.half_width" = true }
+
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. There is no 3D while ray tracing, path tracing, Ray Reconstruction or frame generation is on: turn all four off in the game's display settings, and choose DLSS as the upscaler. For frame generation there is a separate option, not tested yet."
+help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. Choose DLSS as the upscaler in the game's display settings. While ray tracing, path tracing or frame generation is on in the game, there is 3D only with the matching option below."
 values = [
   { value = "off", label = "Off" },
   { value = "sbs", label = "Side by side" },
@@ -115,28 +121,28 @@ apply = "live"
 
 [option."stereo.frame_gen"]
 type = "bool"
-label = "Frame generation in 3D (untested)"
-help = "Lets the game's DLSS frame generation run for both eyes, with half side-by-side only. The game's own setting switches it on and chooses 2x to 4x. Off: there is no 3D while it is on. FSR's frame generation doesn't work in 3D."
+label = "Frame generation in 3D"
+help = "Lets the game's DLSS frame generation run for both eyes, with half side-by-side only. The game's own setting switches it on and chooses 2x to 4x. Off: there is no 3D while it is on. FSR's frame generation doesn't work in 3D. Tested without ray tracing, not yet together with path tracing."
 default = false
 apply = "live"
 
 [option."stereo.ray_tracing"]
 type = "bool"
-label = "Ray tracing in 3D (untested)"
-help = "3D also while ray tracing is on, not path tracing. Without Ray Reconstruction some denoiser settings are still refused; the log says so. Not tested: a fault here can hang the graphics card. Off: there is no 3D while ray tracing is on."
+label = "Ray tracing in 3D"
+help = "3D also while ray tracing is on, not path tracing. Without Ray Reconstruction some denoiser settings are still refused; the log says so. Tested for a few minutes only; a fault here can hang the graphics card. Off: there is no 3D while ray tracing is on."
 default = false
 apply = "live"
 
 [option."stereo.path_tracing"]
 type = "bool"
-label = "Path tracing in 3D (untested)"
-help = "3D also while path tracing is on, together with Ray Reconstruction only. Not tested: a fault here can hang the graphics card."
+label = "Path tracing in 3D"
+help = "3D also while path tracing is on, together with Ray Reconstruction only: turn both on in the game. Tested for about 20 minutes, on another Proton version; a fault here can hang the graphics card."
 default = false
 apply = "live"
 
 [option."stereo.half_width"]
 type = "bool"
-label = "Half width per eye (untested)"
+label = "Half width per eye"
 help = "Draws each eye at the width it has on the screen, half the picture's, instead of squeezing it afterwards. Much less work for the graphics card, a little less sharp. Half side-by-side only."
 default = false
 apply = "live"
