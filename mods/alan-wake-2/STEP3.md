@@ -386,7 +386,7 @@ Lab: `lab/fg`, LAB.md.
 
 ## The pause menu's background
 
-**How the game makes it** [static, the HUD call 0x223aa00; that the world stops in the menu: seen live in the lab]: while the menu is open no world is rendered. Three fields of the renderer carry its background:
+**How the game makes it** [static, the HUD call 0x223aa00; that the world stops: seen live for menus in general (LAB.md), for the pause menu inferred from its flat picture]: while the menu is open no world is rendered. Three fields of the renderer carry its background:
 `RI+0x428` (u8) "take one", `+0x429` (u8) "show it", `+0x430` the texture ("Pause Menu Screenshot"). They are set by two of the renderer's commands (0x23a7ce0, 0x23a7c50); which system sends them wasn't looked up.
 The HUD call copies the finished picture when asked, or when there is nothing to show or it has another size or format than the update's picture. It is taken after the shapes under the UI and before the UI. In every update with "show" it is drawn over the
 whole picture, before the page gets that as its backdrop. With neither flag it is let go. Both draws are the plain program `copy.rfx`, not blurred or darkened: that is the page's doing. With HDR the copy is divided by 0x375016c and drawn times 0x375578c, two numbers from the settings (+0x658, +0x65c).
