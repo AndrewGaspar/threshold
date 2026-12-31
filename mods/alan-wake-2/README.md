@@ -1,13 +1,13 @@
 # Overlap: stereoscopic 3D for Alan Wake II
 
-Test version (0.2.0), for the Epic version of the game (build 1.2.11; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
+Test version (0.3.0), for the Epic version of the game (build 1.2.11; with any other build the mod stays off). It draws every frame once per eye and puts both side by side. Off until you turn it on.
 
 ## Before the first start
 
 In the game's display settings:
 
 - **DLSS on** as the upscaler, any quality.
-- **Ray tracing, path tracing (with Ray Reconstruction) and frame generation** each need their option in the mod too; without it you get the game's normal picture while they are on. The preset *3D with path tracing and frame generation* sets all of them. Not tested all together yet.
+- **Ray tracing, path tracing (with Ray Reconstruction) and frame generation** each need their option in the mod too; without it you get the game's normal picture while they are on. The preset *3D with path tracing and frame generation* sets all of them.
 
 Then set **3D mode** to *Side by side* on the mod's Options page in Quiver. It works while the game runs. 3D starts with the first picture of the game's world; the menus before that are normal.
 
@@ -33,7 +33,7 @@ If something in the picture looks wrong, change *Side-by-side test stage* on the
 ## Known limits
 
 - About twice the work for the graphics card. Measured in one place (forest, camera still) on an RTX 5090 at 3840x2160 with DLSS from 1920x1080: 110 fps without 3D, 58 with it (version 0.1.6).
-- Path tracing in 3D works with Ray Reconstruction only. FSR's frame generation doesn't work in 3D. Path tracing was tested for about 20 minutes on GE-Proton11-19 with NVIDIA's cluster structures off, up to 4K HDR.
+- Path tracing in 3D works with Ray Reconstruction only. FSR's frame generation doesn't work in 3D. NVIDIA's cluster structures are untested; the Proton builds used so far had none or had them off.
 - Once 3D is on, menus, the loading screen and prerendered videos are flat, the same in both halves.
 - The mouse pointer in the menus belongs to the full-width picture: it isn't where the squeezed entry is. The keyboard or a controller is easier.
 - Some effects may play too fast (not decided yet).

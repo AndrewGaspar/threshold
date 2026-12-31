@@ -25,7 +25,7 @@ options = ["stereo.stage", "stereo.effects_once", "stereo.ui_panels", "stereo.fl
 [[preset]]
 id = "path_tracing_3d"
 label = "3D with path tracing and frame generation"
-help = "Turns on 3D, path tracing in 3D, frame generation in 3D and half width per eye. Path tracing, Ray Reconstruction and frame generation themselves are switched on in the game's display settings. The four have not been tested all together yet."
+help = "Turns on 3D, path tracing in 3D, frame generation in 3D and half width per eye. Path tracing, Ray Reconstruction and frame generation themselves are switched on in the game's display settings."
 set = { "stereo.mode" = "sbs", "stereo.path_tracing" = true, "stereo.frame_gen" = true, "stereo.half_width" = true }
 
 [option."stereo.mode"]
@@ -184,7 +184,7 @@ apply = "live"
 [option."stereo.frame_gen"]
 type = "bool"
 label = "Frame generation in 3D"
-help = "Lets the game's DLSS frame generation run for both eyes, with half side-by-side only. The game's own setting switches it on and chooses 2x to 4x. Off: there is no 3D while it is on. FSR's frame generation doesn't work in 3D. Tested without ray tracing, not yet together with path tracing."
+help = "Lets the game's DLSS frame generation run for both eyes, with half side-by-side only. The game's own setting switches it on and chooses 2x to 4x. Off: there is no 3D while it is on. FSR's frame generation doesn't work in 3D."
 default = false
 apply = "live"
 
@@ -198,7 +198,7 @@ apply = "live"
 [option."stereo.path_tracing"]
 type = "bool"
 label = "Path tracing in 3D"
-help = "3D also while path tracing is on, together with Ray Reconstruction only: turn both on in the game. Tested for about 20 minutes, on another Proton version; a fault here can hang the graphics card."
+help = "3D also while path tracing is on, together with Ray Reconstruction only: turn both on in the game. A fault here can hang the graphics card; none in the tests so far, about an hour in all."
 default = false
 apply = "live"
 

@@ -1,6 +1,6 @@
 id = "overlap"
 name = "Overlap"
-version = "0.2.0"
+version = "0.3.0"
 kind = "mod"
 description = "Stereoscopic 3D for Alan Wake II (test version), with path tracing and DLSS frame generation as options of their own. Needs DLSS on."
 save_compatible = true
