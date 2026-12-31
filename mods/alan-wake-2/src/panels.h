@@ -5,6 +5,7 @@
 // into textures of our own ("twins"), one for each texture the page draws into. The right eye's composite takes those. Without such a
 // panel nothing runs twice and there are no twins. The page itself, its scripts and its layout, runs once in any case: what is
 // repeated are the finished drawing commands. STEP3.md, "Blurred panels".
+// The same is done while something on the page stands for a place in the world and lies elsewhere for each eye (markers.h).
 #include <string>
 
 namespace overlap {
@@ -28,6 +29,8 @@ class RightPanels {
   int n_ = 0;
 };
 
+// The d3d texture the page's target `id` stands for (null: none). *view: it is a view's own.
+void* panels_target(void* self, int id, bool* view);
 std::string panels_status();
 
 }  // namespace overlap

@@ -1,4 +1,4 @@
-// Runs src/closeup.cpp and src/framegen.cpp with stand-ins for the game: its cameras, the list of kept textures, the
+// Runs src/closeup.cpp with src/places.cpp, and src/framegen.cpp, with stand-ins for the game: its cameras, the list of kept textures, the
 // view, the settings. The reading itself is tested in stereo_common. Real time passes, so it takes some seconds. Under
 // Wine: test/run
 #include <windows.h>
@@ -11,6 +11,7 @@
 #include "closeup.h"
 #include "engine.h"
 #include "framegen.h"
+#include "places.h"
 
 using namespace overlap;
 using namespace th::stereo_common;
@@ -26,7 +27,12 @@ static const uint8_t* kept_ptr = kept;
 static uint32_t kept_count = 2;
 static int fg_wanted, fg_mode;
 static float near_z = 10;  // what the depth reading gives
-static std::vector<uint64_t> asked;
+static float behind_z = 0; // unless 0: that nearly everywhere, and near_z at the lower edge, on 4 % of the picture
+struct Ask {
+  uint64_t tag;
+  float near_z, behind_z;
+};
+static std::vector<Ask> asked;
 static int cameras_ran, applied_dlss, applied_fsr, applied_other;
 static uint64_t f_cameras(const uint8_t*, void* a, void* b, void* c, void* d) {
   CHECK(a == (void*)1 && b == (void*)2 && c == (void*)3 && d == (void*)4);
@@ -37,6 +43,11 @@ static void f_apply(void* r, const uint8_t* s, uint32_t flags) {
   memcpy(static_cast<uint8_t*>(r) + kRiSettings, s, kSettingsSize);
   fg_wanted = applied_dlss = field<int32_t>(s, kSetDlssFg), applied_fsr = field<int32_t>(s, kSetFsrFg), applied_other = field<int32_t>(s, kSettingsSize - 4);
 }
+using Any = uint64_t (*)(void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*);
+static int others_ran;
+static uint64_t f_nine(void* a, void*, void*, void*, void*, void*, void*, void*, void* ninth, void*, void*, void*) { return others_ran++, uint64_t(a) == 1 && uint64_t(ninth) == 9 ? 7 : 0; }
+static uint64_t f_other(void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*) { return others_ran++, 5; }
+static Any panning = f_nine, tail = f_other, cursor = f_other;
 static uint64_t (*cameras)(const uint8_t*, void*, void*, void*, void*) = f_cameras;
 static void (*apply)(void*, const uint8_t*, uint32_t) = f_apply;
 
@@ -47,6 +58,9 @@ template <> int32_t global<int32_t>(uintptr_t r) { return r == rva::kFgWanted ? 
 bool install(uintptr_t r, void* detour, void** original) {
   if (r == rva::kTimelineCameras) *original = (void*)cameras, cameras = (decltype(cameras))detour;
   else if (r == rva::kApplySettings) *original = (void*)apply, apply = (decltype(apply))detour;
+  else if (r == rva::kPanning) *original = (void*)panning, panning = (Any)detour;
+  else if (r == rva::kTailCamera) *original = (void*)tail, tail = (Any)detour;
+  else if (r == rva::kCursorRay) *original = (void*)cursor, cursor = (Any)detour;
   else return false;
   return true;
 }
@@ -56,13 +70,17 @@ void logf(const char*, ...) {}
 void* present_queue(IDXGISwapChain*) { return (void*)0x77; }
 namespace stereo_common {
 bool rows_request(const RowsTexture& l, const void* t, uint32_t w, uint32_t h, ID3D12CommandQueue* q, int rows, uint64_t tag) {
-  CHECK(t == texture && w == 1280 && h == 720 && q == (void*)0x77 && rows == 18 && l.resource == 0x70);
-  asked.push_back(tag);
+  CHECK(t == texture && w == 1280 && h == 720 && q == (void*)0x77 && rows == 32 && l.resource == 0x70);
+  asked.push_back({tag, near_z, behind_z});
   return true;
 }
 bool rows_result(std::vector<float>& out, int, uint64_t* tag) {  // two updates late
   if (asked.size() < 2) return false;
-  *tag = asked[asked.size() - 2], out.assign(100, near_z);
+  const Ask a = asked[asked.size() - 2];
+  *tag = a.tag, out.assign(32 * 80, a.behind_z ? a.behind_z : a.near_z);
+  if (a.behind_z)
+    for (int row = 29; row < 32; row++)
+      for (int c = 23; c < 57; c++) out[size_t(row * 80 + c)] = a.near_z;
   asked.erase(asked.begin(), asked.end() - 1);
   return true;
 }
@@ -73,16 +91,22 @@ const char* rows_why() { return "why"; }
 static uint8_t view[kViewSize];
 static double x = 0;  // the camera
 static uint8_t cams[4 * 0x10], entity[0x28];
-static int steps;
-static bool game_runs = true;
+static int steps, five = 0;
+static bool same = true;
+static bool game_runs = true, on_board = false;
+static double z_ = 0, screen_at = 0, least, most;  // least, most: separation while it ran
 // `n` updates of about 10 ms; the last separation.
 static double run(int n, const Options& o, bool cut = false) {
   double s = 0;
   for (int i = 0; i < n; i++) {
     if (game_runs) cameras(entity, (void*)1, (void*)2, (void*)3, (void*)4);
-    put(view, size_t(kView.view_to_world) + 9 * 8, x);
+    if (on_board) CHECK(panning((void*)1, 0, 0, 0, 0, 0, 0, 0, (void*)9, 0, 0, 0) == 7);
+    put(view, size_t(kView.view_to_world) + 9 * 8, x), put(view, size_t(kView.view_to_world) + 11 * 8, z_);
     bool step;
-    s = closeup_separation(o, view, cut && !i, &step);
+    Options mine = o;
+    closeup_apply(mine, view, cut && !i, &step);
+    s = mine.separation_mm, screen_at = mine.convergence_m;
+    least = i ? std::min(least, s) : s, most = i ? std::max(most, s) : s;
     steps += step;
     closeup_present(nullptr);
     Sleep(10);
@@ -139,6 +163,54 @@ int main() {
   CHECK(closeup_status().find("cutscene no (signal alive)") != std::string::npos);
   timeline(1), run(5, o), game_runs = false, run(35, o);
   CHECK(closeup_status().find("cutscene no (signal silent)") != std::string::npos);
+  timeline(0), run(35, o);
+  // The case board, 1.2 m away, with a clue at the lower edge of the picture on 4 % of it, 0.35 m away: the board just behind the screen,
+  // and the clue no more than 3 % in front.
+  game_runs = true, on_board = true, behind_z = 1.2f, near_z = 0.35f, steps = 0;
+  s = run(60, o);
+  auto out = [&](double mm, double z) { return mm / 1000 * 1.5 * (1 / z - 1 / screen_at) * 100; };
+  CHECK(steps >= 1 && steps <= 2 && screen_at < 1.2 && std::fabs(out(s, 1.2) + 0.15) < 0.03);
+  CHECK(std::fabs(out(s, 0.35) - 3) < 0.1 && closeup_status().find("board at 1.20 m") != std::string::npos);
+  // Put on the board, and the next one taken: the depth stays. Nearer to the board by 40 cm: the screen goes along at once.
+  steps = 0, near_z = 1.2f, run(60, o), same &= std::fabs(least - s) < 0.2 && std::fabs(most - s) < 0.2, near_z = 0.35f, run(60, o), same &= std::fabs(least - s) < 0.2 && std::fabs(most - s) < 0.2;
+  z_ = 0.4, behind_z = 0.8f, run(1, o);
+  CHECK(!steps && std::fabs(out(s, 0.8) + 0.15) < 0.05);
+  run(30, o);
+  CHECK(!steps && std::fabs(out(s, 0.8) + 0.15) < 0.05);
+  // Without the plane the limit stays as strict, from the user's screen distance.
+  closeup_config("stereo.flat_views", "0"), s = run(60, o);
+  CHECK(screen_at == 4 && percent(s, 0.35) < 3.1);
+  closeup_config("stereo.flat_views", "1");
+  // Away from it: a step, and play as before.
+  on_board = false, steps = 0, x = 80, z_ = 0, behind_z = 0, near_z = 10, s = run(40, o);
+  CHECK(steps == 1 && s == 32.5 && screen_at == 4);
+
+  // Something is looked at closely: known by the game's cursor, or by a camera that isn't the player's. 5 %, quickly.
+  uint8_t c[0x200] = {}, views[2 * 0x40] = {};
+  void* refs[4] = {nullptr, views, nullptr, (void*)1};
+  auto here = [&](double at) { put(views, 0x40 + 0x24, float(at)), five += 5 == (tail(refs, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); };
+  auto close = [&](int n, bool with_cursor, double player) {
+    for (int i = 0; i < n; i++) put<uint8_t>(c, 0x10c, with_cursor), five += 5 == (cursor(0, c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)), here(player), s = run(1, o);
+    return percent(s, near_z);
+  };
+  near_z = 0.4f;
+  CHECK(close(20, false, 80.2) > 8);  // the player's own: play, still the user's depth
+  CHECK(std::fabs(close(80, true, 80.2) - 5) < 0.15);
+  near_z = 10, close(250, true, 80.2), same &= std::fabs(s - 32.5) < 0.5, near_z = 0.4f;
+  CHECK(std::fabs(close(80, false, 83) - 5) < 0.15 && closeup_status().find("held view") != std::string::npos);
+  closeup_config("stereo.max_crossed_held", "4"), same &= std::fabs(close(60, false, 83) - 4) < 0.15;
+  closeup_config("stereo.max_crossed_held", "0"), close(1, false, 83);
+  CHECK(closeup_status().find(", play,") != std::string::npos);
+  closeup_config("stereo.max_crossed_held", "5"), near_z = 10;
+
+  CHECK(same && five && others_ran);
+  // The board's camera runs, but the player's is the one shown: not a board.
+  on_board = true, behind_z = 1.2f, close(20, false, 80.2);
+  CHECK(closeup_status().find(", play,") != std::string::npos && screen_at == 4);
+  close(20, false, 83);
+  CHECK(closeup_status().find(", board,") != std::string::npos && screen_at < 1.2);
+  on_board = false, behind_z = 0, close(3, false, 80.2);
+  CHECK(closeup_status().find(", play,") != std::string::npos && screen_at == 4);
   // No depth texture: said, not used.
   kept_count = 1, asked.clear();
   run(30, o);

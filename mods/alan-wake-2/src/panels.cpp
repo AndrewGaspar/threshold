@@ -16,7 +16,9 @@
 #include "core/log.h"
 #include "engine.h"
 #include "half.h"
+#include "markers.h"
 #include "picture_engine.h"
+#include "ui_commands.h"
 #include "ui_views.h"
 
 namespace overlap {
@@ -25,16 +27,6 @@ namespace {
 template <typename T>
 T& at(void* p, size_t off) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(p) + off); }
 void* d3d_of(const Texture* t) { return field<void*>(t, 0); }
-
-// What the UI library hands over: lists of {kind, offset of its arguments}, and constants to write first (0x24b47e0).
-struct Commands {
-  const uint32_t (*list)[2];
-  const uint8_t* data;
-  uint32_t count, unused;
-};
-static_assert(sizeof(Commands) == 0x18);
-enum : uint32_t { kDraw = 6, kDrawEffect = 7, kSetTarget = 8, kClear = 9, kResolve = 0xc, kTextures = 0xe, kBeginPass = 0x18 };
-constexpr size_t kEffectTexture = 0x10, kPassResolves = 0x2c;
 
 std::atomic<bool> g_wanted{true};
 bool g_ready = false;
@@ -55,7 +47,7 @@ struct Twin {
 std::unordered_map<void*, Twin> g_twins;  // by the original's d3d texture
 
 void stop(const char* why) {
-  if (!g_stopped.exchange(why)) TH_LOG("stereo: blurred panels show the left eye's picture in both: %s", why);
+  if (!g_stopped.exchange(why)) TH_LOG("stereo: blurred panels show the left eye's picture in both, markers stay on the screen: %s", why);
 }
 
 void drop(std::unordered_map<void*, Twin>::iterator t) { pool_release(t->second.ours), g_twins.erase(t), g_alive--; }
@@ -121,19 +113,21 @@ Look look(void* self, const Commands* buffers, uint32_t n) {
     }
   return l;
 }
-void* target_of(void* self, int id) {
+void* target_of(void* self, int id, bool* view = nullptr) {
   void *t = nullptr, *depth = nullptr;
   uint8_t is_view = 0;
   if (id != -1) o_find_target(self, id, -1, &t, &depth, &is_view);
+  if (view) *view = is_view != 0;
   return t;
 }
 
-void (*o_execute)(void*, const Commands*, uint32_t, const void*, uint32_t);
-void hk_execute(void* self, const Commands* buffers, uint32_t n, const void* constants, uint32_t m) {
+Execute o_execute;
+void hk_execute(void* self, const Commands* buffers, uint32_t n, const Constants* constants, uint32_t m) {
   if (!g_view && g_twins.empty()) return o_execute(self, buffers, n, constants, m);
   const Look l = look(self, buffers, n);
   if (g_view) g_executed |= !l.targets.empty(), g_used |= l.backdrop;
-  bool both = g_view && g_right && !g_stopped;
+  const bool markers = g_view && !g_stopped && markers_look(self, buffers, n, constants, m);
+  bool both = g_view && (g_right || markers) && !g_stopped;
   if (both && l.resolves) stop("the page is drawn with more than one sample"), both = false;
   if (both && l.headless) stop("the page draws before it says where"), both = false;
   if (both)
@@ -151,12 +145,14 @@ void hk_execute(void* self, const Commands* buffers, uint32_t n, const void* con
   // behind the second leaves as well.
   uint8_t state[kBackendStateSize];
   memcpy(state, &at<uint8_t>(self, kBackendState), sizeof state);
-  o_execute(self, buffers, n, constants, m);
-  memcpy(&at<uint8_t>(self, kBackendState), state, sizeof state);
   void*& behind = at<void*>(self, kBackendBackdrop);
-  void* const left = std::exchange(behind, g_right);
+  auto run = [&](bool right) { markers ? markers_run(o_execute, self, buffers, n, constants, m, right, &behind) : o_execute(self, buffers, n, constants, m); };
+  run(false);
+  memcpy(&at<uint8_t>(self, kBackendState), state, sizeof state);
+  void* const left = behind;
+  if (g_right) behind = g_right;
   g_second = true;
-  o_execute(self, buffers, n, constants, m);
+  run(true);
   g_second = false;
   behind = left;
   g_twice++;
@@ -164,10 +160,11 @@ void hk_execute(void* self, const Commands* buffers, uint32_t n, const void* con
 
 void (*o_paint_view)(void*, void*, uint64_t, uint64_t, uint8_t);
 void hk_paint_view(void* ui, void* view, uint64_t w, uint64_t h, uint8_t hdr) {
-  if (!g_wanted || field<uint32_t>(view, kNodeKind - kNodeView)) return o_paint_view(ui, view, w, h, hdr);
-  if (!g_right) drop_all();  // 2D, or the first paint with such a panel
+  if (field<uint32_t>(view, kNodeKind - kNodeView)) return o_paint_view(ui, view, w, h, hdr);
   g_view = view, g_executed = g_used = false;
+  markers_paint_begin(view, int(w), int(h));
   o_paint_view(ui, view, w, h, hdr);
+  markers_paint_end();
   g_view = nullptr;
   if (g_used) g_armed = kKeep;
   else if (g_executed && g_armed && !--g_armed) drop_all();
@@ -188,6 +185,8 @@ void hk_backdrop(void* ui, void* picture) {
 }
 
 }  // namespace
+
+void* panels_target(void* self, int id, bool* view) { return target_of(self, id, view); }
 
 void panels_config(const std::string& id, const std::string& v) {
   if (id == "stereo.ui_panels") g_wanted = !(v == "0" || v == "false" || v == "off" || v == "no");

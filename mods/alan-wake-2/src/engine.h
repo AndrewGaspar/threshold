@@ -61,6 +61,18 @@ constexpr uintptr_t kUiPaintView = 0x24bf810;   // (self, view*, w, h, hdr): one
 constexpr uintptr_t kUiExecute = 0x24b47e0;     // ui::UIRendererBackend slot 24 (self, lists of commands, count, constants to write first, count)
 constexpr uintptr_t kUiFindTarget = 0x24b7990;  // (self, colour id, depth id, out d3d colour, out d3d depth, out u8: a view's own)
 constexpr uintptr_t kUiBind = 0x24b5240;        // (self, slot, d3d texture*, u8, float): a texture for the page's shaders
+// What the game knows of its own picture (places.h). All hooked, on game threads.
+constexpr uintptr_t kPanning = 0x1ada170;       // bigfish::camerapanning::updateCameraPanning: once an update for the camera of the map or the case board
+constexpr uintptr_t kTailCamera = 0x18b3d90;    // bigfish::tailcamera::update (refs*, world, ..): the player's camera, also while another one is shown
+constexpr uintptr_t kCursorRay = 0x1a2bfe0;     // the game cursor's updateRaycast (query*, GameCursor*, ..)
+constexpr uintptr_t kProject = 0x1dce4a0;       // (out {x, y} 0..1 from the top left, const float world[3], view*, u8 clamp)
+constexpr uintptr_t kTooltip = 0x19d93d0;       // syncTooltipPosition (5 arguments): the text that pops up over a piece of evidence
+constexpr uintptr_t kPagePosition = 0x4581d0;   // (string* out, const float texels[2]): a place on the page as text
+// The page's vertices and indices, ui::UIRendererBackend: (self, id). The maps return memory to write to. Hooked.
+constexpr uintptr_t kUiMapVertices = 0x24b9c40, kUiUnmapVertices = 0x24b9c10, kUiMapIndices = 0x24b9770, kUiUnmapIndices = 0x24b9740;
+constexpr uintptr_t kUiFindVertices = 0x13ecb50;  // (map*, const int* id): its entry {buffer*, u64 stride}. Called, not hooked
+constexpr uintptr_t kUiFindIndices = 0x13ecab0;   // the same: {buffer*}
+constexpr uintptr_t kUiFindSlot = 0x13eced0;      // (map*, out {key*, value*}, const int* id): the slot of a set of constants. Called, not hooked
 // Ray tracing (rays.h): the scene builder's two calls in each render's scene update (0x22584c0, twin 0x2233b20). Both hooked.
 constexpr uintptr_t kRaysPrepare = 0x227ba90;  // (builder*): lists this update's builds and compactions
 constexpr uintptr_t kRaysQueue = 0x227b6d0;    // (builder*, fence*): counts the update, starts the jobs that record them
@@ -104,6 +116,7 @@ constexpr uintptr_t kAaMode = 0x38a6fa8;         // i32: 0 off, 2 DLSS, 3 FSR, 4
 constexpr uintptr_t kRenderW = 0x3ae46a0, kRenderH = 0x3ae46a4;  // i32
 constexpr uintptr_t kOutputW = 0x3ae46b8, kOutputH = 0x3ae46bc;  // i32
 constexpr uintptr_t kScreenW = 0x3ae4680;        // i32: the back buffer's; + 4 its height
+constexpr uintptr_t kPage = 0x38a4ac8;           // pointer; i32 {w, h} of the page's texels at +0x40
 constexpr uintptr_t kGameSizes = 0x377e7f8;      // i32 {w, h} of render, post effects, output: the game side's own, written by 0x1f266d0
 // Where the picture's shape comes from the output's width: "convert to float" with kOutputW, 8 bytes. The lens and the cinematic
 // bars (0x223d930), the angle of view for wide screens (0x2237cf0). half.cpp points them to a number behind the end of .data
@@ -155,6 +168,15 @@ constexpr size_t kNodeView = 0x28;  // the view inside its node, which kUiPaintV
 // ui::UIRendererBackend: the picture behind the page and the id the page knows it by (0x24b4ee0); pipeline, stencil value, size of
 // the target, what to resolve.
 constexpr size_t kBackendBackdrop = 0xcb8, kBackendBackdropId = 0xcc0, kBackendState = 0x20, kBackendStateSize = 0x5c - 0x20;
+
+// Its buffers: the maps kUiFindVertices and kUiFindIndices look in; in a buffer u64 {size of an element, bytes}. The map of kUiFindSlot.
+constexpr size_t kBackendVertices = 0x150, kBackendIndices = 0x178, kBufferElement = 0x08, kBufferBytes = 0x10, kBackendSlots = 0x1a0;
+
+// tailcamera::update's refs {.., CameraView*, .., u64 index}; a CameraView is 0x40 bytes, floats {right, up, forward, position}.
+constexpr size_t kTailViews = 0x08, kTailIndex = 0x18, kCameraViewSize = 0x40, kCameraViewPos = 0x24;
+// GameCursor: float {x, y} 0..1; the thing under it {u8, float world[3], float metres}; u8: it is shown.
+constexpr size_t kCursorX = 0x04, kCursorHit = 0x64, kCursorHitPlace = 0x68, kCursorOn = 0x10c;
+constexpr size_t kPageW = 0x40;
 
 // An entry of the kept list; its texture is a pooled one, whose first word is the d3d texture.
 constexpr size_t kKeptSize = 0x70, kKeptKind = 0x54, kKeptTexture = 0x60;  // kind u32, 0 = a texture; +0 the name's hash

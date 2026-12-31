@@ -4,6 +4,7 @@
 
 #include <intrin.h>
 
+#include <cmath>
 #include <cstring>
 #include <mutex>
 
@@ -247,6 +248,13 @@ void picture_stretch(Texture* into, void* from) {
   *reinterpret_cast<int*>(targets) = 1;
   memcpy(targets + kTargetsTextures, &target, sizeof target);
   g_bind(targets, 0);  // viewport and scissor: the whole target
+  g_copy(g_copy_program, from, nullptr, nullptr, field<int>(from, 0), field<int>(from, 4));
+}
+
+void picture_shift(Texture* into, void* from, float dx) {
+  picture_stretch(into, from);  // so that the strip at the edge isn't empty
+  const int w = field<int>(into, kPooledW), h = field<int>(into, kPooledH);
+  g_viewport(context(), int(std::lround(dx)), 0, w, h, 0, 1);
   g_copy(g_copy_program, from, nullptr, nullptr, field<int>(from, 0), field<int>(from, 4));
 }
 

@@ -14,7 +14,7 @@ namespace {
 constexpr uint32_t kTimestamp = 0x6acc184a;  // 2026-10-11 17:14:18
 constexpr uint32_t kImageSize = 0x3e6c000;
 
-// Each matches once in the known build's .text.
+// Each matches once in the known build's .text; the UI index buffer's twice (0x13eca10 is its double).
 struct Sig {
   uintptr_t rva;
   const char* name;
@@ -105,6 +105,24 @@ constexpr Sig kSigs[] = {
      "48 89 5c 24 08 48 89 7c 24 10 55 48 8d ac 24 a0 fe ff ff 48 81 ec 60 02 00 00 83 3d ?? ?? ?? ?? 00 0f b6 fa"},
     {rva::kFgSetOptions, "frame generation's options",
      "48 89 5c 24 08 55 48 8d 6c 24 a9 48 81 ec f0 00 00 00 33 db 38 1d ?? ?? ?? ?? 0f 84"},
+    {rva::kPanning, "map and case board camera",
+     "48 8b c4 4c 89 48 20 4c 89 40 18 48 89 48 08 53 56 57 41 54 41 55 41 56 41 57 48 81 ec e0 04 00 00 c5 f8 29 70 b8 c5 f8 29 78 a8 c5 78 29 40 98 "
+     "c5 78 29 48 88"},
+    {rva::kTailCamera, "player's camera", "4c 8b dc 4d 89 4b 20 49 89 4b 08 53 56 57 41 54 41 55 41 56 41 57 48 81 ec a0 03 00 00 c4 c1 78 29 73 b8"},
+    {rva::kCursorRay, "game cursor", "48 8b c4 48 89 58 08 48 89 70 18 57 41 56 41 57 48 81 ec e0 01 00 00 c5 f8 29 70 d8 c5 f8 29 78 c8"},
+    {rva::kProject, "project onto the screen", "48 8b c4 55 56 57 41 56 41 57 48 81 ec 10 01 00 00 c5 f8 29 70 c8 4c 8b d2 c5 f8 29 78 b8"},
+    {rva::kTooltip, "evidence text", "48 89 5c 24 10 4c 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 e1 48 81 ec 00 01 00 00"},
+    {rva::kPagePosition, "place on the page",
+     "48 89 5c 24 10 48 89 74 24 18 48 89 4c 24 08 55 57 41 56 48 8d ac 24 50 ff ff ff 48 81 ec b0 01 00 00"},
+    {rva::kUiMapVertices, "map UI vertices", "89 54 24 10 48 83 ec 28 48 81 c1 50 01 00 00 48 8d 54 24 38 e8 ?? ?? ?? ?? 41 b9 02 00 00 00"},
+    {rva::kUiUnmapVertices, "unmap UI vertices", "89 54 24 10 48 83 ec 28 48 81 c1 50 01 00 00 48 8d 54 24 38 e8 ?? ?? ?? ?? 33 d2 48 8b 08"},
+    {rva::kUiMapIndices, "map UI indices", "89 54 24 10 48 83 ec 28 48 81 c1 78 01 00 00 48 8d 54 24 38 e8 ?? ?? ?? ?? 41 b9 02 00 00 00"},
+    {rva::kUiUnmapIndices, "unmap UI indices", "89 54 24 10 48 83 ec 28 48 81 c1 78 01 00 00 48 8d 54 24 38 e8 ?? ?? ?? ?? 33 d2 48 8b 08"},
+    {rva::kUiFindVertices, "UI vertex buffer", "48 89 5c 24 10 48 89 74 24 18 57 48 83 ec 50 48 8b fa 4c 8b c2 48 8d 54 24 20 48 8b d9 e8"},
+    {rva::kUiFindIndices, "UI index buffer",
+     "48 89 5c 24 10 48 89 74 24 18 57 48 83 ec 40 48 8b fa 4c 8b c2 48 8d 54 24 20 48 8b d9 e8 ?? ?? ?? ?? 8b 4b 10 48 8b 43 08 4c 8b 44 24 20 4c 8d"},
+    {rva::kUiFindSlot, "UI constants' slot",
+     "48 89 5c 24 10 48 89 74 24 18 57 48 83 ec 20 44 8b 49 10 49 8b f0 48 8b fa 48 8b d9 4d 85 c9 75 2a 48 8b 41 08 4a 8d 04 88 49 c1 e1 04"},
     {rva::kFgHolderEnd, "end a texture's holder",
      "48 89 5c 24 08 57 48 83 ec 20 48 8b 19 48 85 db 74 39 80 7b 1c 00 74 07 48 c7 03 00 00 00 00 48 8d 4b 20 e8 ?? ?? ?? ?? 90 48 8b 3b"},
 };

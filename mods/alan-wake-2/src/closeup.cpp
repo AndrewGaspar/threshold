@@ -2,14 +2,18 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
 #include "core/log.h"
 #include "core/present.h"
 #include "engine.h"
+#include "flat.h"
+#include "places.h"
 #include "stereo_common/comfort.h"
 #include "stereo_common/rows.h"
 
@@ -33,9 +37,48 @@ uint64_t cameras_hook(const uint8_t* entity, void* a, void* b, void* c, void* d)
 }
 bool recent(uint64_t at) { return at && GetTickCount64() - at < kSignalMs; }
 
-constexpr int kRows = 18, kStep = 32;   // 18 x 60 samples at 1920 wide
-constexpr double kNearFraction = 0.05;  // near over 5 % of the picture
-constexpr double kPollMs = 100;         // between readings; every update while a new shot has none
+constexpr int kRows = 32, kCols = 160;  // about so many samples: the most rows there can be, and the last one is near the lower edge
+// What counts as near: something over this share of the picture. A clue at the lower edge covers 4 % of the case board's.
+constexpr double kNearFraction = 0.05, kNearHeld = 0.02, kNearBoard = 0.003;
+constexpr double kPollMs = 100;  // between readings; every update while a new shot has none
+
+// What the picture shows, which says how strict the limit is.
+//   play     loose and slow (comfort.h)
+//   cutscene stereo.max_crossed, quick
+//   held     something is looked at closely (an object, a note, a keypad, evidence): stereo.max_crossed_held, quick
+//   board    the map or the case board: stereo.max_crossed, quick, and everything counts that isn't a speck. The screen distance is the
+//            board's (stereo.flat_views), so that the limit is one on what stands out from the board
+enum Kind { play, cutscene, held, board };
+constexpr const char* kKinds[] = {"play", "cutscene", "held view", "board"};
+std::atomic<double> g_held_limit{5}, g_lift{0.15};
+std::atomic<bool> g_flat{true};
+
+// The board's view goes on without a tick of its camera while the picture stands still (a pause of the game), or for a moment.
+struct BoardView {
+  bool on = false;
+  uint32_t ticks = 0;
+  double quiet = 0;  // s
+  Pose last;
+  // True: entered, left, or cut from one board to the other.
+  bool update(uint32_t now, const Pose& p, bool cut, double dt) {
+    if (places_camera(p.pos) == Whose::player) now = ticks, cut |= on;  // whatever that camera does, it isn't the one shown
+    double d = 0;
+    for (int k = 0; k < 3; k++) d += (p.pos[k] - last.pos[k]) * (p.pos[k] - last.pos[k]);
+    const bool ticked = now != ticks, jumped = cut || d > 1.5 * 1.5 || dot3(p.fwd, last.fwd) < 0.9;
+    quiet = ticked ? 0 : quiet + dt;
+    ticks = now, last = p;
+    const bool was = on;
+    on = ticked || (on && quiet < 0.25 && !jumped);
+    return on != was || (on && jumped);
+  }
+} g_view_of_board;
+Board g_board;
+Kind g_kind = play;
+std::atomic<int> g_kind_now{0};
+std::atomic<double> g_board_m{0};
+double g_away = 0;  // s the camera hasn't been the player's
+markers::Grid g_grid;
+bool g_every = false;  // markers want each pair's depth
 
 stereo_comfort::Limiter g_limit;
 uint64_t g_pair = 0, g_want = 0;  // g_want: the update whose depth Present reads
@@ -77,15 +120,34 @@ const void* linear_depth() {
   return nullptr;
 }
 
+Kind kind_of(const Pose& p, double dt) {
+  if (g_view_of_board.on) return board;
+  if (recent(g_held_at)) return g_away = 0, cutscene;
+  g_away = places_camera(p.pos) == Whose::other ? g_away + dt : 0;
+  return g_held_limit > 0 && (places_cursor().on || g_away > 0.1) ? held : play;
+}
+
 }  // namespace
+
+void closeup_config(const std::string& id, const std::string& v) {
+  const double x = atof(v.c_str());
+  if (id == "stereo.max_crossed_held") g_held_limit = std::clamp(x, 0.0, 20.0);
+  else if (id == "stereo.flat_lift") g_lift = std::clamp(x, -2.0, 2.0);
+  else if (id == "stereo.flat_views") g_flat = !(v == "0" || v == "false" || v == "off" || v == "no");
+}
 
 void closeup_prepare() {
   static const bool ok = install(rva::kTimelineCameras, reinterpret_cast<void*>(cameras_hook), reinterpret_cast<void**>(&o_cameras));
   static bool said = false;
   if (!ok && !said) said = true, TH_LOG("stereo: no cutscene signal: the close-up limit treats cutscenes like play (slow)");
+  places_prepare();
 }
 
-double closeup_separation(const Options& o, const void* view, bool cut, bool* step) {
+const markers::Grid& closeup_grid() { return g_grid; }
+void closeup_every_pair(bool on) { g_every = on; }
+bool closeup_play() { return g_kind == play; }
+
+void closeup_apply(Options& o, const void* view, bool cut, bool* step) {
   *step = false;
   const bool on = o.max_crossed > 0;
   const double m00 = field<double>(view, kView.view_to_clip);
@@ -95,32 +157,48 @@ double closeup_separation(const Options& o, const void* view, bool cut, bool* st
   f.id = ++g_pair;
   f.dt = seconds();
   f.separation = o.separation_mm / 1000;
-  f.screen = o.convergence_m;
   f.m00 = m00 > 0.05 && m00 < 50 ? m00 : 0;
-  for (int k = 0; k < 3; k++) f.pos[k] = m[9 + k], f.fwd[k] = m[6 + k];
+  Pose p;
+  for (int k = 0; k < 3; k++) f.pos[k] = p.pos[k] = m[9 + k], f.fwd[k] = p.fwd[k] = m[6 + k];
   f.cut = new_cut(cut, f.dt);
-  f.cinematic = on && recent(g_held_at);
-  g_limit.s.max_crossed = o.max_crossed / 100;
-  if (on) {
+  const bool turned = g_view_of_board.update(places_board_ticks(), p, f.cut, f.dt);
+  const Kind kind = kind_of(p, f.dt);
+  if (turned) f.cut = true, *step = true;
+  if (kind == board) g_board.update(f.id, p, turned || g_kind != board, f.dt);
+  g_kind = kind, g_kind_now = kind;
+  // In a board's view it only gets stricter: a clue that is picked up, carried and put down again changes the depth once at most.
+  g_limit.s.up_hold = kind == board ? 1e9 : stereo_comfort::Settings{}.up_hold;
+  g_limit.s.max_crossed = !on ? 0 : (kind == held ? g_held_limit.load() : o.max_crossed) / 100;
+  f.cinematic = on && kind != play;
+  const bool flat = kind == board && g_flat;
+  if (on || flat || g_every) {
     static std::vector<float> z;
     uint64_t tag = 0;
-    if (rows_result(z, kStep, &tag)) {
-      g_limit.measured(tag, stereo_comfort::near_depth(z, kNearFraction));
+    if (rows_result(z, std::max(4, global<int32_t>(rva::kRenderW) / kCols), &tag)) {
+      g_grid = {kRows, int(z.size()) / kRows, z, tag};
+      if (flat) *step |= g_board.measured(tag, board_depth(z));  // the first reading of a board: what it changes is a step
+      z = g_grid.z;
+      g_limit.measured(tag, stereo_comfort::near_depth(z, kind == board ? kNearBoard : kind == held ? kNearHeld : kNearFraction));
       g_read++;
       g_lag = uint32_t(f.id - tag);
     }
   }
+  g_board_m = 0;
+  if (flat && f.m00 > 0)
+    if (const double d = g_board.distance(p); d > 0) o.convergence_m = screen_for(d, g_lift / 100, g_mm > 0 ? g_mm / 1000 : f.separation, f.m00), g_board_m = d;
+  f.screen = o.convergence_m;
   const double e = g_limit.update(f);
-  if (on) {
+  if (on || flat || g_every) {
     static double since = 1e9;  // ms
     since += f.dt * 1000;
-    if (g_limit.waiting() || since >= kPollMs) g_want = f.id, since = 0;
-    if (g_limit.snapped()) *step = true, g_steps++;
+    if (g_every || g_limit.waiting() || (flat && !g_board_m) || since >= kPollMs) g_want = f.id, since = 0;
   }
+  if (on && g_limit.snapped()) *step = true;
+  if (*step) g_steps++;
   if (e < f.separation) g_limited++;
   g_near = g_limit.near_m(), g_mm = e * 1000, g_asked = g_limit.requested_disparity() * 100;
   g_cuts = uint32_t(g_limit.cuts());
-  return e * 1000;
+  o.separation_mm = e * 1000;
 }
 
 void closeup_present(IDXGISwapChain* sc) {
@@ -136,11 +214,12 @@ void closeup_present(IDXGISwapChain* sc) {
 }
 
 std::string closeup_status() {
-  char b[400];
+  char b[500];
   snprintf(b, sizeof b,
-           "separation %.2f mm, near %.2f m, it asks for %.2f %%, cutscene %s (signal %s), readings %u (%u updates old), missed %u%s%s, "
-           "limited in %u updates, steps %u, cuts %u",
-           g_mm.load(), g_near.load(), g_asked.load(), recent(g_held_at) ? "yes" : "no", recent(g_heard_at) ? "alive" : "silent", g_read.load(),
+           "separation %.2f mm, near %.2f m, it asks for %.2f %%, %s, board at %.2f m, cutscene %s (signal %s), readings %u (%u updates old), missed "
+           "%u%s%s, limited in %u updates, steps %u, cuts %u",
+           g_mm.load(), g_near.load(), g_asked.load(), kKinds[g_kind_now], g_board_m.load(), recent(g_held_at) ? "yes" : "no",
+           recent(g_heard_at) ? "alive" : "silent", g_read.load(),
            g_lag.load(), g_missed.load(), g_missed ? ": " : "", g_missed ? g_miss_why.load() : "", g_limited.load(), g_steps.load(), g_cuts.load());
   return b;
 }

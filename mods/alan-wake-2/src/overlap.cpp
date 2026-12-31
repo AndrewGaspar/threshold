@@ -32,6 +32,7 @@
 #include "fg.h"
 #include "framegen.h"
 #include "half.h"
+#include "markers.h"
 #include "pair.h"
 #include "panels.h"
 #include "picture_engine.h"
@@ -229,7 +230,8 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
   alignas(16) uint8_t before[kViewSize];
   memcpy(before, view, kViewSize);
   bool step = false;
-  if (stage >= 'c') o.separation_mm = closeup_separation(o, view, global<uint8_t>(rva::kCameraCut), &step);
+  if (stage >= 'c') closeup_apply(o, view, global<uint8_t>(rva::kCameraCut), &step);
+  if (g_pack && stage >= 'e' && view_check(view, kView)) markers_pair(o, view, step);
   static int logged = 0;  // the renderer's thread only; the last line before a crash says which call it was
   const bool log = logged < 3;
   int call = 0;
@@ -273,6 +275,7 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
 
 uint64_t frame_hook(void* ri, void* params, void* view, void* captures) {
   ProfPart part(Part::frame);
+  markers_no_pair();  // until there is one
   decide_pack(ri);
   if (const bool half = g_on && g_pack && g_layout == Output::hsbs; half_differs(half)) {
     if (field<void*>(ri, kRiMainView)) g_pair.single(pair_engine(ri));  // both eyes' histories have the old size
@@ -405,6 +408,19 @@ uint64_t present_hook(void* obj) {
   return r;
 }
 
+// The game doesn't draw while its window isn't in front. The core's log calls that a stall: say what it is, before it does.
+std::atomic<uint64_t> g_shown_at{0};  // GetTickCount64
+DWORD WINAPI watch_focus(void*) {
+  for (bool said = false;; Sleep(250)) {
+    if (!g_shown_at) continue;
+    const bool still = GetTickCount64() - g_shown_at > 1500;
+    DWORD who = 0;
+    if (still && !said && (!GetWindowThreadProcessId(GetForegroundWindow(), &who) || who != GetCurrentProcessId()))
+      said = true, TH_LOG("overlap: the game's window isn't in front, so the game doesn't draw. That is no fault, whatever \"stall\" lines follow");
+    else if (!still && said) said = false, TH_LOG("overlap: the game draws again");
+  }
+}
+
 // ---- the reporter's lines (its own thread, once a second)
 
 void extra(std::vector<std::string>& kv) {
@@ -437,7 +453,7 @@ void extra(std::vector<std::string>& kv) {
   if (std::string f = fg_status(); !f.empty()) kv.push_back("fg=" + f);
   if (std::string r = rays_status(); !r.empty()) kv.push_back("rays=" + r);
   if (std::string h = half_status(); !h.empty()) kv.push_back("half=" + h);
-  if (pair_wanted() && g_stage >= 'e') kv.push_back("panels=" + panels_status());
+  if (pair_wanted() && g_stage >= 'e') kv.push_back("panels=" + panels_status()), kv.push_back("markers=" + markers_status());
   if (pair_wanted() && g_stage >= 'f') kv.push_back("effects=" + effects_status());
   if (g_wide || (pair_wanted() && g_stage >= 'e')) {
     std::string why;
@@ -513,6 +529,8 @@ void pair_config(const std::string& id, const std::string& v) {
   rays_config(id, v);
   half_config(id, v);
   panels_config(id, v);
+  closeup_config(id, v);
+  markers_config(id, v);
   if (id == "stereo.mode") {
     g_longest[0] = g_longest[1] = 0;
     std::lock_guard lk(g_mu);
@@ -533,7 +551,7 @@ void hook_if_wanted() {
     prepare_pair();
     rays_prepare();
     if (g_stage >= 'c') closeup_prepare();
-    if (g_stage >= 'e') picture_prepare(), panels_prepare(), fg_prepare();
+    if (g_stage >= 'e') picture_prepare(), panels_prepare(), markers_prepare(), fg_prepare();
     if (g_stage >= 'e' && g_latched && g_layout == Output::hsbs) half_prepare();  // full side by side has a hook of its own on the settings
     if (g_stage >= 'f' && !effects_prepare()) TH_LOG("stereo: distortion, glow and particles stay in one eye");
     if (g_stage >= 'f' && !flares_prepare()) TH_LOG("stereo: the lens flares stay in one eye");
@@ -583,7 +601,7 @@ void features_register() {
   });
   present_on([](IDXGISwapChain* sc, uint64_t) {
     if (overlap::g_layout == Output::sbs) overlap::g_wide = present_width_scale(sc) == 2;
-    overlap::g_last_sc = sc;
+    overlap::g_last_sc = sc, overlap::g_shown_at = GetTickCount64();
     if (overlap::g_presenting == GetCurrentThreadId()) overlap::closeup_present(sc);
     if (!trace_active()) return;
     trace_mark('D');
@@ -597,6 +615,7 @@ void features_register() {
 void features_start() {
   overlap::g_started = true;
   quiver_stereo_layout("mono");
+  CloseHandle(CreateThread(nullptr, 0, overlap::watch_focus, nullptr, 0, nullptr));
   overlap::hook_if_wanted();
   overlap::widen_if_wanted();
   overlap::g_latched = true;

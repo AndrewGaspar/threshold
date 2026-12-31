@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# The offline tests: three on the host, five under Wine in a throwaway prefix. No game, no display, no lab.
+# The offline tests: five on the host, five under Wine in a throwaway prefix. No game, no display, no lab.
 set -euo pipefail
 cd "$(dirname "$0")/.."; t=$(mktemp -d)
 d0=${DISPLAY:-:0}
 export WINEPREFIX=$t/pfx WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" DISPLAY= WAYLAND_DISPLAY=
 trap 'wineserver -k 2>/dev/null || true; rm -rf "$t"' EXIT
 f=(-std=c++20 -Wall -Wextra -Isrc -I../../src); rc=0
-for n in pair picture effects; do
-  g++ "${f[@]}" test/${n}_test.cpp src/$n.cpp $(grep -o 'src/stereo_common[^ ]*\.cpp' test/${n}_test.cpp | sed 's|^|../../|' | sort -u) -o "$t/$n"
+for n in pair picture effects flat markers; do
+  src=(src/$n.cpp); [[ $n == flat || $n == markers ]] && src=()  # their headers only
+  g++ "${f[@]}" test/${n}_test.cpp "${src[@]}" $(grep -o 'src/stereo_common[^ ]*\.cpp' test/${n}_test.cpp | sed 's|^|../../|' | sort -u) -o "$t/$n"
   echo "== $n"; "$t/$n" || rc=1
 done
 m=../../third_party/minhook
@@ -15,10 +16,10 @@ m=../../third_party/minhook
 x86_64-w64-mingw32-g++ "${f[@]}" -O1 -static -DNOMINMAX -DUNICODE -D_UNICODE -I$m/include test/engine_test.cpp src/picture_engine.cpp src/picture.cpp \
   ../../src/core/hook.cpp "$t"/*.o -o "$t/engine.exe"
 echo "== engine"; timeout 120 wine "$t/engine.exe" 2>/dev/null || { echo "engine: failed or crashed"; rc=1; }
-x86_64-w64-mingw32-g++ "${f[@]}" -O1 -static -DNOMINMAX test/closeup_test.cpp src/closeup.cpp src/framegen.cpp -o "$t/closeup.exe"
+x86_64-w64-mingw32-g++ "${f[@]}" -O1 -static -DNOMINMAX test/closeup_test.cpp src/closeup.cpp src/places.cpp src/framegen.cpp -o "$t/closeup.exe"
 echo "== closeup"; timeout 120 wine "$t/closeup.exe" 2>/dev/null || { echo "closeup: failed or crashed"; rc=1; }
 x86_64-w64-mingw32-g++ "${f[@]}" -O1 -static -DNOMINMAX -I../../third_party -DTH_ID='"overlap"' -DTH_NAME='"Overlap"' -DTH_VERSION='"test"' test/on3d_test.cpp \
-  src/{overlap,refusal,rays,fg,framegen,half,pair,panels,picture,profile,unwind}.cpp ../../src/stereo_common/{view,options,calltrace}.cpp -o "$t/on3d.exe"
+  src/{overlap,refusal,rays,fg,framegen,half,markers,pair,panels,picture,places,profile,unwind}.cpp ../../src/stereo_common/{view,options,calltrace}.cpp -o "$t/on3d.exe"
 echo "== 3D comes on"; (cd "$t" && timeout 120 wine ./on3d.exe 2>/dev/null && timeout 120 wine ./on3d.exe start 2>/dev/null) || { echo "on3d: failed or crashed"; rc=1; }
 x86_64-w64-mingw32-g++ "${f[@]}" -O1 -static -DNOMINMAX test/tape_test.cpp src/tape.cpp -o "$t/tape.exe" -ld3d12 -ldxgi
 echo "== tape"; (cd "$t" && DISPLAY=$d0 timeout 120 wine ./tape.exe 2>/dev/null) || { echo "tape: failed or crashed"; rc=1; }

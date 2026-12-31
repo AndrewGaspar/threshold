@@ -24,14 +24,17 @@
 #include "core/hyprland.h"
 #include "core/lab.h"
 #include "core/log.h"
+#include "core/module.h"
 #include "core/present.h"
 #include "core/product.h"
 #include "core/quiver.h"
 #include "engine.h"
 #include "framegen.h"
 #include "half.h"
+#include "markers.h"
 #include "panels.h"
 #include "picture_engine.h"
+#include "places.h"
 #include "profile.h"
 #include "tape.h"
 
@@ -83,7 +86,7 @@ static int samples = 1;
 static D3D12_RESOURCE_DESC* get_desc(void*, D3D12_RESOURCE_DESC* d) { return *d = {}, d->SampleDesc.Count = samples, d; }
 static void* resource_vt[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, reinterpret_cast<void*>(get_desc)};
 static void* resource_obj = resource_vt;
-struct D3d { int w = 1920, h = 1080, what[2] = {}; uint64_t rest[12] = {}; void* resource = &resource_obj; };  // a texture: what is in it, in its halves
+struct D3d { int w = 1920, h = 1080, what[2] = {}; uint64_t rest[12] = {}; void* resource = &resource_obj; int dx = 0; };  // a texture: what is in it, in its halves
 struct Pooled { D3d* d3d; };
 static D3d d3d_of_pictures[8];
 static Pooled pictures[8];
@@ -246,10 +249,49 @@ static void g_find_target(void*, int colour, int, void** out, void**, uint8_t* v
 static void (*find_target)(void*, int, int, void**, void**, uint8_t*) = g_find_target;
 static void g_bind_texture(void* self, uint32_t slot, void* t, uint8_t, float) { at<void*>(self, 0x358 + 8 * slot) = t; }  // 0x24b5240
 static void (*bind_texture)(void*, uint32_t, void*, uint8_t, float) = g_bind_texture;
+// A page whose elements stand for places in the world: rectangles in texels, all in one draw as the library batches them. Its vertices and
+// indices go through the backend's maps, each time into other memory, and every draw says where its triangles landed.
+struct Rect { double x0, y0, x1, y1; };
+static std::vector<Rect> rects;     // empty: the page of before
+static int blurred = -1;            // this one shows the picture behind it, through a texture of its own
+struct Landed { int rect; double x0, x1, y0, cut0, cut1; int dx, what; };
+static std::map<const D3d*, std::vector<Landed>> landed;  // by what was drawn into
+static uint8_t gpu_v[3][0x4000], gpu_i[3][0x1000];
+static int ring;
+struct GpuBuffer { void* resource; uint64_t element, bytes; };
+static GpuBuffer v_buffer{nullptr, 0x30, 0x4000}, i_buffer{nullptr, 2, 0x1000};
+static void* v_entry[2] = {&v_buffer, (void*)0x30}, *i_entry[1] = {&i_buffer};
+static void* find_v(void* map, const int* id) { return map == backend + 0x150 && *id == 20 ? v_entry : nullptr; }                                    // 0x13ecb50
+static void* find_i(void* map, const int* id) { return map == backend + 0x178 && *id == 21 ? i_entry : nullptr; }                                    // 0x13ecab0
+static void** find_slot(void* map, void** out, const int* id) {                                                                                      // 0x13eced0
+  auto* const m = static_cast<uint8_t*>(map);
+  uint32_t i = 0;
+  while (i < at<uint32_t>(m, 0x10) && at<int*>(m, 8)[i] != *id) i++;
+  return out[0] = at<int*>(m, 8) + i, out[1] = at<uint8_t*>(m, 0x18) + 16 * i, out;
+}
+static void* g_map_v(void*, int id) { return id == 20 ? memset(gpu_v[ring], 0, sizeof gpu_v[0]) : nullptr; }
+static void* g_map_i(void*, int id) { return id == 21 ? memset(gpu_i[ring], 0, sizeof gpu_i[0]) : nullptr; }
+static void g_unmap(void*, int) {}
+static void* (*map_v)(void*, int) = g_map_v, *(*map_i)(void*, int) = g_map_i;
+static void (*unmap_v)(void*, int) = g_unmap, (*unmap_i)(void*, int) = g_unmap;
+// The library itself: a view paints everything only when it is told to.
+static uint8_t ui_view[0x240], packet[0x100];
+static int all_added, all_painted;
+static void add_all(void* view) { all_added += view == ui_view; }
+static uintptr_t ui_library() { return uintptr_t(add_all) - 0x49cce0; }
+static uint64_t g_collect(void*, void*, void*) { return 3; }
+static uint8_t* packet_at = packet;
+static uint8_t** g_packet(void*, uint8_t** out) { return *out = packet_at, packet[0x8c] = 0, out; }
+static uint64_t (*collect)(void*, void*, void*) = g_collect;
+static uint8_t** (*make_packet)(void*, uint8_t**) = g_packet;
 struct List { const uint32_t (*list)[2]; const uint8_t* data; uint32_t count, unused; };
-static void g_execute(void* self, const List* l, uint32_t n, const void*, uint32_t) {  // 0x24b47e0
+struct Entry { int id, unused; const uint8_t* data; uint64_t unused2; };
+static void g_execute(void* self, const List* l, uint32_t n, const void* constants, uint32_t m) {  // 0x24b47e0
   executes++;
-  D3d* target = nullptr;
+  static D3d* target = nullptr;  // stays bound from call to call, like what follows
+  static float to[4][4];
+  static int vb = -1, ib = -1;
+  static double cut[2];
   for (; n--; l++)
     for (uint32_t i = 0; i < l->count; i++) {
       const int* a = reinterpret_cast<const int*>(l->data + l->list[i][1]);
@@ -257,18 +299,67 @@ static void g_execute(void* self, const List* l, uint32_t n, const void*, uint32
       uint8_t view = 0;
       switch (l->list[i][0]) {
         case 0: hud_faults += at<int>(self, 0x20) != 0, at<int>(self, 0x20) = a[0]; break;  // each run from the same state
-        case 8: find_target(self, a[0], a[1], &t, &depth, &view), target = static_cast<D3d*>(t); break;
+        case 8: find_target(self, a[0], a[1], &t, &depth, &view), target = static_cast<D3d*>(t), cut[0] = 0, cut[1] = target->w, vb = -1; break;
         case 14: bind_texture(self, a[0], a[2] == at<int>(self, 0xcc0) ? at<void*>(self, 0xcb8) : &scratch, 0, 1); break;
-        case 6: if (a[0]) target->what[1] = a[0]; else target->what[0] = at<D3d*>(self, 0x358)->what[0]; break;
+        case 3: {
+          int* key[2];
+          find_slot(static_cast<uint8_t*>(self) + 0x1a0, reinterpret_cast<void**>(key), a);
+          hud_faults += *key[1] != 0;
+          const auto* e = static_cast<const Entry*>(constants);
+          for (uint32_t k = 0; k < m; k++) if (e[k].id == a[0]) memcpy(to, e[k].data + uint32_t(a[1]), 64);
+          break;
+        }
+        case 4: vb = a[0]; break;
+        case 5: ib = a[0]; break;
+        case 10: cut[0] = at<float>(const_cast<int*>(a), 4), cut[1] = cut[0] + at<float>(const_cast<int*>(a), 12); break;
+        case 9: landed[target].clear(); break;
+        case 6: if (vb == 20 && ib == 21) {
+          const D3d* source = static_cast<D3d*>(at<void*>(self, 0x358));
+          for (int k = a[1]; k < a[1] + a[0]; k += 6) {
+            Landed r{at<uint16_t>(gpu_i[ring], 2 * size_t(k)) / 4, 9, -9, 9, cut[0], cut[1], source ? source->dx : 0, source ? source->what[0] : 0};
+            for (int c = 0; c < 6; c++) {
+              const float* v = &at<float>(gpu_v[ring], 0x30 * size_t(a[2] + at<uint16_t>(gpu_i[ring], 2 * size_t(k + c))));
+              const double x = double(to[0][0]) * v[0] + double(to[0][1]) * v[1] + double(to[0][3]) * v[3], y = double(to[1][1]) * v[1] + double(to[1][3]) * v[3];
+              r.x0 = std::min(r.x0, x), r.x1 = std::max(r.x1, x), r.y0 = std::min(r.y0, y);
+            }
+            landed[target].push_back(r);
+          }
+        } else if (a[0]) target->what[1] = a[0]; else target->what[0] = at<D3d*>(self, 0x358)->what[0], target->dx = at<D3d*>(self, 0x358)->dx; break;
       }
     }
 }
 static void (*execute)(void*, const List*, uint32_t, const void*, uint32_t) = g_execute;
+static void paint_rects(int view) {
+  ring = (ring + 1) % 3;
+  auto* const v = static_cast<uint8_t*>(map_v(backend, 20));
+  auto* const x = static_cast<uint8_t*>(map_i(backend, 21));
+  for (size_t r = 0; r < rects.size(); r++)
+    for (int c = 0; c < 6; c++) {
+      const int corner = (const int[]){0, 1, 2, 2, 1, 3}[c];
+      at<uint16_t>(x, 2 * (100 + 6 * r + size_t(c))) = uint16_t(4 * r + size_t(corner));
+      float* p = &at<float>(v, 0x30 * (8 + 4 * r + size_t(corner)));
+      p[0] = float(corner & 1 ? rects[r].x1 : rects[r].x0), p[1] = float(corner & 2 ? rects[r].y1 : rects[r].y0), p[3] = 1;
+    }
+  unmap_v(backend, 20), unmap_i(backend, 21);
+  alignas(16) float constants[2][4][4] = {{}, {{1 / 1920.f, 0, 0, 0}, {0, 1 / 1080.f, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+  const Entry entry{3, 0, reinterpret_cast<const uint8_t*>(constants), 0};
+  const float cut[] = {0, 100, 0, 1700, 1080};  // the first word is "on"
+  int args[] = {5, view, -1, 0, 1, 77, 9, -1, 0, 0, 3, 64, 20, 21, int(rects.size()) * 6, 100, 8, 0, 1, 9, 1, 0, 0, 0, 0};
+  memcpy(args + 21, cut + 1, 16);
+  auto at_ = [](uint32_t i) { return 4 * i; };
+  const uint32_t blur[][2] = {{0, 0}, {8, at_(6)}, {14, at_(3)}, {6, at_(8)}};
+  const uint32_t page[][2] = {{0, 0}, {8, at_(1)}, {9, at_(1)}, {14, at_(17)}, {3, at_(10)}, {4, at_(12)}, {5, at_(13)}, {10, at_(20)}, {6, at_(14)}};
+  const auto* data = reinterpret_cast<const uint8_t*>(args);
+  const List lists[] = {{blur, data, 4, 0}, {page, data, 9, 0}};
+  if (blurred >= 0) at<int>(backend, 0x20) = 0, execute(backend, &lists[0], 1, &entry, 1);
+  at<int>(backend, 0x20) = 0, execute(backend, &lists[1], 1, &entry, 1);
+}
 static void g_paint_view(void*, void* v, uint64_t w, uint64_t h, uint8_t) {  // 0x24bf810
   const int i = int((static_cast<uint8_t*>(v) - 0x28 - nodes[0]) / 0xa0) - 1;
   View& x = views_[i];
   x.d3d.w = x.pooled.w = int(w), x.d3d.h = x.pooled.h = int(h), x.pooled.d3d = &x.d3d;
   if (!repaint || at<int>(v, 0x64) || !at<uint8_t>(v, 0x10)) return;
+  if (!rects.empty()) return i ? void() : paint_rects(i);
   const int args[] = {5, 9, -1, 0, 1, 77, 0, i, -1, 0, 1, 9, widget};
   const uint32_t blur[][2] = {{0, 0}, {8, 4}, {14, 12}, {6, 24}}, page[][2] = {{0, 0}, {8, 28}, {14, 36}, {6, 24}, {6, 48}}, other[][2] = {{0, 0}, {8, 28}, {6, 48}};
   const auto* data = reinterpret_cast<const uint8_t*>(args);
@@ -283,6 +374,7 @@ static void g_paint(void* ui, int w, int h, char) { page_w = w; for (int i = 1; 
 static void (*backdrop)(void*, void*) = g_backdrop;
 static void (*paint)(void*, int, int, char) = g_paint;
 static Texture* other_picture;  // the mod's: the HUD goes on it as well
+static std::vector<Landed> seen[2];  // by each eye, on the first view
 static int panel_behind[2], panel_faults, widget_faults;  // what is behind the panel for each eye, when it was painted last
 static void make_ui() {
   for (auto& n : nodes) at<uint8_t>(n, 0x19) = &n == &nodes[0], at<void*>(n, 0) = at<void*>(n, 0x10) = nodes[0];
@@ -290,14 +382,18 @@ static void make_ui() {
   auto link = [](int p, size_t side, int c) { at<void*>(nodes[p], side) = nodes[c], at<void*>(nodes[c], 8) = nodes[p]; };
   link(2, 0, 1), link(2, 0x10, 4), link(4, 0, 3), at<void*>(nodes[2], 8) = nodes[0], at<void*>(nodes[0], 0) = nodes[1];
   for (int i = 1; i < 5; i++) at<uint8_t>(nodes[i], 0x38) = i != 2, at<int>(nodes[i], 0x8c) = i == 3, at<void*>(nodes[i], 0x98) = &views_[i - 1].pooled;
+  static int slots[2][4] = {{0}, {1}}, ids[2] = {3, 4};
+  at<int*>(backend, 0x1a8) = ids, at<int>(backend, 0x1b0) = 2, at<void*>(backend, 0x1b8) = slots;
   at<void*>(ui_, 0x20) = nodes[0], at<void*>(ui_, 0x60) = backend, at<int>(backend, 0xcc0) = 77;
 }
 static uint64_t g_hud(void* r) {
   backdrop(ui_, at<Pooled*>(r, 0x448)->d3d), paint(ui_, var<int>(0x3ae46b8), 1080, 0), backdrop(ui_, nullptr);
   if (panel && repaint) panel_behind[0] = at<Pooled*>(r, 0x448)->d3d->what[0], panel_behind[1] = other_picture ? static_cast<Pooled*>(other_picture)->d3d->what[0] : panel_behind[0];
+  if (!other_picture) seen[1] = landed[at<Copy*>(nodes[1], 0x98)->d3d];
   for (int eye = 0; eye < (other_picture ? 2 : 1); eye++) {
     const RightPanels right(eye ? ui_ : nullptr);  // as src/picture_engine.cpp's hook on the composite, which reads texel by texel
     const HalfViews mine(ui_);
+    seen[eye] = landed[at<Copy*>(nodes[1], 0x98)->d3d];
     for (int i : {1, 4}) {
       const int* on = at<Copy*>(nodes[i], 0x98)->d3d->what;
       panel_faults += panel && on[0] != panel_behind[eye], widget_faults += on[1] != widget;
@@ -354,12 +450,45 @@ static uint64_t (*frame)(void*, void*, void*, void*) = g_frame;
 static uint64_t (*hud)(void*) = g_hud, (*end)(void*) = g_end, (*present)(void*) = g_present;
 static void (*store)(void*) = g_store;
 
+// The game's side of the page: what it projects, its cursor, the text over a piece of evidence.
+static uintptr_t g_project(float* out, const float* w, const uint8_t* v, uint8_t) {  // 0x1dce4a0
+  const double* m = &at<double>(const_cast<uint8_t*>(v), 0x1d0);
+  double c[4];
+  for (int k = 0; k < 4; k++) c[k] = w[0] * m[k] + w[1] * m[4 + k] + w[2] * m[8 + k] + m[12 + k];
+  return out[0] = float(0.5 + 0.5 * c[0] / c[3]), out[1] = float(0.5 - 0.5 * c[1] / c[3]), uintptr_t(out);
+}
+static uintptr_t (*project)(float*, const float*, const uint8_t*, uint8_t) = g_project;
+static void* g_position(void* out, const float*) { return out; }  // 0x4581d0
+static void* (*position)(void*, const float*) = g_position;
+using Any = uint64_t (*)(void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*);
+static float text_place[3], text_offset = 0;
+static uint64_t g_tooltip(void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*) {  // 0x19d93d0
+  float at_[2];
+  project(at_, text_place, game_view, 0), at_[0] = (at_[0] + text_offset) * 1920, at_[1] *= 1080;
+  return position(at_, at_) == at_;
+}
+static uint64_t g_cursor(void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*) { return 0; }  // 0x1a2bfe0
+static Any tooltip = g_tooltip, cursor = g_cursor, other_hooks[2] = {g_cursor, g_cursor};
+static std::vector<std::vector<float>> placed;  // in the world
+static float cursor_at[2] = {-1, 0};
+static bool text_out = false;
+static void game_side() {
+  float xy[2];
+  for (auto& w : placed) project(xy, w.data(), game_view, 0);
+  uint8_t c[0x200] = {};
+  c[0x10c] = cursor_at[0] >= 0, at<float>(c, 4) = cursor_at[0], at<float>(c, 8) = cursor_at[1];
+  cursor(nullptr, c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  if (text_out) tooltip(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  if (make_packet(ui_view, &packet_at) && packet[0x8c]) all_painted++;
+  collect(ui_view, nullptr, nullptr);
+}
+
 static bool in_world = true;  // a menu, video or loading screen renders no world
 static void updates(int n) {
   static uint8_t params[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
   static uint8_t swapchain[16];
   params[8] = in_world;
-  for (int i = 0; i < n; i++) var<uint64_t>(0x3b6f3c0)++, var<uint32_t>(0x39271d4)++, var<uint64_t>(0x377f268)++, frame(ri, params, game_view, nullptr), hud(ri), end(ri), present(swapchain);
+  for (int i = 0; i < n; i++) var<uint64_t>(0x3b6f3c0)++, var<uint32_t>(0x39271d4)++, var<uint64_t>(0x377f268)++, game_side(), frame(ri, params, game_view, nullptr), hud(ri), end(ri), present(swapchain);
 }
 
 static void camera() {  // straight ahead from (100, 20, -5), an infinite reversed projection
@@ -401,7 +530,15 @@ template uint8_t* global_at<uint8_t>(uintptr_t);
 template uint32_t* global_at<uint32_t>(uintptr_t);
 std::string module_of(const void*) { return "stand-in"; }
 static void nothing(void*) {}
-void* function(uintptr_t r) { return r == 0x11cd9f0 ? reinterpret_cast<void*>(end_copy) : reinterpret_cast<void*>(nothing); }
+void* function(uintptr_t r) {
+  switch (r) {
+    case 0x11cd9f0: return reinterpret_cast<void*>(end_copy);
+    case 0x13ecb50: return reinterpret_cast<void*>(find_v);
+    case 0x13ecab0: return reinterpret_cast<void*>(find_i);
+    case 0x13eced0: return reinterpret_cast<void*>(find_slot);
+  }
+  return reinterpret_cast<void*>(nothing);
+}
 template <typename F> static bool take(F& f, void* detour, void** original) { return *original = reinterpret_cast<void*>(f), f = reinterpret_cast<F>(detour), true; }
 bool install(uintptr_t r, void* d, void** o) {
   switch (r) {
@@ -424,13 +561,29 @@ bool install(uintptr_t r, void* d, void** o) {
     case 0x24b7990: return take(find_target, d, o);
     case 0x24b5240: return take(bind_texture, d, o);
     case 0x205fcf0: return take(make_copy, d, o);
+    case 0x24b9c40: return take(map_v, d, o);
+    case 0x24b9770: return take(map_i, d, o);
+    case 0x24b9c10: return take(unmap_v, d, o);
+    case 0x24b9740: return take(unmap_i, d, o);
+    case 0x1dce4a0: return take(project, d, o);
+    case 0x4581d0: return take(position, d, o);
+    case 0x19d93d0: return take(tooltip, d, o);
+    case 0x1a2bfe0: return take(cursor, d, o);
+    case 0x1ada170: return take(other_hooks[0], d, o);
+    case 0x18b3d90: return take(other_hooks[1], d, o);
     case 0x227ba90: return take(prepare, d, o);
     case 0x227b6d0: return take(queue, d, o);
   }
   return false;
 }
-void closeup_prepare() {}
-double closeup_separation(const th::stereo_common::Options& o, const void*, bool, bool*) { return o.separation_mm; }
+void closeup_prepare() { places_prepare(); }
+void closeup_config(const std::string&, const std::string&) {}
+void closeup_apply(th::stereo_common::Options&, const void*, bool, bool*) {}
+static markers::Grid depth_picture;
+static bool every_pair;
+const markers::Grid& closeup_grid() { return depth_picture; }
+void closeup_every_pair(bool on) { every_pair = on; }
+bool closeup_play() { return false; }
 static DWORD renderer;
 void closeup_present(IDXGISwapChain* sc) { depth_reads++; if (!sc || GetCurrentThreadId() != renderer) printf("FAIL: the game's memory is read on another thread\n"), fails++; }
 std::string closeup_status() { return {}; }
@@ -450,6 +603,7 @@ void pool_release(Texture* t) {
 }
 Texture* picture_take(int w, int h, unsigned char, const char*) { return taken++, ours.push_back(new Copy{new D3d{w, h}, w, h, {}}), ours.back(); }
 void picture_stretch(Texture* into, void* from) { memcpy(static_cast<Copy*>(into)->d3d->what, static_cast<D3d*>(from)->what, 8); }
+void picture_shift(Texture* into, void* from, float dx) { picture_stretch(into, from), static_cast<Copy*>(into)->d3d->dx = int(std::lround(dx)); }
 void tape_register() {}
 PictureEngine picture_engine(void* r, th::stereo_common::Output) {
   static D3d d3d[8];
@@ -489,6 +643,15 @@ void logf(const char* f, ...) {
   said += b, said += '\n';
 }
 void cfg_listen(const std::string& p, std::function<void(const std::string&, const std::string&)> f) { listeners.push_back({p, f}); }
+Image module_image(const wchar_t*) { return {ui_library(), 0x49e000}; }
+bool sig_match(const void*, const char*) { return true; }
+bool hook_fn(void* f, void* detour, void** original, const char*) {
+  const uintptr_t r = uintptr_t(f) - ui_library();
+  if (r == 0x4945d0) *original = reinterpret_cast<void*>(collect), collect = reinterpret_cast<decltype(collect)>(detour);
+  else if (r == 0x494bc0) *original = reinterpret_cast<void*>(make_packet), make_packet = reinterpret_cast<decltype(make_packet)>(detour);
+  else return false;
+  return true;
+}
 void* hook_vtable(void* obj, size_t i, void* detour) { return std::exchange((*static_cast<void***>(obj))[i], detour); }
 void hook_batch_begin() {}
 void hook_batch_end() {}
@@ -800,6 +963,75 @@ int main(int argc, char**) {
   panel = false, widget = 8; CHECK(right(3) && cost() == 4 && taken == 3);
   repaint = false, updates(700); CHECK(taken == 3);
   repaint = true, updates(700); CHECK(!taken && right(3) && cost() == 2);
+  widget = 0;
+  // Elements that stand for a place in the world lie at its depth in each eye, the rest of the page at the screen. A page of six: a line
+  // at the lower edge, an icon on evidence 0.5 m away, a letter of a hint, the box of the evidence's text, a letter in it, the circle.
+  static uint8_t page_size[0x50];
+  at<int>(page_size, 0x40) = 1920, at<int>(page_size, 0x44) = 1080, var<void*>(0x38a4ac8) = page_size;
+  at<int>(ui_view, 0x170) = 1920, at<int>(ui_view, 0x174) = 1080;
+  placed = {{100, 20, -4.5f}, {100.1f, 20.02f, -4.5f}};  // in the middle; and at 0.65, 0.446
+  overlap::depth_picture = {32, 80, std::vector<float>(32 * 80, 0.8f), 1};
+  const double ex = 0.65 * 1920, ey = 0.446 * 1080;
+  const Rect line{300, 1030, 700, 1050}, icon{ex - 16, ey - 16, ex + 16, ey + 16}, hint{1700, 1000, 1712, 1018}, text{ex + 50, ey - 60, ex + 350, ey + 60}, letter{ex + 70, ey - 40, ex + 80, ey - 24},
+      circle{600 - 30, 700 - 30, 600 + 30, 700 + 30};
+  rects = {line, icon, hint, text, letter, circle};
+  auto shift = [](int eye, double z) { return -0.5 * 1.5 * (eye ? 0.0325 : -0.0325) * (1.01 / z - 0.25) * 1920; };  // texels
+  // Every rectangle where it belongs in both eyes: z[i] its depth, 0: at the screen.
+  auto lie = [&](std::vector<double> z) {
+    bool ok = true;
+    for (int eye = 0; eye < 2; eye++) {
+      ok &= seen[eye].size() == rects.size();
+      for (const Landed& l : seen[eye]) {
+        const double want = rects[size_t(l.rect)].x0 + (z[size_t(l.rect)] > 0 ? shift(eye, z[size_t(l.rect)]) : 0);
+        const bool good = std::fabs(l.x0 * 1920 - want) < 0.6 && std::fabs(l.y0 * 1080 - rects[size_t(l.rect)].y0) < 0.1 && l.cut0 <= l.x0 * 1920 + 0.6;
+        if (!good) printf("  eye %d rectangle %d: at %.1f, wanted %.1f, cut from %.1f\n", eye, l.rect, l.x0 * 1920, want, l.cut0);
+        ok &= good;
+      }
+    }
+    return ok;
+  };
+  hud_faults = 0;
+  config("stereo.mode", "sbs"), config("stereo.ui_markers", "0"), config("stereo.ui_circle", "0"), updates(3);
+  CHECK(lie({0, 0, 0, 0, 0, 0}) && !taken && !overlap::every_pair);  // the fault: everything at the screen
+  config("stereo.ui_markers", "1"), updates(3);
+  CHECK(lie({0, 0.5, 0, 0, 0, 0}) && taken == 1 && !hud_faults);
+  all_added = all_painted = 0, updates(5);
+  CHECK(all_added == 5 && all_painted == 5 && overlap::every_pair);
+  cursor_at[0] = 600 / 1920.f, cursor_at[1] = 700 / 1080.f;
+  CHECK((updates(2), lie({0, 0.5, 0, 0, 0, 0})));
+  config("stereo.ui_circle", "1"), updates(3);
+  CHECK(lie({0, 0.5, 0, 0, 0, 0.8}));
+  for (float& z : overlap::depth_picture.z) z = 0.6f;
+  for (int i = 0; i < 30; i++) updates(1), Sleep(15);
+  CHECK(lie({0, 0.5, 0, 0, 0, 0.6}));
+  // The evidence's text comes out: all of it at the evidence's depth, at once. The hint stays.
+  text_place[0] = 100.1f, text_place[1] = 20.02f, text_place[2] = -4.5f;
+  text_out = true, updates(1);
+  CHECK(lie({0, 0.5, 0, 0.5, 0.5, 0.6}));
+  // It blurs the picture behind it: each eye its own, from where the box lies in that eye.
+  blurred = 3, updates(3);
+  auto behind_text = [&](int eye) {
+    for (const Landed& l : seen[eye])
+      if (l.rect == 3) return std::pair{l.what, l.dx};
+    return std::pair{0, 0};
+  };
+  updates(2);
+  CHECK(lie({0, 0.5, 0, 0.5, 0.5, 0.6}) && behind_text(0).first != behind_text(1).first);
+  for (int eye : {0, 1}) CHECK(std::abs(behind_text(eye).second + shift(eye, 0.5)) < 1.01);
+  text_out = false, blurred = -1, Sleep(300), updates(3);
+  CHECK(lie({0, 0.5, 0, 0, 0, 0.6}) && !hud_faults);
+  // No pair (a menu): the page is flat again, though places are still projected.
+  in_world = false, updates(2);
+  CHECK(lie({0, 0, 0, 0, 0, 0}) && !taken);
+  in_world = true, updates(2);
+  CHECK(lie({0, 0.5, 0, 0, 0, 0.6}));
+  // The icon goes: after a second nothing runs twice.
+  rects = {line, hint}, cursor_at[0] = -1, placed.clear(), updates(3);
+  CHECK(lie({0, 0}) && taken);
+  Sleep(1100), updates(700), all_added = 0, updates(3);
+  CHECK(lie({0, 0}) && !taken && !all_added);
+  rects.clear(), updates(2);
+  CHECK(!taken && said.find("not possible") == std::string::npos);
   // A page with more than one sample: as before, one picture for both.
   panel = true, samples = 4, updates(3); CHECK(!taken && cost() == 4 && said.find("more than one sample") != std::string::npos);
   panel = false, samples = 1, widget = 0;

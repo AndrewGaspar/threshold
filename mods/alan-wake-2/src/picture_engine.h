@@ -27,6 +27,8 @@ void picture_wide_end(float scale);
 Texture* picture_take(int w, int h, unsigned char format, const char* name);
 // Draw the whole of `from`, one of the engine's d3d textures, over the whole of `into`.
 void picture_stretch(Texture* into, void* from);
+// The same, `dx` texels to the right.
+void picture_shift(Texture* into, void* from, float dx);
 
 void pool_release(Texture* t);
 

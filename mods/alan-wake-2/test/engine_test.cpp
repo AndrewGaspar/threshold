@@ -218,6 +218,9 @@ int main() {
   const int32_t want[12] = {960, 1080, 1, 1, 28, 1, 0, 0, 0, 0, 0, -1};
   CHECK(t == &tex[0] && !memcmp(last_desc, want, sizeof want));
   CHECK(as_game([&] { return picture_stretch(t, &tex[3].own), true; }) && drawn.size() == 1 && drawn[0].into == &tex[0].own && drawn[0].from == &tex[3].own && (drawn[0].view == Box{0, 0, 960, 1080}));
+  // Moved: the whole of it first, then again beside that.
+  drawn.clear();
+  CHECK(as_game([&] { return picture_shift(t, &tex[3].own, -30.4f), true; }) && drawn.size() == 2 && (drawn[0].view == Box{0, 0, 960, 1080}) && (drawn[1].view == Box{-30, 0, 960, 1080}) && drawn[1].into == &tex[0].own);
   pool_release(t), half_width = 0, released -= 4;
   for (auto& x : tex) x.own.w = 1920;
   CHECK(released == 3);

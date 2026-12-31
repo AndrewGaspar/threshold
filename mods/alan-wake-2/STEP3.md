@@ -193,6 +193,63 @@ Control Resonant at 3840x2160 (its notes); with half width also one more stretch
 **Tested** in the stand-in (`test/on3d_test.cpp`): panels right in each eye at full and half width, with a page that isn't repainted, drawn in
 part, at another size, 3D off and on, and the panel gone; with the option off the same check fails. **Not yet run in the game.**
 
+## Markers: HUD elements at the depth of what they stand for
+
+**The fault** (0.2.0, both eyes' screenshots): icons on a newspaper lie at the screen while the paper is 4.6 to 6.2 % in front of it, so they
+sit inside it. The page is one flat picture for both eyes.
+
+**The rule** (`src/markers_logic.h`): what the page puts right on a place in the world gets that place's disparity, 1 % nearer; behind
+something it lies just before that. Everything else stays at the screen. Being near a place isn't enough, since the game projects places
+all the time, also behind menus. Right on it means: an element's middle or origin within 0.07 % of the width, or a prompt's lower left corner; and what is drawn
+right after it and touches it (the words). The page's measures are from its style sheet [static].
+
+- **Places.** One function projects them all, 0x1dce4a0, with the camera at 0x396ee30 [static]. `src/places.cpp` listens.
+- **The circle** has no place. It takes the depth the left eye saw under its middle, and glides from one surface to the next in about 0.1 s.
+  Where it is: the game cursor's own fields, after 0x1a2bfe0 [static].
+- **The text over evidence** (0x19d93d0 places it: projects the evidence, writes the origin through 0x4581d0 [static]) is one flat piece at the
+  evidence's depth, or before the nearest thing its box covers. It is there at once and doesn't slide. What it blurs is taken from where the
+  box lies in each eye: the readings of the picture behind the page that end up in it get a moved copy.
+
+**How** (`src/markers.cpp`, on top of the blurred panels' second run). The library batches rectangles, letters and pictures into one draw with
+one transform, their vertices already in page coordinates [static, inferred]. So the draw's triangles are split into pieces that hang
+together, and it is issued as runs of indices with a transform for each. To read vertices, the backend's maps (0x24b9c40, 0x24b9770) return memory
+of ours, copied over at the unmap. While something moves, the page has to be painted whole: the library's own "all of the view has
+changed" (cohtml 0x49cce0) before it collects changes (0x4945d0), and the packet's byte 0x8c [static]. It ends a second after the last marker.
+Only in updates with a pair; without a marker nothing runs twice.
+
+Options, live: `stereo.ui_markers`, `stereo.ui_circle`. `stereo.ui_dump = 1` writes a paint's pieces and places to the log; the first three with
+the circle and the first three with the text are written unasked. `status`: `markers=`.
+
+**Tested**: `test/markers_test.cpp`, and in the stand-in game a batched page with icon, text box, circle and hints, each in its place in both
+eyes, with the options off as the failing case. **Not run in the game**: whether the library's draws look as inferred is the first thing to see in the log.
+
+## Held views, the map and the case board
+
+**The fault** (screenshots of 0.2.0): in the case board a clue at the lower edge lies 7.0 % in front of the screen, the board 1.8 %. The limiter didn't see
+the clue: it covers 4.2 % of the picture, and near was what 5 % of it is nearer than. And 7.0 is under play's 7.5 anyway.
+
+**What is shown** (`src/closeup.cpp`), the first that fits:
+
+| | known by | limit | near is |
+|---|---|---|---|
+| map, case board | the panning camera's update runs, 0x1ada170 [static], and the picture's camera isn't the player's | `max_crossed` (3 %), quick | what 0.3 % of the picture is nearer than |
+| cutscene | a timeline has the camera | `max_crossed`, quick | 5 % |
+| something held | the game's cursor is out, or the picture's camera is over 0.35 m from the player's (0x18b3d90 writes that one, also while another is shown [static]) for 0.1 s | `max_crossed_held` (5 %), quick | 2 % |
+| play | the rest | 2.5 times `max_crossed`, slow | 5 % |
+
+**The board lies 0.15 % behind the screen** (`src/flat.h`). It is kept as a plane in the world, found as the depth most of the picture is at,
+and the screen distance follows from the camera in each update: zooming and panning are followed exactly, not a few readings late. Boards seen before are
+known at once when the view comes back. In such a view the limit only ever tightens, so a clue taken, carried and put down changes the depth
+once. Entering, leaving and going from one board to the other count as cuts. With the board at the screen the clue of the screenshots would
+still have 5.2 %; the limit takes it to 3.
+
+Held things keep the user's screen distance: the text beside them ("Items") is at the screen and has to stay readable.
+
+The depth reading now has 32 rows (18 before), the most the shared code does, so that the lowest is 1.6 % above the edge.
+
+**Tested**: `test/flat_test.cpp`; `test/closeup_test.cpp` with a clue of 4 % at the lower edge (fails with near at 5 %), carrying, zooming, leaving, both signs of
+a held view. **Not run in the game.** To watch there: whether aiming counts as held (it would limit to 5 % instead of 7.5), and boards with furniture before them.
+
 ## From play in Control
 
 The person playing Control reported two things in cutscenes. Both probably apply here [inference], since the engine is related:
@@ -326,3 +383,8 @@ and in a menu; one eye refused; no texture for the composition; the start with e
 
 **Open, only the game can tell**: whether 2.7.0 takes two viewports at all (one string in it says "supports just one viewport so only one swap-chain can be used"; the log prints the number it gives); whether an empty rectangle takes the half back; the pause at the first switch (1.1 s in Aberrant); the real gain, with the processor as the limit.
 Lab: `lab/fg`, LAB.md.
+
+## "Stall" while the window isn't in front
+
+The game doesn't present while it has no focus (the user confirms it). `src/core/present.cpp` writes that as a stall after 5 s; Overlap now writes before it that the window isn't
+in front and that this is no fault.
