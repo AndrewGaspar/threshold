@@ -69,8 +69,14 @@ static void f_bind(void* t, int) {
 }
 static void f_viewport(void* c, int x, int y, int w, int h, float, float) { check_context(c), view = {x, y, w, h}; }
 static void f_scissor(void* c, int l, int t, int r, int b) { check_context(c), clip = {l, t, r - l, b - t}; }
+struct Program { void* what; float colour[4], last; };  // the copy program's object
+static Program program{&program, {1, 1, 1, 1}, 0};
+static float gain;  // of the last copy
 static void f_copy(void* p, void* from, void*, void*, int w, int h) {
-  CHECK(p == ri.data() + 1 && w == static_cast<D3d*>(from)->w && h == static_cast<D3d*>(from)->h);
+  const Program& q = *static_cast<Program*>(p);
+  gain = q.colour[0];
+  CHECK(q.what == program.what && q.last == program.last && q.colour[1] == gain && q.colour[2] == gain && q.colour[3] == 1 && (gain != 1 || p == &program));
+  CHECK(w == static_cast<D3d*>(from)->w && h == static_cast<D3d*>(from)->h);
   drawn.push_back({bound, from, view, clip});
 }
 static uint8_t* entry(int i) { return entries.data() + kEntrySize * i; }
@@ -159,7 +165,7 @@ int main() {
   CHECK(!picture_refusal(ri.data()).empty());  // not prepared
   CHECK(picture_prepare());                    // without the hook that MinHook refuses
   CHECK(picture_refusal(ri.data()) == "no copy program yet");
-  *reinterpret_cast<void**>(ri.data() + kRiCopy) = ri.data() + 1;
+  *reinterpret_cast<void**>(ri.data() + kRiCopy) = &program;
   CHECK(as_game([] { return picture_refusal(ri.data()); }) == "no device context on this thread");
   block[kTlsReady] = 1;
   CHECK(as_game([] { return picture_refusal(ri.data()); }).empty());
@@ -218,6 +224,7 @@ int main() {
   const int32_t want[12] = {960, 1080, 1, 1, 28, 1, 0, 0, 0, 0, 0, -1};
   CHECK(t == &tex[0] && !memcmp(last_desc, want, sizeof want));
   CHECK(as_game([&] { return picture_stretch(t, &tex[3].own), true; }) && drawn.size() == 1 && drawn[0].into == &tex[0].own && drawn[0].from == &tex[3].own && (drawn[0].view == Box{0, 0, 960, 1080}));
+  CHECK(gain == 1 && as_game([&] { return picture_stretch(t, &tex[3].own, 1.25f), true; }) && gain == 1.25f && program.colour[0] == 1);
   // Moved: the whole of it first, then again beside that.
   drawn.clear();
   CHECK(as_game([&] { return picture_shift(t, &tex[3].own, -30.4f), true; }) && drawn.size() == 2 && (drawn[0].view == Box{0, 0, 960, 1080}) && (drawn[1].view == Box{-30, 0, 960, 1080}) && drawn[1].into == &tex[0].own);

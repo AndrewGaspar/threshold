@@ -242,13 +242,19 @@ Texture* picture_take(int w, int h, unsigned char format, const char* name) {
   g_get(pool(), desc, name, &t);
   return t && d3d_of(t) ? t : nullptr;
 }
-void picture_stretch(Texture* into, void* from) {
+void picture_stretch(Texture* into, void* from, float gain) {
   void* target = d3d_of(into);
   alignas(16) uint8_t targets[kTargetsSize] = {};
   *reinterpret_cast<int*>(targets) = 1;
   memcpy(targets + kTargetsTextures, &target, sizeof target);
   g_bind(targets, 0);  // viewport and scissor: the whole target
-  g_copy(g_copy_program, from, nullptr, nullptr, field<int>(from, 0), field<int>(from, 4));
+  alignas(16) uint8_t brighter[kCopyObject];
+  void* program = g_copy_program;
+  if (gain != 1) {
+    memcpy(brighter, program, sizeof brighter), program = brighter;
+    for (int i = 0; i < 3; i++) reinterpret_cast<float*>(brighter + kCopyColour)[i] *= gain;
+  }
+  g_copy(program, from, nullptr, nullptr, field<int>(from, 0), field<int>(from, 4));
 }
 
 void picture_shift(Texture* into, void* from, float dx) {

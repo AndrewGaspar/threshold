@@ -15,7 +15,7 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.max_crossed_held", "stereo.flat_views", "stereo.ui_markers", "stereo.ui_circle", "stereo.swap_eyes", "stereo.frame_gen", "stereo.ray_tracing", "stereo.path_tracing", "stereo.half_width"]
+options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.max_crossed_held", "stereo.flat_views", "stereo.ui_markers", "stereo.ui_circle", "stereo.ui_pause", "stereo.swap_eyes", "stereo.frame_gen", "stereo.ray_tracing", "stereo.path_tracing", "stereo.half_width"]
 
 [[page]]
 id = "development"
@@ -139,6 +139,13 @@ apply = "live"
 type = "bool"
 label = "Markers at the depth of what they mark"
 help = "Icons on evidence, prompts, marks on the map and the text over evidence sit where the thing is. Off: at the screen, like the rest of the HUD."
+default = true
+apply = "live"
+
+[option."stereo.ui_pause"]
+type = "bool"
+label = "3D behind the pause menu"
+help = "The still picture behind the pause menu is in 3D, the menu itself stays flat. Turned on while paused, it comes with the next pause."
 default = true
 apply = "live"
 

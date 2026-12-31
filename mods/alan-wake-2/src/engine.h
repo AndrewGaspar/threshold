@@ -129,6 +129,9 @@ constexpr uintptr_t kShapeWidth = 0x3c28ff0;
 constexpr uintptr_t kHistoryReset = 0x3b6f3cb;  // u8: this render resets DLSS and its like, then clears it
 constexpr uintptr_t kModeChanged = 0x3b6f7e7;   // u8: anti-aliasing mode or size changed; the render uses it up
 constexpr uintptr_t kNoShapeText = 0x38a4932;   // u8: 1 = kDrawShapes adds no debug text of its own
+// The pause menu's background is kept divided by the first and drawn times the second, both with HDR only (0x223b1e1, 0x223b571).
+constexpr uintptr_t kPaperWhite = 0x375016c, kMenuWhite = 0x375578c;  // float: RI+0x658, +0x65c of the settings (0x22368e0)
+constexpr uintptr_t kHdrOn = 0x38a48d2;         // u8
 constexpr uintptr_t kGraph = 0x3ae3a58;         // the render graph
 constexpr uintptr_t kKeptTextures = kGraph + 0x18;  // {pointer, u32 count, u32 capacity}
 constexpr uintptr_t kJobSystem = 0x392f370;     // pointer
@@ -148,8 +151,11 @@ constexpr size_t kRiShadowHistory = 0x438;  // pooled texture*, last frame's fil
 constexpr size_t kRiVolumetric = 0x110;     // rend::VolumetricLight*; its history, a pooled texture*, is at +0x10
 constexpr size_t kVolumetricHistory = 0x10, kVolumetricCamera = 0x40;
 constexpr size_t kRiPicture = 0x448;        // pooled texture*: the finished picture; the HUD and the end of the frame use it
+constexpr size_t kRiPauseAsked = 0x428, kRiPauseShow = 0x429, kRiPauseKept = 0x430;  // u8, u8, pooled texture*: the pause menu's background
+constexpr size_t kRiPictureFormat = 0x488;  // u8: of the picture the HUD call makes without a world
 constexpr size_t kRiPictureOwned = 0x460;   // u8: the HUD made it (no world), the end of the frame gives it back
 constexpr size_t kRiCopy = 0x130;           // the copy program's object
+constexpr size_t kCopyObject = 0x20, kCopyColour = 0x08;  // of it kCopy reads {program, float[4] the picture is multiplied by, float}
 
 constexpr size_t kRiSettings = 0x5d0;       // the applied settings
 // i32 but Ray Reconstruction (u8); 0 = off. Named by the writer of renderer.ini (0x12c38e0): m_ePTQuality, m_eSSAAMethod,

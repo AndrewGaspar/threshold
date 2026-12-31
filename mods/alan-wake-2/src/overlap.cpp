@@ -35,6 +35,7 @@
 #include "markers.h"
 #include "pair.h"
 #include "panels.h"
+#include "pause.h"
 #include "picture_engine.h"
 #include "profile.h"
 #include "rays.h"
@@ -335,9 +336,11 @@ uint64_t world_hook(void* ri, void* view, void* light, void* capture) {
 uint64_t hud_hook(void* ri) {
   ProfPart part(Part::hud);
   trace_enter('H');
-  if (g_pack) picture_ui_also(g_picture.other(picture_engine(ri, g_layout)));
+  if (g_pack) picture_ui_also(pause_hud_begin(ri, g_picture.other(picture_engine(ri, g_layout)), g_on && pair_wanted()));
+  else pause_hud_begin(ri, nullptr, false);
   uint64_t r = o_hud(ri);
   picture_ui_also(nullptr);
+  if (Texture* right = pause_hud_end()) g_picture.lend(picture_engine(ri, g_layout), kShown, right);
   trace_leave('H');
   return r;
 }
@@ -453,7 +456,7 @@ void extra(std::vector<std::string>& kv) {
   if (std::string f = fg_status(); !f.empty()) kv.push_back("fg=" + f);
   if (std::string r = rays_status(); !r.empty()) kv.push_back("rays=" + r);
   if (std::string h = half_status(); !h.empty()) kv.push_back("half=" + h);
-  if (pair_wanted() && g_stage >= 'e') kv.push_back("panels=" + panels_status()), kv.push_back("markers=" + markers_status());
+  if (pair_wanted() && g_stage >= 'e') kv.push_back("panels=" + panels_status()), kv.push_back("markers=" + markers_status()), kv.push_back("pause=" + pause_status());
   if (pair_wanted() && g_stage >= 'f') kv.push_back("effects=" + effects_status());
   if (g_wide || (pair_wanted() && g_stage >= 'e')) {
     std::string why;
@@ -531,6 +534,7 @@ void pair_config(const std::string& id, const std::string& v) {
   panels_config(id, v);
   closeup_config(id, v);
   markers_config(id, v);
+  pause_config(id, v);
   if (id == "stereo.mode") {
     g_longest[0] = g_longest[1] = 0;
     std::lock_guard lk(g_mu);
@@ -551,7 +555,7 @@ void hook_if_wanted() {
     prepare_pair();
     rays_prepare();
     if (g_stage >= 'c') closeup_prepare();
-    if (g_stage >= 'e') picture_prepare(), panels_prepare(), markers_prepare(), fg_prepare();
+    if (g_stage >= 'e') picture_prepare(), panels_prepare(), pause_prepare(), markers_prepare(), fg_prepare();
     if (g_stage >= 'e' && g_latched && g_layout == Output::hsbs) half_prepare();  // full side by side has a hook of its own on the settings
     if (g_stage >= 'f' && !effects_prepare()) TH_LOG("stereo: distortion, glow and particles stay in one eye");
     if (g_stage >= 'f' && !flares_prepare()) TH_LOG("stereo: the lens flares stay in one eye");

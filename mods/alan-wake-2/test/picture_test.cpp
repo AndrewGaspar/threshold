@@ -85,6 +85,13 @@ int main() {
         CHECK(m.in_use() == 0);
       }
       CHECK(m.picture.pairs == 4 && m.picture.monos == 8 && !m.picture.failed);
+      // A picture of ours for the other eye of a menu.
+      Tex* ours = m.get(100);
+      ours->left = ours->right = "kept";
+      m.hud(), m.picture.lend(m.engine(), shown, ours), m.end(true, o);
+      CHECK(m.shown == (shown < 0 ? "+ui|kept" : "kept|+ui") + w && m.in_use() == 0 && !m.wrong_release);
+      m.hud(), m.end(true, o);
+      CHECK(m.shown == "+ui|+ui" + w);
       m.world(0), m.hud(), m.end(false, o);  // 3D off
       CHECK(m.shown == "M+ui|M|100" && m.in_use() == 0);
       m.to_back = true;  // straight into the back buffer: left alone

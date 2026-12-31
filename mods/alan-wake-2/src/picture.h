@@ -26,6 +26,9 @@ class Picture {
  public:
   // After each world render: keep this eye's (-1 left, +1 right) picture.
   void keep(const PictureEngine& e, int eye);
+  // An update without a pair, but with a picture of ours for the eye that isn't `shown`: from here on it is a pair. `t` is given back
+  // by done().
+  void lend(const PictureEngine& e, int shown, Texture* t);
   // The eye that isn't the renderer's current picture, if both are kept: the HUD is drawn on it as well.
   Texture* other(const PictureEngine& e) const;
   // Before the end of the frame: put both, or the only one twice, side by side. False = left as it was.

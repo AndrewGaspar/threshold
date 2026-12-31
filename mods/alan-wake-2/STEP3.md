@@ -167,7 +167,7 @@ block ourselves, and got it wrong (r16). Taken over: the scissor is set with the
 jumping to 0x2040900 (context, D3D12 viewport), where all viewports of the engine end up, which starts with `mov r11, rsp; sub rsp, 0xf8`. The hook is there. Because of the jump the return address is still that of the end's one call (0x2239c0e),
 so exactly that viewport is doubled, with its scissor, and only while a wide picture is shown.
 
-The copy squeezes correctly (r17). Open: whether Streamline accepts the wider back buffer (sbs), and which eye the pause menu's frozen background (`RI+0x430`) shows; both halves had one. The composition uses Northlight's own calls, so little of it can be shared; the halves come from `src/stereo_common/output.h`.
+The copy squeezes correctly (r17). Open: whether Streamline accepts the wider back buffer (sbs), and which eye the pause menu's frozen background (`RI+0x430`) shows; both halves had one (the left; see "The pause menu's background"). The composition uses Northlight's own calls, so little of it can be shared; the halves come from `src/stereo_common/output.h`.
 
 ## Blurred panels: each eye its own background
 
@@ -383,6 +383,24 @@ and in a menu; one eye refused; no texture for the composition; the start with e
 
 **Open, only the game can tell**: whether 2.7.0 takes two viewports at all (one string in it says "supports just one viewport so only one swap-chain can be used"; the log prints the number it gives); whether an empty rectangle takes the half back; the pause at the first switch (1.1 s in Aberrant); the real gain, with the processor as the limit.
 Lab: `lab/fg`, LAB.md.
+
+## The pause menu's background
+
+**How the game makes it** [static, the HUD call 0x223aa00; that the world stops in the menu: seen live in the lab]: while the menu is open no world is rendered. Three fields of the renderer carry its background:
+`RI+0x428` (u8) "take one", `+0x429` (u8) "show it", `+0x430` the texture ("Pause Menu Screenshot"). They are set by two of the renderer's commands (0x23a7ce0, 0x23a7c50); which system sends them wasn't looked up.
+The HUD call copies the finished picture when asked, or when there is nothing to show or it has another size or format than the update's picture. It is taken after the shapes under the UI and before the UI. In every update with "show" it is drawn over the
+whole picture, before the page gets that as its backdrop. With neither flag it is let go. Both draws are the plain program `copy.rfx`, not blurred or darkened: that is the page's doing. With HDR the copy is divided by 0x375016c and drawn times 0x375578c, two numbers from the settings (+0x658, +0x65c).
+
+**Why it was flat**: the finished picture is the eye rendered last, the left one, and an update without a world has no second picture.
+
+**Now** (`src/pause.cpp`, `stereo.ui_pause`): at the moment of the game's copy, the right eye's picture of the same pair is copied too. While the game shows its own, the update gets a right picture from the pool with that copy in it; HUD, panels and composition then work as in any update with two eyes, so the panels blur each eye's own.
+Markers stay off, the menu is flat. If the world does render behind the menu, the right eye gets the still picture as well. Same factor with HDR. The game's textures are only read.
+
+**When ours goes**: when the game's does, or is another texture; a new one is asked for; output size, format, render size or upscaler changed (the game keeps its own after a new DLSS mode, so the background is flat from then until the next pause); 3D or the option off. Then one picture for both, as before.
+
+**Tested in the stand-in**: all of that, HDR with the brightness changed in the menu, half width, panels over it, a background taken without a pair, one that comes up without being asked for after a load. With the option off the test sees the old fault.
+
+**Open, only the game can tell**: whether the request comes in an update with a pair, whether the flags stay up in the menus behind the pause menu, and which other screens use them. The log says for each background "each eye its own" or "one picture for both", and `pause=` in the state counts them.
 
 ## "Stall" while the window isn't in front
 

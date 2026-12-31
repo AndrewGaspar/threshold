@@ -17,6 +17,7 @@
 #include "engine.h"
 #include "half.h"
 #include "markers.h"
+#include "pause.h"
 #include "picture_engine.h"
 #include "ui_commands.h"
 #include "ui_views.h"
@@ -175,6 +176,7 @@ void (*o_backdrop)(void*, void*);
 void hk_backdrop(void* ui, void* picture) {
   g_right = nullptr;
   if (!picture) return o_backdrop(ui, nullptr);
+  pause_background();
   void* const left = half_backdrop(picture, 0);
   o_backdrop(ui, left);
   Texture* const other = g_ready && g_wanted && g_armed && !g_stopped ? picture_ui_other() : nullptr;

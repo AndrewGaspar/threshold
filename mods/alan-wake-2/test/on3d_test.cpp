@@ -86,13 +86,13 @@ static int samples = 1;
 static D3D12_RESOURCE_DESC* get_desc(void*, D3D12_RESOURCE_DESC* d) { return *d = {}, d->SampleDesc.Count = samples, d; }
 static void* resource_vt[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, reinterpret_cast<void*>(get_desc)};
 static void* resource_obj = resource_vt;
-struct D3d { int w = 1920, h = 1080, what[2] = {}; uint64_t rest[12] = {}; void* resource = &resource_obj; int dx = 0; };  // a texture: what is in it, in its halves
+struct D3d { int w = 1920, h = 1080, what[2] = {}; uint64_t rest[12] = {}; void* resource = &resource_obj; int dx = 0; float gain = 1; };  // a texture: what is in it, in its halves
 struct Pooled { D3d* d3d; };
 static D3d d3d_of_pictures[8];
 static Pooled pictures[8];
 static Pooled* next_picture() {
   const int i = picture_no++ % 8;
-  pictures[i].d3d = &d3d_of_pictures[i], d3d_of_pictures[i].w = var<int>(0x3ae46b8), d3d_of_pictures[i].what[0] = d3d_of_pictures[i].what[1] = 1 + picture_no % 900;  // from 1000 on: frame generation's
+  pictures[i].d3d = &d3d_of_pictures[i], d3d_of_pictures[i].w = var<int>(0x3ae46b8), d3d_of_pictures[i].what[0] = d3d_of_pictures[i].what[1] = 1 + picture_no % 900, d3d_of_pictures[i].gain = 1;  // from 1000 on: frame generation's
   return &pictures[i];
 }
 
@@ -386,9 +386,27 @@ static void make_ui() {
   at<int*>(backend, 0x1a8) = ids, at<int>(backend, 0x1b0) = 2, at<void*>(backend, 0x1b8) = slots;
   at<void*>(ui_, 0x20) = nodes[0], at<void*>(ui_, 0x60) = backend, at<int>(backend, 0xcc0) = 77;
 }
+// The pause menu's background: asked for (RI+0x428), shown (+0x429), kept (+0x430). Without a world the HUD makes the picture.
+static int gain_faults = 0;  // one eye brighter than the other
+static int blank = 0;  // what such a picture holds
 static uint64_t g_hud(void* r) {
+  if (!at<void*>(r, 0x448)) at<void*>(r, 0x448) = next_picture(), at<uint8_t>(r, 0x460) = 1, blank = at<Pooled*>(r, 0x448)->d3d->what[0];
+  {
+    D3d* const d = at<Pooled*>(r, 0x448)->d3d;
+    const bool hdr = var<uint8_t>(0x38a48d2);
+    Copy*& kept = at<Copy*>(r, 0x430);
+    uint8_t &asked = at<uint8_t>(r, 0x428), &show = at<uint8_t>(r, 0x429);
+    if (asked || (show && (!kept || kept->w != d->w || kept->h != d->h))) {
+      if (kept) delete kept->d3d, delete kept;
+      kept = new Copy{new D3d{d->w, d->h, {d->what[0], d->what[0]}}, d->w, d->h, {}}, kept->d3d->gain = d->gain / (hdr ? var<float>(0x375016c) : 1);
+    }
+    if (show) d->what[0] = d->what[1] = kept->d3d->what[0], d->gain = kept->d3d->gain * (hdr ? var<float>(0x375578c) : 1);
+    else if (!asked && kept) delete kept->d3d, delete kept, kept = nullptr;
+    asked = 0;
+  }
   backdrop(ui_, at<Pooled*>(r, 0x448)->d3d), paint(ui_, var<int>(0x3ae46b8), 1080, 0), backdrop(ui_, nullptr);
   if (panel && repaint) panel_behind[0] = at<Pooled*>(r, 0x448)->d3d->what[0], panel_behind[1] = other_picture ? static_cast<Pooled*>(other_picture)->d3d->what[0] : panel_behind[0];
+  if (at<uint8_t>(r, 0x429) && other_picture) gain_faults += std::fabs(static_cast<Pooled*>(other_picture)->d3d->gain - at<Pooled*>(r, 0x448)->d3d->gain) > 1e-5f;
   if (!other_picture) seen[1] = landed[at<Copy*>(nodes[1], 0x98)->d3d];
   for (int eye = 0; eye < (other_picture ? 2 : 1); eye++) {
     const RightPanels right(eye ? ui_ : nullptr);  // as src/picture_engine.cpp's hook on the composite, which reads texel by texel
@@ -444,7 +462,7 @@ static uint64_t g_frame(void* r, void* params, void* view, void*) {  // 0x223b87
   const uint32_t w = at<uint32_t>(ri, 0x670), game[] = {w * 2 / 3, 720, w, 1080, w, 1080};  // the game's side knows nothing of us
   memcpy(&var<uint32_t>(0x377e7f8), game, 24), graph_sizes(nullptr, &yes, nullptr, graph, nullptr, nullptr);
   if (at<bool>(params, 8)) return world(r, view, nullptr, nullptr);
-  return at<void*>(r, 0x448) = next_picture(), 0;
+  return at<void*>(r, 0x448) = nullptr, 0;
 }
 static uint64_t (*frame)(void*, void*, void*, void*) = g_frame;
 static uint64_t (*hud)(void*) = g_hud, (*end)(void*) = g_end, (*present)(void*) = g_present;
@@ -521,6 +539,7 @@ const Build& build() { static const Build b{1, 1, "stand-in", true}; return b; }
 void log_build() {}
 template <typename T> T global(uintptr_t r) { return var<T>(r); }
 template uint8_t global<uint8_t>(uintptr_t);
+template float global<float>(uintptr_t);
 template int32_t global<int32_t>(uintptr_t);
 template uint32_t global<uint32_t>(uintptr_t);
 template uint64_t global<uint64_t>(uintptr_t);
@@ -602,7 +621,7 @@ void pool_release(Texture* t) {
   delete reinterpret_cast<Hist*>(t), hists--;
 }
 Texture* picture_take(int w, int h, unsigned char, const char*) { return taken++, ours.push_back(new Copy{new D3d{w, h}, w, h, {}}), ours.back(); }
-void picture_stretch(Texture* into, void* from) { memcpy(static_cast<Copy*>(into)->d3d->what, static_cast<D3d*>(from)->what, 8); }
+void picture_stretch(Texture* into, void* from, float gain) { memcpy(static_cast<Copy*>(into)->d3d->what, static_cast<D3d*>(from)->what, 8), static_cast<Copy*>(into)->d3d->gain = gain * static_cast<D3d*>(from)->gain; }
 void picture_shift(Texture* into, void* from, float dx) { picture_stretch(into, from), static_cast<Copy*>(into)->d3d->dx = int(std::lround(dx)); }
 void tape_register() {}
 PictureEngine picture_engine(void* r, th::stereo_common::Output) {
@@ -611,7 +630,7 @@ PictureEngine picture_engine(void* r, th::stereo_common::Output) {
   static int no;
   PictureEngine e;
   e.picture = &at<void*>(r, 0x448), e.owned = &at<uint8_t>(r, 0x460);
-  e.known = [](void*) { return true; }, e.hold = [](void*) { return true; }, e.release = [](void*) {};
+  e.known = [](void*) { return true; }, e.hold = [](void*) { return true; }, e.release = [](void* t) { if (std::find(ours.begin(), ours.end(), t) != ours.end()) pool_release(t); };
   e.make = [](void*, int) -> void* { if (make_fails && !--make_fails) return nullptr; return no++, d3d[no % 8].w = half_screen() ? half_screen() : 1920, made[no % 8].d3d = &d3d[no % 8], &made[no % 8]; };
   e.draw = [](void* into, int half, void* from) {
     static void* left;
@@ -964,6 +983,63 @@ int main(int argc, char**) {
   repaint = false, updates(700); CHECK(taken == 3);
   repaint = true, updates(700); CHECK(!taken && right(3) && cost() == 2);
   widget = 0;
+
+  // The pause menu's background: the pair that was up when the game took it, each eye its own, until the menu closes.
+  uint8_t &asked = at<uint8_t>(ri, 0x428), &show = at<uint8_t>(ri, 0x429);
+  auto same = [] { return shown.what[0] == shown.what[1]; };
+  D3d paused;
+  auto pause = [&] { asked = show = 1, updates(1), paused = shown, in_world = false; };
+  auto still = [&](int n) {  // every update shows the kept pair
+    bool ok = paused.what[0] != paused.what[1];
+    while (n--) updates(1), ok &= shown.what[0] == paused.what[0] && shown.what[1] == paused.what[1];
+    return ok;
+  };
+  auto flat = [&] { updates(1); return shown.what[0] == paused.what[0] && same(); };  // the game's background for both
+  auto back = [&] { show = 0, in_world = true, updates(3); return !same() && shown.what[0] != paused.what[0] && !taken; };
+  CHECK(!taken);
+  config("stereo.ui_pause", "0"), pause(); CHECK(flat() && !taken && back());  // the fault
+  config("stereo.ui_pause", "1"), told.clear(), pause(); CHECK(still(5) && taken == 1 && !hud_faults && told.empty());
+  CHECK(back());
+  // HDR: as bright as the game's, also when the player sets the menu's brightness there.
+  var<uint8_t>(0x38a48d2) = 1, var<float>(0x375016c) = 2.5f, var<float>(0x375578c) = 2;
+  pause(); CHECK(still(2));
+  var<float>(0x375578c) = 3; CHECK(still(2) && !gain_faults);
+  in_world = true; CHECK(still(1) && !gain_faults && back());
+  var<uint8_t>(0x38a48d2) = 0;
+  // The panels of the menu blur it: each eye its own.
+  widget = 5, panel = true, updates(3), pause(), panel_faults = widget_faults = 0; CHECK(still(5) && !panel_faults && !widget_faults && taken == 4);
+  panel = false, show = 0, in_world = true, updates(700), widget = 0; CHECK(!taken);
+  // The world still renders behind the menu: the right eye doesn't see it either.
+  pause(), in_world = true; CHECK(still(3));
+  config("stereo.ui_pause", "0"), updates(1); CHECK(shown.what[1] != paused.what[1] && !taken);
+  config("stereo.ui_pause", "1"); CHECK(flat());  // on again: from the next pause on
+  CHECK(back());
+  // Off and on in the menu; 3D off and on.
+  pause(), config("stereo.ui_pause", "0"); CHECK(flat() && !taken);
+  config("stereo.ui_pause", "1"); CHECK(flat() && back());
+  pause(), config("stereo.mode", "off"); CHECK(flat() && !taken);
+  config("stereo.mode", "sbs"); CHECK(flat() && back());
+  // Taken without a pair: one picture for both, nothing of the last pause.
+  pause(); CHECK(still(2));
+  asked = 1, updates(1); CHECK(same() && !taken);
+  updates(2); CHECK(same() && back());
+  // The menu goes without a world (a load), and a background comes up that nobody asked for: the old one is gone.
+  pause(), show = 0, updates(2); CHECK(!taken && same() && shown.what[0] == blank);
+  show = 1, updates(2); CHECK(same() && !taken && shown.what[0] != paused.what[0] && back());
+  // The game takes another texture for its own: ours is of another moment.
+  pause(), delete std::exchange(at<Copy*>(ri, 0x430), new Copy{new D3d{1920, 1080, {7, 7}}, 1920, 1080, {}}), updates(1);
+  CHECK(same() && shown.what[0] == 7 && !taken && back());
+  // Another size, and another DLSS mode, chosen in the menu.
+  pause(), apply(ri, block(big).data(), 5), updates(1); CHECK(same() && !taken);
+  apply(ri, block(r18).data(), 5), updates(1); CHECK(same() && back());
+  auto quality = block(r18);
+  at<int>(quality.data(), 0xa8) = 960, at<int>(quality.data(), 0xac) = 540;
+  pause(), apply(ri, quality.data(), 5); CHECK(flat() && !taken);
+  apply(ri, block(r18).data(), 5); CHECK(flat() && back());
+  config("stereo.half_width", "1"), updates(3), hud_faults = 0, pause(); CHECK(still(5) && taken == 1 && !hud_faults && var<int>(0x3ae46b8) == 960);
+  CHECK(back());
+  config("stereo.half_width", "0"), updates(3), hud_faults = 0; CHECK(!taken && !same());
+
   // Elements that stand for a place in the world lie at its depth in each eye, the rest of the page at the screen. A page of six: a line
   // at the lower edge, an icon on evidence 0.5 m away, a letter of a hint, the box of the evidence's text, a letter in it, the circle.
   static uint8_t page_size[0x50];

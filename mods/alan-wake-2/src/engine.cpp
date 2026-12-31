@@ -172,6 +172,7 @@ T global(uintptr_t r) {
   return build().known ? *reinterpret_cast<const volatile T*>(th::game_image().at(r)) : T{};
 }
 template uint8_t global<uint8_t>(uintptr_t);
+template float global<float>(uintptr_t);
 template int32_t global<int32_t>(uintptr_t);
 template uint32_t global<uint32_t>(uintptr_t);
 template uint64_t global<uint64_t>(uintptr_t);

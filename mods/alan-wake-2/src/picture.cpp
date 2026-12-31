@@ -12,6 +12,11 @@ void Picture::keep(const PictureEngine& e, int eye) {
   eye_[eye > 0] = {t, e.hold(t)};
 }
 
+void Picture::lend(const PictureEngine& e, int shown, Texture* t) {
+  if (Texture* now = *e.picture) eye_[shown > 0] = {now, e.hold(now)};
+  eye_[shown <= 0] = {t, true};
+}
+
 Texture* Picture::other(const PictureEngine& e) const {
   for (int i : {0, 1})
     if (eye_[i].t && eye_[i].t == *e.picture && eye_[!i].t != *e.picture) return eye_[!i].t;
