@@ -628,6 +628,32 @@ c96e049 (0.1.8 with the profiler), GE-Proton11-12-hypxr-aw2 on ntsync, 1920x1080
   So the round 1 called undisturbed above isn't. `perf threads` (12:16:11-12:16:50) had single stills (12:16:15-12:17:45). The 70 s of log (12:17:28-12:18:38) had them for the first 17 s; 46 to 48 updates a second before and after 12:17:45 alike. The two switches between 2D (82 to 83) and 3D (46 to 48) at 12:19:00-12:20:10 lie outside everything on the list, but come from our log, not from the bench. The baseline is to be measured again, three clean rounds each, before the cache test.
 - **This morning**: the 28 to 49 a second in the load before (10:54:45-10:55:05) fall into such a job as well (10:54:24-10:55:14). The 42 in the chapter itself (10:56:47-10:59:20) don't fall into anything on its list; what separates them from today's 47 (vertical sync and the limit of 60, vkd3d's messages, the rest of the machine's load) isn't measured.
 
+## Results: the user's setup, `overlap-long` r12 to r17, 2026-12-31 [live; frame rates measured under the GPU lock]
+
+3840x2160@240 HDR, DLSS from 1280x720, path tracing 4 with Ray Reconstruction, half width, frame generation 4x, GE-Proton11-12-hypxr-aw2, the user's processor topology,
+a copy of a current save. r12 was 3be81eb; faults found there and later were fixed on the way: r13 08acba2, r14 0be09d8, r15 b36b979, **r16 and r17 dde1aee**. Shifts in % of the width, + = in front of the screen.
+No Xid, NVRM line, GPU fault or freeze in any run; `failed 0`; 15 to 17 GB on the card.
+
+| What | Result | Run |
+|---|---|---|
+| Start, 3D by itself, 4 pictures a pair | yes | all |
+| 21 minutes in play, 16 of them walking | guard saw nothing, separation 32.5 mm, no empty reading | r16 |
+| Case board: wood, circle, clue at the lower edge, HUD | -0.15, -0.10 to -0.16 in each of 2400 pictures while zooming, +2.99, 0.00 | r13; wood -0.14 r16 |
+| Map: map, circle, arrow | -0.13, -0.10, -0.11; zoom and pan 0.00 to -0.21, one picture -0.36 | r13 |
+| Evidence: icons / objects, circle, COLLECT | +1.55 to +2.45 / +1.87 to +2.55, +1.75, +1.92 | r14; icons and circle the same r16 |
+| Talk: words, key | +2.19, +2.15 | r16 |
+| Held view | evidence zoomed in +3.06 to +3.46. With `max_crossed_held` at 1.5: separation 32.5 to 18.65 mm, lower part +2.41 to +1.34, icons with it; at 5 back to +2.42 | r14; r16 |
+| Panel | text 0.00, the blur in it a different one in each eye (picture; the shift isn't measurable) | r14 |
+| Pause | background +1.52, table +0.81, trees -0.83 as in the world, menu 0.00, brightness 532.3 / 532.6; submenus, after a load, new DLSS mode, frame generation off and on | r13, r14 |
+| Aiming a pistol | stays "play" | r16 |
+| Close-up scene | face +2.84 (would be 13.9), background 0.00 | r14 |
+| 1800 pictures while turning | no half black or darker alone | r14 |
+
+**Frame rate** (r17, no limit, no fault reports, standing at one place with a tutorial panel up; pairs a second): 2x 51.3 (40 s, 51.1 to 51.5; card at 93 %), 102.6 shown.
+4x about 45 (25 s, 44.4 to 45.5), about 180 shown: **4x costs about 12 % of the base rate** there. The 4x row is weak: r17 was ended in it, by the guard, because the user started a game. **The comparison with 0.2.0 was not made.**
+
+**Not reached**: the text over evidence (its counter stayed 0), a padlock or another object in the hand. **Seen, not ours** (inferred): with frame generation, text that stands on a place smears in some generated pictures while the camera sways.
+
 ## The next launches, planned 2026-12-29 [not run]
 
 **The slot of 2026-12-30, 15:42 (done, results above):**

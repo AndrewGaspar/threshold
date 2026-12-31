@@ -191,7 +191,7 @@ a line in the log (as before: left eye's picture in both). `stereo.ui_panels = 0
 Control Resonant at 3840x2160 (its notes); with half width also one more stretched picture.
 
 **Tested** in the stand-in (`test/on3d_test.cpp`): panels right in each eye at full and half width, with a page that isn't repainted, drawn in
-part, at another size, 3D off and on, and the panel gone; with the option off the same check fails. **Not yet run in the game.**
+part, at another size, 3D off and on, and the panel gone; with the option off the same check fails. In the game: seen in the lab (LAB.md, "The user's setup, r12 to r17").
 
 ## Markers: HUD elements at the depth of what they stand for
 
@@ -200,8 +200,8 @@ sit inside it. The page is one flat picture for both eyes.
 
 **The rule** (`src/markers_logic.h`): what the page puts right on a place in the world gets that place's disparity, 1 % nearer; behind
 something it lies just before that. Everything else stays at the screen. Being near a place isn't enough, since the game projects places
-all the time, also behind menus. Right on it means: an element's middle or origin within 0.07 % of the width, or a prompt's lower left corner; and what is drawn
-right after it and touches it (the words). The page's measures are from its style sheet [static].
+all the time, also behind menus. Right on it means: an element's middle or origin within 0.13 % of the width (on the 4K page evidence's icons lie 0.07 % beside their places), or a prompt's lower left corner; and what is drawn
+right after it and touches it (the words, gaps up to 1.2 %; blank and full-page pieces between them don't count). A place is known once per pair, so the second eye finds it by position. The page's measures are from its style sheet [static].
 
 - **Places.** One function projects them all, 0x1dce4a0, with the camera at 0x396ee30 [static]. `src/places.cpp` listens.
 - **The circle** has no place. It takes the depth the left eye saw under its middle, and glides from one surface to the next in about 0.1 s.
@@ -221,7 +221,7 @@ Options, live: `stereo.ui_markers`, `stereo.ui_circle`. `stereo.ui_dump = 1` wri
 the circle and the first three with the text are written unasked. `status`: `markers=`.
 
 **Tested**: `test/markers_test.cpp`, and in the stand-in game a batched page with icon, text box, circle and hints, each in its place in both
-eyes, with the options off as the failing case. **Not run in the game**: whether the library's draws look as inferred is the first thing to see in the log.
+eyes, with the options off as the failing case. In the game: seen in the lab (LAB.md, "The user's setup, r12 to r17"); the library's draws look as inferred. **The text over evidence never came up there.**
 
 ## Held views, the map and the case board
 
@@ -248,7 +248,7 @@ Held things keep the user's screen distance: the text beside them ("Items") is a
 The depth reading now has 32 rows (18 before), the most the shared code does, so that the lowest is 1.6 % above the edge.
 
 **Tested**: `test/flat_test.cpp`; `test/closeup_test.cpp` with a clue of 4 % at the lower edge (fails with near at 5 %), carrying, zooming, leaving, both signs of
-a held view. **Not run in the game.** To watch there: whether aiming counts as held (it would limit to 5 % instead of 7.5), and boards with furniture before them.
+a held view. In the game: seen in the lab (LAB.md, "The user's setup, r12 to r17"). Aiming doesn't count as held.
 
 ## From play in Control
 
@@ -313,7 +313,7 @@ table above. The search missed 0x2348390 (it clears the count through another re
 
 ## The close-up limit
 
-Built in `src/closeup.cpp`, on from stage c, `stereo.max_crossed` percent of the width (default 3, 0 = off). [static; stand-in test `test/closeup_test.cpp`; **not run in the game**, nor has `src/stereo_common/comfort.h` with this game's inputs]
+Built in `src/closeup.cpp`, on from stage c, `stereo.max_crossed` percent of the width (default 3, 0 = off). [static; stand-in test `test/closeup_test.cpp`; in the game: seen in the lab (LAB.md, "The user's setup, r12 to r17")]
 It lowers the separation of the whole picture when something comes too far out of the screen: quickly in cutscenes, slowly and 2.5 times looser in play. It needs two things from the game.
 
 **Near depth.** The graph keeps last frame's linear depth under the name "lineardepthcopy" (FNV-1a 0xca970354dafdca24, declared at 0x225d43a, read back as "previouslineardepth"). In the kept list (0x3ae3a70 {pointer, u32 count}, the one `pair.h` swaps) entries are 0x70 bytes: +0 name hash,
@@ -404,7 +404,7 @@ Markers stay off, the menu is flat. If the world does render behind the menu, th
 
 **Tested in the stand-in**: all of that, HDR with the brightness changed in the menu, half width, panels over it, a background taken without a pair, one that comes up without being asked for after a load. With the option off the test sees the old fault.
 
-**Open, only the game can tell**: whether the request comes in an update with a pair, whether the flags stay up in the menus behind the pause menu, and which other screens use them. The log says for each background "each eye its own" or "one picture for both", and `pause=` in the state counts them.
+**In the game** (LAB.md, "The user's setup, r12 to r17"): the request comes in an update with a pair, and the flags stay up in the menus behind the pause menu. Open: which other screens use them. The log says for each background "each eye its own" or "one picture for both", and `pause=` in the state counts them.
 
 ## "Stall" while the window isn't in front
 
