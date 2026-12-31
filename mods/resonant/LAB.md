@@ -679,7 +679,7 @@ starts and runs as before; its cost isn't measured. r30 is the game without the 
 Slips. (1) `lab/night flat --help` isn't help: it turned 3D and rays off and stopped the monitor in r29; put back within a minute, pairs and rays ran again before the part that counts. (2) `lab/night fight 40` went on for three minutes after the character had died and sent its keys and clicks
 into the death menu with nobody looking; as far as the pictures show it only moved the highlight. `fight` does five rounds at most now, then somebody looks. (3) `put` copies the frozen folder's missing write permission along, and `start` fails before the game: `chmod -R u+w` on rayblaster.
 
-## 0.4.2 before it goes out: the plan for the evening of 2026-12-30 (waits for the go)
+## 0.4.2 before it goes out: the evening of 2026-12-30 (run: passed)
 
 Package `package-0.4.2` from 7dc9568, dxgi.dll 3dd04feda316, on both machines; full stand-in suite on that DLL passed (804), scripts rehearsed with `NIGHT=1`.
 
@@ -696,6 +696,18 @@ Nothing is timed. New limits (the user, 30 December): only while the desktop isn
 | 6 | about ten minutes of play in all | no Xid, no stall, no stop, no message in vkd3d.log |
 
 Then, if time is left, `start plain` with `series 20`, and `start light` with `series 20`, for the round patches with rainbow edges at the hallway: the same spot, nothing pressed, about 30 s each. In both: the game's. Only with the mod: ours.
+
+**Run: r33, 17:00:42 to 17:12:59, passed. [M]** One start; ten minutes in the world with path tracing, Ray Reconstruction and dynamic generation in both eyes. No Xid, NVRM line, stall, stop or late picture after the load; vkd3d.log empty; no replay recording. Down by us, the wallpaper still paused as found.
+
+| | |
+|---|---|
+| pairs | 31.9 a second on average, menus and loads after deaths included; graphics memory 17.5 to 19.7 GB, desktop included; one restart of the effect graphs, before the world |
+| bars over ordinary enemies | in 1217 paints 321 bar shapes: 309 `marker` (120 nearer than 20 m, 189 beyond), 3 `part`, 9 `flat`. The 9 are single pictures in fast camera turns, 7 of them within 0.25 s as the character dies: the bar and its place are then more than 0.012 apart. In pictures bar and enemy agree: -28.60 against -28.49, -27.34 against -27.73 of 3840 |
+| ability screen | title and text +0.00, header +0.01; every piece `flat`, with the place that moved the title in 0.4.1 behind it again |
+| half width off, on, off | whole in all 22 pictures, turning too; on again among enemies for a minute, whole |
+| fighting | two deaths, four rounds of hits, dodges and abilities; bars, effects and an explosion close by whole in both halves |
+
+Not looked at: the depth of F and the dots at the rock (as before in r31), bars in cutscenes. Slip: after the first of two scripted rounds the character was dead, and the second round's keys and clicks went into the death menu; only the highlight moved.
 
 ## The last launches of 2026-12-30: long run, start with frame generation on, half width at the case
 
