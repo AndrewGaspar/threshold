@@ -18,7 +18,7 @@ echo "== engine"; timeout 120 wine "$t/engine.exe" 2>/dev/null || { echo "engine
 x86_64-w64-mingw32-g++ "${f[@]}" -O1 -static -DNOMINMAX test/closeup_test.cpp src/closeup.cpp src/framegen.cpp -o "$t/closeup.exe"
 echo "== closeup"; timeout 120 wine "$t/closeup.exe" 2>/dev/null || { echo "closeup: failed or crashed"; rc=1; }
 x86_64-w64-mingw32-g++ "${f[@]}" -O1 -static -DNOMINMAX -I../../third_party -DTH_ID='"overlap"' -DTH_NAME='"Overlap"' -DTH_VERSION='"test"' test/on3d_test.cpp \
-  src/{overlap,refusal,rays,fg,framegen,pair,picture,profile,unwind}.cpp ../../src/stereo_common/{view,options,calltrace}.cpp -o "$t/on3d.exe"
+  src/{overlap,refusal,rays,fg,framegen,half,pair,picture,profile,unwind}.cpp ../../src/stereo_common/{view,options,calltrace}.cpp -o "$t/on3d.exe"
 echo "== 3D comes on"; (cd "$t" && timeout 120 wine ./on3d.exe 2>/dev/null && timeout 120 wine ./on3d.exe start 2>/dev/null) || { echo "on3d: failed or crashed"; rc=1; }
 x86_64-w64-mingw32-g++ "${f[@]}" -O1 -static -DNOMINMAX test/tape_test.cpp src/tape.cpp -o "$t/tape.exe" -ld3d12 -ldxgi
 echo "== tape"; (cd "$t" && DISPLAY=$d0 timeout 120 wine ./tape.exe 2>/dev/null) || { echo "tape: failed or crashed"; rc=1; }

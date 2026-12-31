@@ -15,7 +15,7 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes", "stereo.frame_gen", "stereo.ray_tracing", "stereo.path_tracing"]
+options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes", "stereo.frame_gen", "stereo.ray_tracing", "stereo.path_tracing", "stereo.half_width"]
 
 [[page]]
 id = "development"
@@ -131,6 +131,13 @@ apply = "live"
 type = "bool"
 label = "Path tracing in 3D (untested)"
 help = "3D also while path tracing is on, together with Ray Reconstruction only. Not tested: a fault here can hang the graphics card."
+default = false
+apply = "live"
+
+[option."stereo.half_width"]
+type = "bool"
+label = "Half width per eye (untested)"
+help = "Draws each eye at the width it has on the screen, half the picture's, instead of squeezing it afterwards. Much less work for the graphics card, a little less sharp. Half side-by-side only."
 default = false
 apply = "live"
 

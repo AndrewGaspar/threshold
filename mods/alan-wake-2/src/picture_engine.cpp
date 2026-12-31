@@ -9,6 +9,7 @@
 
 #include "core/log.h"
 #include "engine.h"
+#include "half.h"
 
 namespace overlap {
 namespace {
@@ -32,6 +33,8 @@ void* g_under = nullptr;  // the shape engine, while its shapes under the UI are
 void* g_depth = nullptr;  // what the HUD call binds with the picture
 float g_under_rect[6];
 DWORD g_wide_end = 0;
+float g_wide_scale = 0;
+void* g_copy_program = nullptr;
 
 void* d3d_of(Texture* t) { return *static_cast<void**>(t); }
 uint8_t* pool() { return *global_at<uint8_t*>(rva::kTexturePool); }
@@ -123,6 +126,7 @@ void shapes_hook(void* engine, int when) {
 }
 
 void ui_hook(void* self, void* colour, void* depth, char hdr) {
+  const HalfViews views(self);
   o_ui(self, colour, depth, hdr);
   if (!g_also) return;
   g_depth = depth;
@@ -136,7 +140,7 @@ void ui_hook(void* self, void* colour, void* depth, char hdr) {
 __attribute__((noinline)) void rect_hook(void* ctx, const float* rect) {
   if (!g_wide_end || g_wide_end != GetCurrentThreadId() || __builtin_return_address(0) != global_at<uint8_t>(rva::kEndViewportReturn))
     return o_rect(ctx, rect);
-  const float wide[6] = {rect[0] * 2, rect[1], rect[2] * 2, rect[3], rect[4], rect[5]};
+  const float wide[6] = {rect[0] * g_wide_scale, rect[1], rect[2] * g_wide_scale, rect[3], rect[4], rect[5]};
   o_rect(ctx, wide);
   // Binding the target set the scissor to the width the game knows.
   g_scissor(ctx, int(wide[0]), int(wide[1]), int(wide[0] + wide[2]), int(wide[1] + wide[3]));
@@ -180,7 +184,7 @@ bool picture_prepare_wide() {
 std::string picture_refusal(void* ri) {
   if (!g_ready) return "a function it needs wasn't recognised";
   if (!pool()) return "no texture pool yet";
-  if (!field<void*>(ri, kRiCopy)) return "no copy program yet";
+  if (!(g_copy_program = field<void*>(ri, kRiCopy))) return "no copy program yet";
   if (!context()) return "no device context on this thread";
   return {};
 }
@@ -206,7 +210,8 @@ PictureEngine picture_engine(void* ri, Output layout) {
       if (!x) return nullptr;
       memcpy(desc, x + kEntryDesc, sizeof desc);
     }
-    *reinterpret_cast<int*>(desc) *= width_scale;
+    int& w = *reinterpret_cast<int*>(desc);
+    w = half_screen() ? half_screen() : w * width_scale;
     Texture* t = nullptr;
     g_get(pool(), desc, "Overlap::both eyes", &t);
     return t && d3d_of(t) ? t : nullptr;
@@ -218,6 +223,24 @@ PictureEngine picture_engine(void* ri, Output layout) {
 }
 
 void picture_ui_also(Texture* t) { g_also = t, g_under = nullptr, g_depth = nullptr; }
-void picture_wide_end(bool on) { g_wide_end = on ? GetCurrentThreadId() : 0; }
+void picture_wide_end(float scale) { g_wide_scale = scale, g_wide_end = scale > 0 ? GetCurrentThreadId() : 0; }
+
+Texture* picture_take(int w, int h, unsigned char format, const char* name) {
+  if (!g_ready) return nullptr;
+  alignas(16) uint8_t desc[kDescSize] = {};
+  const int size[4] = {w, h, 1, 1}, flags = 1, none = -1;  // as in the engine's own calls for a picture to draw on
+  memcpy(desc, size, sizeof size), desc[0x10] = format, memcpy(desc + 0x14, &flags, 4), memcpy(desc + 0x2c, &none, 4);
+  Texture* t = nullptr;
+  g_get(pool(), desc, name, &t);
+  return t && d3d_of(t) ? t : nullptr;
+}
+void picture_stretch(Texture* into, void* from) {
+  void* target = d3d_of(into);
+  alignas(16) uint8_t targets[kTargetsSize] = {};
+  *reinterpret_cast<int*>(targets) = 1;
+  memcpy(targets + kTargetsTextures, &target, sizeof target);
+  g_bind(targets, 0);  // viewport and scissor: the whole target
+  g_copy(g_copy_program, from, nullptr, nullptr, field<int>(from, 0), field<int>(from, 4));
+}
 
 }  // namespace overlap

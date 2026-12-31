@@ -17,8 +17,13 @@ std::string picture_refusal(void* ri);
 
 // Around the HUD call: the UI is drawn on this picture as well as on its own. Null = off.
 void picture_ui_also(Texture* t);
-// Around the end of the frame: its one copy covers a back buffer twice as wide as the game knows.
-void picture_wide_end(bool on);
+// Around the end of the frame: its one copy covers a back buffer `scale` times as wide as the picture the game knows. 0 = off.
+void picture_wide_end(float scale);
+
+// A texture of our own from the pool (null: none), until pool_release().
+Texture* picture_take(int w, int h, unsigned char format, const char* name);
+// Draw the whole of `from`, one of the engine's d3d textures, over the whole of `into`.
+void picture_stretch(Texture* into, void* from);
 
 void pool_release(Texture* t);
 

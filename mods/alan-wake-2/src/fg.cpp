@@ -12,6 +12,7 @@
 #include "core/hook.h"
 #include "core/log.h"
 #include "engine.h"
+#include "half.h"
 #include "stereo_common/output.h"
 
 namespace overlap {
@@ -105,7 +106,8 @@ int our_set_tag(const Viewport& v, const Tag* tags, uint32_t n, void* list) {
   Tag& part = all[n];
   part.type = kTypeBackBuffer, part.lifecycle = kUntilPresent;
   if (eye) {  // Streamline takes a HUD-less picture only with the same extent as the back buffer's
-    const Rect r = output_half(Output::hsbs, eye > 0, global<int32_t>(rva::kOutputW), global<int32_t>(rva::kOutputH));
+    const int screen = half_screen();
+    const Rect r = output_half(Output::hsbs, eye > 0, screen ? screen : global<int32_t>(rva::kOutputW), global<int32_t>(rva::kOutputH));
     part.extent = {uint32_t(r.y), uint32_t(r.x), uint32_t(r.w), uint32_t(r.h)};
     for (uint32_t i = 0; i < n; i++)
       if (all[i].type == kTypeHudless) all[i].extent = part.extent;
@@ -299,6 +301,7 @@ void fg_end_begin(const PictureEngine& e, bool packed) {
   e.draw(g_both, 1, g_other[0]);
   memcpy(g_stand_in, left, sizeof g_stand_in);
   memcpy(g_stand_in, g_both, sizeof(void*));  // the d3d texture comes first in both
+  memcpy(g_stand_in + 8, field<void*>(g_both, 0), 8);  // then its size
   g_shown_copy = std::exchange(pointer(rva::kFgHudless), static_cast<void*>(g_stand_in));
 }
 

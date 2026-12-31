@@ -50,6 +50,12 @@ constexpr uintptr_t kVideos = 0x21c18f0;        // (VideoStreamerFactory*, u8 lo
 constexpr uintptr_t kTimelineCameras = 0x1e18ca0;  // coregame::timelinecamera::update_cameras (entity*, world, world, time*, share*)
 constexpr uintptr_t kClearKept = 0x22cc7b0;        // (kGraph): empties the kept list, giving its textures back; the engine does at a change of size. Called, not hooked
 constexpr uintptr_t kApplySettings = 0x22368e0;    // (RI*, const settings*, u32 flags): copies them to RI+0x5d0
+// Half width per eye (half.h). All hooked.
+constexpr uintptr_t kSetSizes = 0x226b790;     // (RI*, x, y, output w, h, back buffer w, h, mode): puts sizes into force; from the settings, and in each world render
+constexpr uintptr_t kWindowSizes = 0x23a9980;  // (-, list*, u64 count): the same, inlined, for the window's new sizes
+constexpr uintptr_t kGraphSizes = 0x1f1a720;   // (query, const u8* enabled, -, sizes*, -): the effect graphs' copy of kGameSizes
+constexpr uintptr_t kUiBackdrop = 0x24bf200;   // ui::UIRenderer slot 0 (self, d3d texture*): the picture behind the page; null after
+constexpr uintptr_t kUiPaint = 0x24bee40;      // slot 2 (self, w, h, hdr): paints the views. Slot 1 gets kScreenW
 // Ray tracing (rays.h): the scene builder's two calls in each render's scene update (0x22584c0, twin 0x2233b20). Both hooked.
 constexpr uintptr_t kRaysPrepare = 0x227ba90;  // (builder*): lists this update's builds and compactions
 constexpr uintptr_t kRaysQueue = 0x227b6d0;    // (builder*, fence*): counts the update, starts the jobs that record them
@@ -82,14 +88,25 @@ constexpr uintptr_t kSlViewport = 0x377f250;     // u32: Streamline viewport id
 // Frame generation (fg.h). The game's copies: pointers to {d3d texture*, u32 width, height, ...}.
 constexpr uintptr_t kFgTagPictures = 0x205f2e0;    // (d3d texture*, u8 format): tags depth, motion and the picture without HUD, in each render
 constexpr uintptr_t kFgSetOptions = 0x2062590;     // (): reads the state and sets the options, for one viewport, in each present
+constexpr uintptr_t kFgMakeCopy = 0x205fcf0;       // (copy**, name, w, h, u8 format): anew where null or different; for kFgTagged
 constexpr uintptr_t kFgHolderEnd = 0x11cd9f0;      // (copy**): frees the copy, leaves the pointer. Called, not hooked
 constexpr uintptr_t kSlSetTag = 0x2615308;         // import of slSetTag
 constexpr uintptr_t kSlFrameToken = 0x377f268;     // sl::FrameToken*: one per update
+constexpr uintptr_t kFgTagged = 0x377f2e0;         // the HUD-less picture it tags; the end of the frame draws it, once per update
 constexpr uintptr_t kFgHudless = 0x377f2d8, kFgDepth = 0x377f2e8, kFgMotion = 0x377f2f0, kFgDistortion = 0x377f2f8;
 constexpr uintptr_t kFgGetState = 0x3bb31b8, kFgSendOptions = 0x3bb31d0;  // Streamline's functions, once the game has asked for them
 constexpr uintptr_t kAaMode = 0x38a6fa8;         // i32: 0 off, 2 DLSS, 3 FSR, 4 no jitter
 constexpr uintptr_t kRenderW = 0x3ae46a0, kRenderH = 0x3ae46a4;  // i32
 constexpr uintptr_t kOutputW = 0x3ae46b8, kOutputH = 0x3ae46bc;  // i32
+constexpr uintptr_t kScreenW = 0x3ae4680;        // i32: the back buffer's; + 4 its height
+constexpr uintptr_t kGameSizes = 0x377e7f8;      // i32 {w, h} of render, post effects, output: the game side's own, written by 0x1f266d0
+// Where the picture's shape comes from the output's width: "convert to float" with kOutputW, 8 bytes. The lens and the cinematic
+// bars (0x223d930), the angle of view for wide screens (0x2237cf0). half.cpp points them to a number behind the end of .data
+// (0x3c289d8), in its last page.
+struct ShapeRead { uintptr_t at; uint8_t op[4]; };
+constexpr ShapeRead kShapeReads[] = {
+    {0x223da28, {0xc5, 0xf2, 0x2a, 0x0d}}, {0x223dd44, {0xc5, 0xfa, 0x2a, 0x05}}, {0x2237e99, {0xc5, 0xf2, 0x2a, 0x0d}}};
+constexpr uintptr_t kShapeWidth = 0x3c28ff0;
 // Globals the two-eye render uses (STEP3.md)
 constexpr uintptr_t kHistoryReset = 0x3b6f3cb;  // u8: this render resets DLSS and its like, then clears it
 constexpr uintptr_t kModeChanged = 0x3b6f7e7;   // u8: anti-aliasing mode or size changed; the render uses it up
@@ -121,6 +138,13 @@ constexpr size_t kRiSettings = 0x5d0;       // the applied settings
 // m_eHdrQuality, m_DLSSRR, m_eDLSSFGMode, m_eFSRFGMode.
 constexpr size_t kSettingsSize = 0xbc, kSetPathTracing = 0x60, kSetUpscaler = 0x68, kSetHdr = 0x74, kSetRayRecon = 0x7c, kSetDlssFg = 0x80,
                  kSetFsrFg = 0x84;
+constexpr size_t kSetOutputW = 0xa0, kSetRenderW = 0xa8;  // u32, each followed by its height
+constexpr size_t kWindowEntry = 0x20, kWindowOutput = 0x0c, kWindowBuffer = 0x14;  // i32 widths in a list of kWindowSizes
+
+// A pooled texture: {d3d texture*, u32 width, height, mips, u8 format}. The d3d one starts with its size and has its format too.
+constexpr size_t kPooledW = 0x08, kPooledH = 0x0c, kPooledFormat = 0x14, kD3dFormat = 0x18;
+// ui::UIRenderer's views, a std::map. Of a node: is it the end; is the view shown; its kind (0 = over the whole screen); its texture.
+constexpr size_t kUiViews = 0x20, kNodeEnd = 0x19, kNodeShown = 0x38, kNodeKind = 0x8c, kNodeTexture = 0x98;
 
 // An entry of the kept list; its texture is a pooled one, whose first word is the d3d texture.
 constexpr size_t kKeptSize = 0x70, kKeptKind = 0x54, kKeptTexture = 0x60;  // kind u32, 0 = a texture; +0 the name's hash

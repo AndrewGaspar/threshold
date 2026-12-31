@@ -3,15 +3,12 @@
 2026-12-30, 16:35. **Steps 1 to 3 are built and pass their stand-ins; nothing has run in the game.** Findings are static (decompiled code and disassembly of our copy of `AlanWake2.exe`) unless a source is named; [inference] marks a conclusion of ours.
 The goal: 3D with path tracing, Ray Reconstruction (RR) and frame generation, 3840x2160 from 1920x1080. Overlap 0.1.8 refuses the pair with any of them.
 
-## State when the work was paused (2026-12-30)
+## State (2026-12-30, evening)
 
-Paused by request, not because of a fault. Nothing here has run in the game; every finding is static.
-
-- **Settled (step 0):** one scene build per pair and why the skip is safe; which passes run and whose history they keep; NRD doesn't run with RR; what half width needs (last section).
-- **Built, stand-ins pass:** steps 1 to 3, all options off by default. **Step 4 has no code yet**, only its findings and design.
+- **Settled (step 0), static:** one scene build per pair and why the skip is safe; which passes run and whose history they keep; NRD doesn't run with RR; what half width needs (last section).
+- **Built, stand-ins pass, nothing run in the game yet:** steps 1 to 4, all options off by default.
+- **Fixed on the way:** at a change of resolution the engine empties only the kept-texture list in force, and the graph finds textures by name alone, so up to 0.1.8 the right eye's list kept textures of the old size [static]. Ours is now cleared with the engine's own function (0x22cc7b0) once the engine's was emptied, and when 3D goes off (`Pair::drop_kept`).
 - **Open:** the occlusion test in `gpupipe_culling_meshlet` (Aberrant's missing patches); the fog volume `RI+0x1b8` with reflections; the cluster path.
-- **Fault found on the way, not fixed, in every version with 3D so far, 0.1.8 included:** at a change of resolution the engine empties only the kept-texture list in force, so the right eye's list keeps textures of the old size, and the graph finds them by name alone. Not seen in the game. Until it is fixed, change the resolution with 3D off [inference: turning 3D off alone may not drop them; a restart does]. Fix: when ours has entries and the engine's is empty (`Pair::run`), and in `Pair::single`, swap ours in, call 0x22cc7b0(0x3ae3a58), swap back. Not on plain cuts.
-- **Next action:** that fix with a case in `test/pair_test.cpp`; then slot A with steps 1 to 3 as they are, or step 4 first.
 
 ## What carries over from Aberrant (`wip/aberrant`, `mods/resonant/raytracing.md`)
 
@@ -126,11 +123,11 @@ On top of the two planned (timing, frame generation without rays). Stop at the f
 
 **Five slots if all goes well; count on seven or eight**, since two or three will find a fault. B can join A, and D can join C, if the first half passes early.
 
-## Half width per eye: findings and design (step 4, not written)
+## Half width per eye (step 4, `src/half.cpp`): static findings, passes its stand-ins
 
 At half width the end of the frame is what `output = sbs` has already: a back buffer twice as wide as the picture the game knows. Half side by side only; exclusive with `output = sbs`.
 
-| What | Where | To do |
+| What | Where | What we do |
 |---|---|---|
 | Settings block (0xbc bytes, copied to `RI+0x5d0`) | +0xa0/+0xa4 **output**, +0xa8/+0xac **render** size; apply 0x22368e0 (RI, block, flags 0) | Hand it a copy with half the render width; remember the asked one |
 | Sizes in force | 0x226b790 (RI, x, y, output w, h, back buffer w, h, mode), also called in each world render; inlined in 0x23a9980 for window changes (entries of 0x20 bytes: output w +0x0c, back buffer w +0x14) | Halve the output where it equals the back buffer. 0x3ae46b8 output, 0x3ae46a0 render, 0x3ae4680 back buffer |
@@ -142,4 +139,4 @@ At half width the end of the frame is what `output = sbs` has already: a back bu
 | Frame generation | HUD-less picture 0x377f2e0, made by 0x205fcf0 at the picture's size | Make it at the back buffer's width; `our_set_tag` uses that width |
 | Shapes drawn through a matrix (0x2208f70), HUD bars 0x223aa00 | Fractions | Nothing |
 
-Switch in the frame hook right after `decide_pack`: drop both eyes' old textures first (`Pair::single` with the fix above), then apply. Untested: whether MinHook takes the start of 0x23a9980 (`test r8,r8; je rel32`).
+The switch is in the frame hook, right after `decide_pack`: both eyes' old textures are dropped first (`Pair::single`), then the settings are applied again. Not known until the first launch: whether MinHook takes the start of 0x23a9980 (`test r8,r8; je rel32`); if not, the log says "not possible" and the width stays.

@@ -31,6 +31,7 @@
 #include "engine.h"
 #include "fg.h"
 #include "framegen.h"
+#include "half.h"
 #include "pair.h"
 #include "picture_engine.h"
 #include "profile.h"
@@ -272,6 +273,10 @@ bool render_pair(void* ri, void* view, void* light, void* capture, Options o) {
 uint64_t frame_hook(void* ri, void* params, void* view, void* captures) {
   ProfPart part(Part::frame);
   decide_pack(ri);
+  if (const bool half = g_on && g_pack && g_layout == Output::hsbs; half_differs(half)) {
+    if (field<void*>(ri, kRiMainView)) g_pair.single(pair_engine(ri));  // both eyes' histories have the old size
+    half_switch(ri, half);
+  }
   if (!trace_active()) return o_frame(ri, params, view, captures);
   uint32_t temporal = global<uint32_t>(rva::kTemporalFrame);
   trace_cut(global<uint8_t>(rva::kCameraCut));
@@ -348,14 +353,16 @@ uint64_t end_hook(void* ri) {
   bool packed = false;
   if (g_pack && (g_on || g_wide)) {
     packed = g_picture.compose(picture_engine(ri, g_layout), g_layout);
-    if (packed && g_wide) picture_wide_end(true);
+    if (packed && g_wide) picture_wide_end(2);
   }
+  if (const int screen = half_screen()) picture_wide_end(float(screen) / float(global<int32_t>(rva::kOutputW)));  // also for a picture we couldn't compose
   fg_end_begin(picture_engine(ri, g_layout), packed);
   uint64_t r = o_end(ri);
   fg_end_done(picture_engine(ri, g_layout));
   flares_call(0);
+  picture_wide_end(0);
+  half_done();
   if (g_pack) {
-    picture_wide_end(false);
     g_picture.done(picture_engine(ri, g_layout));
   }
   if (packed != g_packed) announce(packed);
@@ -428,6 +435,7 @@ void extra(std::vector<std::string>& kv) {
   if (uint32_t n = framegen_refused()) add("frame generation=kept off %u times", n);
   if (std::string f = fg_status(); !f.empty()) kv.push_back("fg=" + f);
   if (std::string r = rays_status(); !r.empty()) kv.push_back("rays=" + r);
+  if (std::string h = half_status(); !h.empty()) kv.push_back("half=" + h);
   if (pair_wanted() && g_stage >= 'f') kv.push_back("effects=" + effects_status());
   if (g_wide || (pair_wanted() && g_stage >= 'e')) {
     std::string why;
@@ -459,7 +467,7 @@ void extra(std::vector<std::string>& kv) {
 
 // ---- switching on
 
-std::atomic<bool> g_started{false};
+std::atomic<bool> g_started{false}, g_latched{false};  // latched: the layout is known
 std::once_flag g_once;
 
 void hook_engine() {
@@ -501,6 +509,7 @@ void prepare_pair() {
 void pair_config(const std::string& id, const std::string& v) {
   fg_config(id, v);
   rays_config(id, v);
+  half_config(id, v);
   if (id == "stereo.mode") {
     g_longest[0] = g_longest[1] = 0;
     std::lock_guard lk(g_mu);
@@ -522,6 +531,7 @@ void hook_if_wanted() {
     rays_prepare();
     if (g_stage >= 'c') closeup_prepare();
     if (g_stage >= 'e') picture_prepare(), fg_prepare();
+    if (g_stage >= 'e' && g_latched && g_layout == Output::hsbs) half_prepare();  // full side by side has a hook of its own on the settings
     if (g_stage >= 'f' && !effects_prepare()) TH_LOG("stereo: distortion, glow and particles stay in one eye");
     if (g_stage >= 'f' && !flares_prepare()) TH_LOG("stereo: the lens flares stay in one eye");
     if (g_stage >= 'f' && !videos_prepare()) TH_LOG("stereo: videos in the world may play too fast");
@@ -586,6 +596,8 @@ void features_start() {
   quiver_stereo_layout("mono");
   overlap::hook_if_wanted();
   overlap::widen_if_wanted();
+  overlap::g_latched = true;
+  overlap::hook_if_wanted();
   if (!trace_active() && options().mode == Mode::off)
     TH_LOG("overlap: trace and stereo are off: no engine hook installed");
 }

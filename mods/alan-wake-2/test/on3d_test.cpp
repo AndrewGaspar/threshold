@@ -27,6 +27,7 @@
 #include "core/quiver.h"
 #include "engine.h"
 #include "framegen.h"
+#include "half.h"
 #include "picture_engine.h"
 #include "profile.h"
 #include "tape.h"
@@ -43,7 +44,7 @@ alignas(16) static uint8_t ri[0x1000], main_view[0x800], game_view[kViewSize];
 template <typename T> static T& at(void* p, size_t off) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(p) + off); }
 template <typename T> static T& var(uintptr_t rva) { return at<T>(image, rva); }
 
-struct Settings { int hdr = 0, aa = 0, pt = 0, rt = 0, dlss_fg = 0, fsr_fg = 0; bool rr = false; int denoiser = 0; };
+struct Settings { int hdr = 0, aa = 0, pt = 0, rt = 0, dlss_fg = 0, fsr_fg = 0; bool rr = false; int denoiser = 0; int w = 1920; };
 
 // renderer.ini to the struct: 0x12c38e0
 static std::vector<uint8_t> block(const Settings& s) {
@@ -52,11 +53,22 @@ static std::vector<uint8_t> block(const Settings& s) {
   at<int>(b.data(), 0x48) = s.rt, at<int>(b.data(), 0x58) = s.denoiser, at<int>(b.data(), 0x60) = s.pt, at<int>(b.data(), 0x68) = s.aa, at<int>(b.data(), 0x74) = s.hdr;
   at<bool>(b.data(), 0x7c) = s.rr, at<int>(b.data(), 0x80) = s.dlss_fg, at<int>(b.data(), 0x84) = s.fsr_fg;
   at<float>(b.data(), 0x88) = 2.5f;  // HDR paper white
+  at<int>(b.data(), 0xa0) = s.w, at<int>(b.data(), 0xa4) = 1080, at<int>(b.data(), 0xa8) = s.w * 2 / 3, at<int>(b.data(), 0xac) = 720;
   return b;
 }
+static int resized;  // the swapchain
+static void g_sizes(void* r, int, int, int w, int h, int bw, int bh, int) {  // 0x226b790
+  if (var<int>(0x3ae46b8) != w || var<int>(0x3ae4680) != bw || var<int>(0x3ae46a0) != at<int>(r, 0x678)) var<uint8_t>(0x3b6f7e7) = 1;
+  resized += var<int>(0x3ae4680) != bw;
+  var<int>(0x3ae46b8) = w, var<int>(0x3ae46bc) = h, var<int>(0x3ae4680) = bw, var<int>(0x3ae4684) = bh, var<int>(0x3ae46a0) = at<int>(r, 0x678), var<int>(0x3ae46a4) = at<int>(r, 0x67c);
+}
+static void (*sizes)(void*, int, int, int, int, int, int, int) = g_sizes;
+static void g_window(void*, uint8_t* e, uint64_t n) { for (; n--; e += 0x20) g_sizes(ri, 0, 0, at<int>(e, 0xc), at<int>(e, 0x10), at<int>(e, 0x14), at<int>(e, 0x18), 0); }  // 0x23a9980: inlined
+static void (*window)(void*, uint8_t*, uint64_t) = g_window;
 static void g_apply(void* r, const uint8_t* s, uint32_t) {  // 0x22368e0
   memcpy(static_cast<uint8_t*>(r) + 0x5d0, s, 0xbc);
   var<int>(0x38a6fa4) = at<int>(r, 0x638), var<uint8_t>(0x3b6f7e7) = 1;
+  sizes(r, 0, 0, at<int>(r, 0x670), at<int>(r, 0x674), at<int>(r, 0x670), at<int>(r, 0x674), 0);
   var<int>(0x3ae3d30) = at<int>(r, 0x630) != 0;
   var<int>(0x3b6ff40) = at<int>(r, 0x650);
   var<int>(0x3b6ff44) = at<uint8_t>(r, 0x64c) && (at<int>(r, 0x630) || at<int>(r, 0x618));
@@ -70,7 +82,7 @@ static D3d d3d_of_pictures[8];
 static Pooled pictures[8];
 static Pooled* next_picture() {
   const int i = picture_no++ % 8;
-  pictures[i].d3d = &d3d_of_pictures[i], d3d_of_pictures[i].what[0] = d3d_of_pictures[i].what[1] = 1 + picture_no % 900;  // from 1000 on: frame generation's
+  pictures[i].d3d = &d3d_of_pictures[i], d3d_of_pictures[i].w = var<int>(0x3ae46b8), d3d_of_pictures[i].what[0] = d3d_of_pictures[i].what[1] = 1 + picture_no % 900;  // from 1000 on: frame generation's
   return &pictures[i];
 }
 
@@ -79,10 +91,15 @@ struct Copy { D3d* d3d; int w, h; uint8_t rest[0x30]; };
 static int copies_alive, copy_w = 1920;
 static constexpr uintptr_t kHudless = 0x377f2d8, kTagged = 0x377f2e0, kDepth = 0x377f2e8, kMotion = 0x377f2f0, kLens = 0x377f2f8;
 static void end_copy(Copy** c) { if (*c) delete (*c)->d3d, delete *c, copies_alive--; }                       // 0x11cd9f0
-static void copy_to(uintptr_t where, int what) {                                                              // 0x205ff00, 0x205fcf0
+static void g_make_copy(void** where, const char*, int w, int h, uint8_t) {                                    // 0x205fcf0
+  Copy*& c = *reinterpret_cast<Copy**>(where);
+  if (c && c->w != w) end_copy(&c), c = nullptr;
+  if (!c) c = new Copy{new D3d{w, h}, w, h, {}}, copies_alive++;
+}
+static void (*make_copy)(void**, const char*, int, int, uint8_t) = g_make_copy;
+static void copy_to(uintptr_t where, int what) {                                                              // 0x205ff00
   Copy*& c = var<Copy*>(where);
-  if (c && c->w != copy_w) end_copy(&c), c = nullptr;
-  if (!c) c = new Copy{new D3d{copy_w, 1080}, copy_w, 1080, {}}, copies_alive++;
+  (what ? g_make_copy : make_copy)(&var<void*>(where), "", copy_w * var<int>(0x3ae46b8) / var<int>(0x3ae4680), 1080, 0);
   if (what) c->d3d->what[0] = c->d3d->what[1] = what;
 }
 struct SlTag { const D3d* d3d = nullptr; uint32_t extent[4] = {}; };  // top, left, width, height
@@ -190,6 +207,7 @@ static void scene_update(void* r, int eye) {  // 0x22584c0, then 0x224df50
 }
 
 static uint64_t g_world(void* r, void* view, void*, void*) {  // 0x2267230
+  sizes(r, 0, 0, var<int>(0x3ae46b8), var<int>(0x3ae46bc), var<int>(0x3ae4680), var<int>(0x3ae4684), 0);
   if (var<uint8_t>(0x3b6f7e7)) var<int>(0x38a6fa8) = var<int>(0x38a6fa4), var<uint8_t>(0x3b6f7e7) = 0, var<uint8_t>(0x3b6f3cb) = 1;
   double d = 0;
   for (int i = 0; i < 3; i++) d += (at<double>(view, 0x70 + 72 + 8 * i) - at<double>(game_view, 0x70 + 72 + 8 * i)) * at<double>(game_view, 0x70 + 8 * i);
@@ -206,10 +224,49 @@ static uint64_t g_world(void* r, void* view, void*, void*) {  // 0x2267230
   var<uint8_t>(0x3b6f3cb) = 0;
   return 0;
 }
-static uint64_t g_hud(void*) { return huds++, 0; }
+// The HUD: a page of two full-screen views, a hidden one and one in the world, in a std::map (head, then nodes in order).
+struct View { D3d d3d; struct { D3d* d3d; int w, h, mips; uint8_t format; } pooled; };
+static View views_[4];
+static uint8_t nodes[5][0xa0], ui_[0x80];
+static void* behind;
+static int page_w, hud_faults;
+static void g_backdrop(void*, void* d) { behind = d; if (d && static_cast<D3d*>(d)->w != var<int>(0x3ae4680)) hud_faults++; }       // 0x24bf200
+static void g_paint(void*, int w, int h, char) { page_w = w; for (View& v : views_) v.d3d.w = v.pooled.w = w, v.d3d.h = v.pooled.h = h, v.pooled.d3d = &v.d3d; }  // 0x24bee40
+static void (*backdrop)(void*, void*) = g_backdrop;
+static void (*paint)(void*, int, int, char) = g_paint;
+static void make_ui() {
+  for (auto& n : nodes) at<uint8_t>(n, 0x19) = &n == &nodes[0], at<void*>(n, 0) = at<void*>(n, 0x10) = nodes[0];
+  // Root 2, left 1, right 4 with left 3.
+  auto link = [](int p, size_t side, int c) { at<void*>(nodes[p], side) = nodes[c], at<void*>(nodes[c], 8) = nodes[p]; };
+  link(2, 0, 1), link(2, 0x10, 4), link(4, 0, 3), at<void*>(nodes[2], 8) = nodes[0], at<void*>(nodes[0], 0) = nodes[1];
+  for (int i = 1; i < 5; i++) at<uint8_t>(nodes[i], 0x38) = i != 2, at<int>(nodes[i], 0x8c) = i == 3, at<void*>(nodes[i], 0x98) = &views_[i - 1].pooled;
+  at<void*>(ui_, 0x20) = nodes[0];
+}
+static uint64_t g_hud(void* r) {
+  backdrop(ui_, at<Pooled*>(r, 0x448)->d3d), paint(ui_, var<int>(0x3ae46b8), 1080, 0), backdrop(ui_, nullptr);
+  for (int eye = 0; eye < 2; eye++) {
+    const HalfViews mine(ui_);  // as src/picture_engine.cpp's hook on the composite, which reads texel by texel
+    for (int i : {1, 4}) hud_faults += at<Copy*>(nodes[i], 0x98)->w != var<int>(0x3ae46b8);
+    for (int i : {2, 3}) hud_faults += at<void*>(nodes[i], 0x98) != &views_[i - 1].pooled;
+  }
+  for (int i = 1; i < 5; i++) hud_faults += at<void*>(nodes[i], 0x98) != &views_[i - 1].pooled;
+  hud_faults += page_w != var<int>(0x3ae4680);
+  return huds++, 0;
+}
+// The effect graphs' sizes against the game side's: a difference restarts them.
+static uint32_t graph[7];
+static int graph_restarts;
+static void g_graph(void*, const uint8_t* on, void*, uint32_t* s, void*, void*) {  // 0x1f1a720
+  if (!*on || !memcmp(s, &var<uint32_t>(0x377e7f8), 24)) return;
+  memcpy(s, &var<uint32_t>(0x377e7f8), 24), graph_restarts++;
+}
+static void (*graph_sizes)(void*, const uint8_t*, void*, uint32_t*, void*, void*) = g_graph;
+static float wide_end;
+static int end_faults, taken;
 static D3d shown;  // the back buffer
 static uint64_t g_end(void* r) {  // 0x2239730
   shown = *at<Pooled*>(r, 0x448)->d3d;
+  if (int(var<int>(0x3ae46b8) * (wide_end ? wide_end : 1)) != var<int>(0x3ae4680)) end_faults++;  // its viewport on the back buffer
   if (var<int>(0x377f2c8) && var<Copy*>(kHudless) && var<Copy*>(kTagged)) memcpy(var<Copy*>(kTagged)->d3d->what, var<Copy*>(kHudless)->d3d->what, 8);
   return ends++, 0;
 }
@@ -231,6 +288,9 @@ static uint64_t g_frame(void* r, void* params, void* view, void*) {  // 0x223b87
   var<uint8_t>(0x377f29f) = var<uint8_t>(0x377f29e) && var<int>(0x3b6ff44);
   var<uint8_t>(0x38a4957) = var<uint8_t>(0x38a494f) && at<int>(r, 0x628) && !var<uint8_t>(0x377f29f);  // 0x2268550
   var<int>(0x377f2c8) = var<int>(0x3b6ff40);                                        // 0x2060130
+  const uint8_t yes = 1;
+  const uint32_t w = at<uint32_t>(ri, 0x670), game[] = {w * 2 / 3, 720, w, 1080, w, 1080};  // the game's side knows nothing of us
+  memcpy(&var<uint32_t>(0x377e7f8), game, 24), graph_sizes(nullptr, &yes, nullptr, graph, nullptr, nullptr);
   if (at<bool>(params, 8)) return world(r, view, nullptr, nullptr);
   return at<void*>(r, 0x448) = next_picture(), 0;
 }
@@ -298,6 +358,12 @@ bool install(uintptr_t r, void* d, void** o) {
     case 0x22368e0: return take(apply, d, o);
     case 0x205f2e0: return take(tag, d, o);
     case 0x2062590: return take(set_options, d, o);
+    case 0x226b790: return take(sizes, d, o);
+    case 0x23a9980: return take(window, d, o);
+    case 0x1f1a720: return take(graph_sizes, d, o);
+    case 0x24bf200: return take(backdrop, d, o);
+    case 0x24bee40: return take(paint, d, o);
+    case 0x205fcf0: return take(make_copy, d, o);
     case 0x227ba90: return take(prepare, d, o);
     case 0x227b6d0: return take(queue, d, o);
   }
@@ -312,8 +378,15 @@ bool picture_prepare() { return true; }
 bool picture_prepare_wide() { return true; }
 std::string picture_refusal(void*) { return {}; }
 void picture_ui_also(Texture*) {}
-void picture_wide_end(bool) {}
-void pool_release(Texture* t) { delete reinterpret_cast<Hist*>(t), hists--; }
+void picture_wide_end(float s) { wide_end = s; }
+static std::vector<Copy*> ours;  // taken from the pool for the HUD
+void pool_release(Texture* t) {
+  if (!t) return;
+  if (auto i = std::find(ours.begin(), ours.end(), t); i != ours.end()) { delete (*i)->d3d, delete *i, ours.erase(i), taken--; return; }
+  delete reinterpret_cast<Hist*>(t), hists--;
+}
+Texture* picture_take(int w, int h, unsigned char, const char*) { return taken++, ours.push_back(new Copy{new D3d{w, h}, w, h, {}}), ours.back(); }
+void picture_stretch(Texture* into, void* from) { CHECK(static_cast<Copy*>(into)->w != static_cast<D3d*>(from)->w); }
 void tape_register() {}
 PictureEngine picture_engine(void* r, th::stereo_common::Output) {
   static D3d d3d[8];
@@ -322,7 +395,7 @@ PictureEngine picture_engine(void* r, th::stereo_common::Output) {
   PictureEngine e;
   e.picture = &at<void*>(r, 0x448), e.owned = &at<uint8_t>(r, 0x460);
   e.known = [](void*) { return true; }, e.hold = [](void*) { return true; }, e.release = [](void*) {};
-  e.make = [](void*, int) -> void* { if (make_fails && !--make_fails) return nullptr; return no++, made[no % 8].d3d = &d3d[no % 8], &made[no % 8]; };
+  e.make = [](void*, int) -> void* { if (make_fails && !--make_fails) return nullptr; return no++, d3d[no % 8].w = half_screen() ? half_screen() : 1920, made[no % 8].d3d = &d3d[no % 8], &made[no % 8]; };
   e.draw = [](void* into, int half, void* from) {
     static void* left;
     const int what = static_cast<Pooled*>(from)->d3d->what[0];
@@ -385,7 +458,12 @@ int main(int argc, char**) {
   image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x3e6c000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
   camera();
   var<uint8_t>(0x377f29e) = 1;  // DLSS is there
-  var<int>(0x3ae46b8) = 1920, var<int>(0x3ae46bc) = 1080;
+  var<int>(0x3ae46b8) = var<int>(0x3ae4680) = 1920, var<int>(0x3ae46bc) = 1080;
+  make_ui();
+  const struct { uintptr_t at; uint8_t b[8]; } reads[] = {{0x223da28, {0xc5, 0xf2, 0x2a, 0x0d, 0x88, 0x6c, 0x8a, 0x01}},
+      {0x223dd44, {0xc5, 0xfa, 0x2a, 0x05, 0x6c, 0x69, 0x8a, 0x01}}, {0x2237e99, {0xc5, 0xf2, 0x2a, 0x0d, 0x17, 0xc8, 0x8a, 0x01}}};
+  for (auto& r : reads) memcpy(&var<uint8_t>(r.at), r.b, 8);
+  auto shape_w = [&](int i) { return at<int>(image, reads[i].at + 8 + var<int>(reads[i].at + 4)); };  // what the instruction reads
   var<uint32_t>(0x377f250) = 1, var<uint64_t>(0x377f268) = 0x100;
   var<decltype(&sl_set_tag)>(0x2615308) = sl_set_tag;
   at<void*>(ri, 0x310) = scene;
@@ -595,6 +673,47 @@ int main(int argc, char**) {
   config("stereo.ray_tracing", "0"), refused(rt, "no 3D: ray tracing is on: turn it off", "ray tracing 1");
   fresh(), with(r18);
   CHECK(both() && !tops);
+
+  // Half width per eye. Whatever is on, the HUD, the shape reads and the end of the frame fit the picture and the back buffer.
+  auto widths = [&](int output, int render, int screen) {
+    bool ok = var<int>(0x3ae46b8) == output && var<int>(0x3ae46a0) == render && var<int>(0x3ae4680) == screen && !hud_faults && !end_faults && !taken;
+    for (int i = 0; i < 3; i++) ok &= shape_w(i) == screen;
+    ok &= int(graph[0]) == render && int(graph[2]) == output && int(graph[4]) == output && page_w == screen && !wide_end;
+    if (!ok) printf("  %d %d %d; %d %d; %d %d %d; %d %d %d\n", var<int>(0x3ae46b8), var<int>(0x3ae46a0), var<int>(0x3ae4680), hud_faults, end_faults, shape_w(0), shape_w(1), shape_w(2), graph[0], graph[2], taken);
+    return ok;
+  };
+  CHECK(widths(1920, 1280, 1920) && sizes == g_sizes);  // not wanted: nothing hooked
+  config("stereo.half_width", "1"), graph_restarts = resized = 0;
+  updates(1); CHECK(widths(960, 640, 1920) && shown.w == 1920 && shown.what[0] != shown.what[1]);
+  updates(5); CHECK(widths(960, 640, 1920) && graph_restarts == 1 && !resized);
+  worlds = composed = 0, eyes.clear(), updates(10); CHECK(both() && said.find("half width: on: output 960x1080, render 640x720, screen 1920") != std::string::npos);
+  config("stereo.half_width", "0"), updates(3); CHECK(widths(1920, 1280, 1920) && graph_restarts == 2);
+  config("stereo.half_width", "1"), updates(3); CHECK(widths(960, 640, 1920) && graph_restarts == 3);
+  in_world = false, updates(3); CHECK(widths(960, 640, 1920));  // a menu
+  in_world = true, updates(3); CHECK(widths(960, 640, 1920) && graph_restarts == 3);
+  // The game's own changes: settings applied again, another size, the window.
+  apply(ri, block(r18).data(), 5), updates(3); CHECK(widths(960, 640, 1920));
+  Settings big = r18;
+  big.w = 2560, apply(ri, block(big).data(), 5), updates(3); CHECK(widths(1280, 854, 2560) && resized == 1);
+  uint8_t list[2][0x20] = {};
+  for (auto& e : list) at<int>(e, 0xc) = at<int>(e, 0x14) = 1920, at<int>(e, 0x10) = at<int>(e, 0x18) = 1080;
+  window(nullptr, list[0], 2); CHECK(var<int>(0x3ae46b8) == 960 && var<int>(0x3ae4680) == 1920);
+  apply(ri, block(r18).data(), 5), updates(3); CHECK(widths(960, 640, 1920));
+  // 3D off, refused and on again: the full width with the game's own picture, one update after a refusal at the latest.
+  config("stereo.mode", "off"), updates(1); CHECK(widths(1920, 1280, 1920) && shown.what[0] == shown.what[1]);
+  config("stereo.mode", "sbs"), updates(3); CHECK(widths(960, 640, 1920));
+  apply(ri, block(rt).data(), 5), updates(2); CHECK(widths(1920, 1280, 1920));
+  with(r18); CHECK(both() && widths(960, 640, 1920));
+  // With frame generation: depth and motion as wide as the picture, the one without HUD as the back buffer, a half for each eye.
+  config("stereo.frame_gen", "1"), with(fg);
+  CHECK(both() && generated() && widths(960, 640, 1920) && sl[1].tags[2].d3d->w == 1920 && sl[1].tags[0].d3d->w == 960 && sl[2].tags[1].d3d->w == 960 && copies_alive == 9);
+  config("stereo.half_width", "0"), updates(3); CHECK(generated() && widths(1920, 1280, 1920) && sl[2].tags[0].d3d->w == 1920);
+  config("stereo.half_width", "1"), updates(3); CHECK(generated() && widths(960, 640, 1920));
+  // And with path tracing: each eye its own histories, none of another size.
+  pt.dlss_fg = 1, config("stereo.path_tracing", "1"), fresh(), with(pt), mixed = 0, updates(5);
+  CHECK(!mixed && hists == 8 && scene_fault.empty() && generated() && widths(960, 640, 1920));
+  config("stereo.path_tracing", "0"), config("stereo.frame_gen", "0"), config("stereo.half_width", "0"), with(r18);
+  CHECK(both() && widths(1920, 1280, 1920));
 
   // The lab's profiler gets every part from the hooks: with 3D both eyes, without it one world.
   for (const char* mode : {"sbs", "off"}) {

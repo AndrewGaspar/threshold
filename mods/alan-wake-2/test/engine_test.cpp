@@ -14,6 +14,7 @@
 #include "core/hook.h"
 #include "core/log.h"
 #include "engine.h"
+#include "half.h"
 #include "picture_engine.h"
 
 using namespace overlap;
@@ -72,7 +73,9 @@ static void f_copy(void* p, void* from, void*, void*, int w, int h) {
   drawn.push_back({bound, from, view, clip});
 }
 static uint8_t* entry(int i) { return entries.data() + kEntrySize * i; }
+static uint8_t last_desc[kDescSize];
 static void f_get(void*, const void* desc, const char*, void** out) {
+  memcpy(last_desc, desc, sizeof last_desc);
   for (int i = 0; i < 4; i++)
     if (!entry(i)[kEntryUsed]) {
       entry(i)[kEntryUsed] = 1, tex[i].own.w = *static_cast<const int*>(desc), *out = &tex[i];
@@ -96,7 +99,8 @@ static void f_shapes(void* e, int when) {
   if (when == 1) CHECK((view == Box{0, 0, 1920, 1080}));
   if (when == 2 && !no_text) text_added++;
 }
-static void f_ui(void*, void* colour, void*, char) { note_on(colour, 'u'); bound = nullptr, view = {}; }
+static int squeezed_views, half_width;  // half.h
+static void f_ui(void*, void* colour, void*, char) { CHECK(squeezed_views == 1); note_on(colour, 'u'); bound = nullptr, view = {}; }
 
 static void (*ui_detour)(void*, void*, void*, char);
 static void (*shapes_detour)(void*, int);
@@ -114,6 +118,9 @@ void* function(uintptr_t r) {
   }
   return nullptr;
 }
+HalfViews::HalfViews(void*) { squeezed_views++; }
+HalfViews::~HalfViews() { squeezed_views--; }
+int half_screen() { return half_width; }
 bool install(uintptr_t r, void* detour, void** original) {
   if (r == rva::kDrawShapes) return shapes_detour = (decltype(shapes_detour))detour, *original = (void*)f_shapes, true;
   if (r == rva::kUiCompose) return ui_detour = (decltype(ui_detour))detour, *original = (void*)f_ui, true;
@@ -191,6 +198,22 @@ int main() {
     CHECK(drawn[half].view == b && drawn[half].clip == b);
   }
   p.done(e);
+  // Half width: the picture for the end is the screen's, each eye's goes 1:1 into its half.
+  half_width = 1920;
+  for (auto& t : tex) t.own.w = 960;
+  for (int eye : {-1, 1}) *e.picture = &tex[eye > 0], p.keep(e, eye);
+  drawn.clear();
+  CHECK(as_game([&] { return p.compose(e, Output::hsbs); }) && drawn.size() == 2 && tex[2].own.w == 1920);
+  for (int half = 0; half < 2 && half < int(drawn.size()); half++) CHECK((drawn[half].view == Box{half * 960, 0, 960, 1080}));
+  p.done(e);
+  // A texture of our own, and a picture drawn over the whole of it.
+  drawn.clear();
+  Texture* t = picture_take(960, 1080, 28, "x");
+  const int32_t want[12] = {960, 1080, 1, 1, 28, 1, 0, 0, 0, 0, 0, -1};
+  CHECK(t == &tex[0] && !memcmp(last_desc, want, sizeof want));
+  CHECK(as_game([&] { return picture_stretch(t, &tex[3].own), true; }) && drawn.size() == 1 && drawn[0].into == &tex[0].own && drawn[0].from == &tex[3].own && (drawn[0].view == Box{0, 0, 960, 1080}));
+  pool_release(t), half_width = 0, released -= 4;
+  for (auto& x : tex) x.own.w = 1920;
   CHECK(released == 3);
   for (int i = 0; i < 4; i++) CHECK(!entry(i)[kEntryUsed]);
   CHECK(field<LONG>(pool_ptr, kPoolOwner) == -1 && field<int>(pool_ptr, kPoolDepth) == 0);
@@ -206,13 +229,13 @@ int main() {
   const Box one{0, 0, 1920, 1080}, two{0, 0, 3840, 1080};
   from_end();
   CHECK(last_rect == one);
-  picture_wide_end(true);
+  picture_wide_end(2);
   clip = {};
   from_elsewhere();
   CHECK(last_rect == one && clip == Box{});
   from_end();
   CHECK(last_rect == two && clip == two);
-  picture_wide_end(false);
+  picture_wide_end(0);
   from_end();
   CHECK(last_rect == one && !wrong_context);
 
