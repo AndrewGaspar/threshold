@@ -276,7 +276,8 @@ class Page {
   }
   What flat() { return chain_ = What::flat; }
   What start(What what, int i, const Piece& p, int* which) {
-    const bool more = chain_ == What::marker && what == chain_ && i == anchor_;  // the next letter: what comes after touches any of them
+    // The next letter of the same place: what comes after touches any of them. (A place is there several times, once per pair.)
+    const bool more = chain_ == What::marker && what == chain_ && apart(anchors[size_t(i)].x, anchors[size_t(i)].y, anchors[size_t(anchor_)].x, anchors[size_t(anchor_)].y) < 0.003;
     box_ = more ? Piece{std::min(box_.x0, p.x0), std::min(box_.y0, p.y0), std::max(box_.x1, p.x1), std::max(box_.y1, p.y1)} : p;
     return chain_ = what, *which = anchor_ = i, what;
   }
