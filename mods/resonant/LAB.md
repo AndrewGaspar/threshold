@@ -608,7 +608,10 @@ Not covered: enemies' health bars and a fight, a jump, a travel door, the dialog
 
 Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G **held** for about two seconds.
 
-## One fluid for both eyes: the plan (one start, at most 20 minutes, waits for the coordinator's "go")
+## One fluid for both eyes: the plan (one start, at most 20 minutes; the first try was cut off, waits for a new "go")
+
+**First try (r35, 2027-01-02, 10:58 to 11:00:28): nothing of it ran.** Both screens woke at 11:00 while the character stood in the Gap, before `flames-once`; the guard took the game down as it should. `hiss_once` was 0 all the time. No Xid, no stall. The new build starts
+and runs in 3D with it off. The one picture of the way into the Gap shows the fault plainly: a red flame and several streaks that only the right eye has.
 
 feasibility.md, section 20. Build `mod-once` with `stereo.hiss_once`, 0 at the start; 3840x2160 HDR, path tracing with Ray Reconstruction, full width, no frame generation, 60 pairs a second at most, `VKD3D_CONFIG=fault`. Only behaviour: nothing is timed. The save and the way are those of r29.
 Before: `lab/night put once saves`. After `down`: `lab/night restore`.
