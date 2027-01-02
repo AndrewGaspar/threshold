@@ -37,7 +37,7 @@ diff <(sed -n '/quiver_live({/,/});/p' "$here/../src/engine.cpp" | grep -o '"[a-
 "$here/../scripts/freeze" check "$dll" "$here/../dist/quiver-mod.toml" "$here/../README.md" || rc=1
 # Nothing that hasn't run in the game is offered: these keys stay out of what we ship.
 if grep -nE '^(rays3d|renderer|max_fps|rows|culling|hiss_once)' "$here"/../dist/*; then rc=1; else echo "untested switches: not in the package"; fi
-for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays rays-start half culling fg-pt markers}; do
+for how in ${CASES:-main wide wide-fg fg other-build other-bytes other-pair probe live rays rays-start half culling fg-pt markers nav nav-off}; do
   echo "== $how"
   (cd "$t" && timeout 120 wine ./fake_game.exe "$how" 2>/dev/null) || rc=1
   if [[ ${1:-} == -v && $how == main ]]; then cat "$t/aberrant.log"; else grep -E 'game build|engine:|stereo:|rays:' "$t/aberrant.log"; fi

@@ -619,7 +619,10 @@ Before: `lab/night put once saves`. After `down`: `lab/night restore`.
 | into the Gap | G held for two seconds; walk to the red box until its lit panels fill a sixth of the picture; then nobody touches anything | 3 |
 | `lab/night flames-once` | 15 pictures each with 0, 1, 0, 1 from the same spot; 8 with the eyes swapped and 8 at half width, both with 1; then a slow turn there and back and a step to each side, a picture a second, with 1 and with 0 | 6 |
 | a look at the pictures | 3D whole, flames in both halves? If there is time: nearer to the box, `lab/night flames-once` again | 0 or 5 |
+| out of the Gap, `lab/night travel`, then `lab/night travel ID` | last of all, and only if 5 minutes are left: the warp's fast travel (nav.md), not tried yet. `hiss_once` 1 before it: a level load with it on. The first id that leads somewhere else; a picture a second meanwhile | 0 or 3 |
 | `lab/night down` | | 1 |
+
+The build is wip/aberrant-hiss with wip/aberrant-nav, branch `wip/aberrant-hiss-run`; the warp does nothing outside the lab.
 
 `lab/flames.py BOX two=.. one=.. two2=.. one2=..`, the box over the flames above the panels as in r29; `one-swapped` in a call of its own, `one-half` too.
 

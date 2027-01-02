@@ -12,6 +12,8 @@
 #                          basics look sinkhole sinkhole-more hallway [walk] hallway-motion hallway-costs costs specks Y H gaps forms MODE KEY gap curtain flames METRES flames-once (one fluid against two)
 #                          same (3D, then 2D, nothing pressed: beside `plain`) page (what is open now: 3 pictures, the page into the log) watch N (pictures only, for a cutscene) fight N (attacks and dodges, a picture with each) halves (half width on and off)
 #   series N             N pictures one after the other, also without the mod
+#   travel [ID]          the builds with the warp: the ids of the travel points that lead somewhere (the names stay in a file); ID: the game's fast travel there, pictures
+#                        for about a minute, and whether the character is somewhere else and pairs go on. It loads a level and may save: lab copies only, last of all
 #   flat, down           3D and rays off, now; the end, with the kernel's lines
 #   restore              the instance's own saves back (instance down)
 #   times                how long each part takes
@@ -130,8 +132,29 @@ save) b=${2:?new, old or hall}; [[ -n ${SAVE[$b]:-} ]] || exit 2; "$me/rays3d" c
 restore) "$me/rays3d" clear || exit 1; S "set -e; cd $R/lab/steam; [ -d remote.own ]; rm -rf remote; mv remote.own remote; rm -rf ~/$T/saves; ls remote | wc -l" ;;
 series)  # N pictures one after the other, also without the mod
   [[ ${2:-} =~ ^[0-9]+$ ]] || exit 2; ready; fresh "series-$(cat "$OUT/build")-$(date +%H%M%S)"; SMALL=1 shots s "$2" 0 && echo "$DIR"; rc=$?; ready; exit $rc ;;
+travel)
+  ready; d=$OUT/travel-$(date +%H%M%S); mkdir -p "$d"
+  if [[ -z ${2:-} ]]; then
+    L call $I travel list >"$d/list.json" || { cat "$d/list.json"; exit 1; }
+    python3 -I -c 'import json,sys;s=json.load(open(sys.argv[1]));s=s.get("result",s) if isinstance(s,dict) else s;g=[p["id"] for p in s if p["jump_point"]];print(len(s),"points,",len(g),"lead somewhere:",*g[:40])' "$d/list.json"; exit
+  fi
+  [[ $2 =~ ^[0-9a-f]{16}$ ]] || exit 2; conf '[stereo]hiss_once=1' || exit 1; L call $I where >"$d/before.json" && L call $I stereo >"$d/state0.json" && L call $I travel "$2" >"$d/answer.json" || { cat "$d/answer.json"; exit 1; }
+  DIR=$d SMALL=1 shots t "${3:-40}" 0; ready; L call $I where >"$d/after.json"; L call $I stereo >"$d/state1.json"; [[ -n ${DRY:-} ]] || sleep 5; L call $I stereo >"$d/state2.json"
+  [[ -z ${DRY:-} ]] || exit 0; log >"$d/aberrant.log"
+  python3 -I - "$d" <<'PY'; rc=$?
+import json, math, os, sys
+def g(n):
+    s = json.load(open(os.path.join(sys.argv[1], n + ".json"))); return s.get("result", s)
+a, b, p, q = g("before"), g("after"), g("state1")["pair"], g("state2")["pair"]; bad = []
+far = math.dist([a[k] for k in "xyz"], [b[k] for k in "xyz"])
+if far < 5: bad.append("still where it was")
+if q["pairs"] <= p["pairs"] or q["stopped"] or q["why"]: bad.append(f"no 3D: {q['why'] or 'stopped'}")
+f = q.get("flames", {}); print(f"{far:.0f} m from there; streaming {b['streaming']}, {q['pairs'] - p['pairs']} pairs in 5 s, flames", {k: f.get(k) for k in ("once", "pairs", "why")})
+print("BAD: " + "; ".join(bad) if bad else "ok by the numbers: look at the pictures, " + sys.argv[1]); sys.exit(bool(bad))
+PY
+  ready; exit $rc ;;
 times) python3 -I "$me/night.py" times ;;
 flat | shot | key) exec "$me/longrun" "$@" ;;
 down) "$me/longrun" down; rc=$?; k=$(kernel "$(cat "$OUT/t0")"); [[ $rc == 0 && -z $k ]] ;;
-*) sed -n 2,19p "$0"; exit 2 ;;
+*) sed -n 2,21p "$0"; exit 2 ;;
 esac

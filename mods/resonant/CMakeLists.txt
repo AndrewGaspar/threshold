@@ -16,4 +16,5 @@ northlight_mod(aberrant SOURCES ${TH_STEREO_SOURCES}
   src/closeup.cpp
   src/probe.cpp
   src/live.cpp
+  src/nav.cpp
   src/rays.cpp)

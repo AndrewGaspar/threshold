@@ -116,6 +116,10 @@ elif a[0] == "call" and a[2] == "renderer":
     if os.environ.get("PTOFF") and w["fg"] == "1": w["pt"] = "0"  # one that the game didn't take
     print(json.dumps({"settings": "", "state": f"ray tracing {int(any(w[k] != '0' for k in ('reflections', 'direct', 'pt')))}, path tracing {int(w['pt'] != '0')}, "
         f"ray reconstruction {w['rr']}, frame generation {w['fg']}, render {w['render']}, output {w['output']}"}))
+elif a[0] == "call" and a[2] == "travel":
+    if a[3] == "list": print(json.dumps([{"id": "00000000000000a1", "jump_point": ""}, {"id": "00000000000000a2", "jump_point": "x"}]))
+    else: open(home + "/travelled", "a").write(a[3]); print(json.dumps({"id": a[3], "jump_point": "x"}))
+elif a[0] == "call" and a[2] == "where": print(json.dumps({"x": 100.0 * (os.path.exists(home + "/travelled") and not os.environ.get("STAYS")), "y": 0, "z": 0, "streaming": False}))
 elif a[0] == "call":
     p = s["pairs"]; two = [p, p]; way = os.environ.get("DRAWN") or ("hdr" if load("edit", {}).get("display.hdr") == "on" else "gamma")
     if os.environ.get("FULL"): print(json.dumps({"presents": int(now * (205 if os.environ.get("NOCAP") else 58)), "left_alone": 0, "late": 1, "late_ms": 400, "pair": {"pairs": p, "stopped": False, "why": 'path tracing with Ray Reconstruction is on: turn on "Ray tracing in both eyes"' if refused() else "", "single": 0, "undrawn": 0, "fences_held": p,
@@ -312,7 +316,8 @@ if [[ -n ${NIGHT:-} ]]; then
   want 0 restore; is "$(cat "$st/remote/slot")" own "the instance's own saves are back"; is "$(ls -d "$T/saves" 2>/dev/null | wc -l)" 0 "the copies are gone"
   want 2 put nothing; want 0 put new; want 1 start new; is "$([[ -f $t/game ]] && echo up)" "" "no launch without the save for it"; want 0 put saves; is "$(ls "$T/saves" | wc -l)" 5 "the saves alone"
   want 0 put boss office; begin mod-314068d boss user-1230-boss; is "$(ls "$st/remote")" slot "that save whole, with nothing of another"; want 2 fight; want 0 flames 11; want 0 same; is "$(now mode) $(grep -c '"arm"' "$OUT"/same-*/arms.jsonl)" "sbs 4" "3D is on again"; want 0 page; is "$(now ui_dump) $(ls "$OUT"/page-*/shots/*.jpg | wc -l)" "0 3" "a page looked at"; want 0 watch 5; want 0 fight 5; is "$(now hiss_mask) $(now ui_dump) $(now mode)" "0 0 sbs" "as it was after the fight"; want 0 down; game_off
-  want 0 put once; begin mod-once once user-1229-sinkhole; is "$(now hiss_once)" 0 "a fluid for each eye at the start"; want 0 flames-once; is "$(now hiss_once) $(now swap_eyes) $(now half_width) $(now mode) $(grep -c '"arm"' "$OUT"/flames-once-*/arms.jsonl)" "0 0 0 sbs 9" "as it was after it"; want 0 down; game_off
+  want 0 put once; begin mod-once once user-1229-sinkhole; is "$(now hiss_once)" 0 "a fluid for each eye at the start"; want 0 flames-once; is "$(now hiss_once) $(now swap_eyes) $(now half_width) $(now mode) $(grep -c '"arm"' "$OUT"/flames-once-*/arms.jsonl)" "0 0 0 sbs 9" "as it was after it"
+  want 0 travel; want 2 travel nowhere; STAYS=1 want 1 travel 00000000000000a2 3; want 0 travel 00000000000000a2 3; is "$(cat "$t/travelled")" 00000000000000a200000000000000a2 "one request each"; is "$(now hiss_once)" 1 "one fluid through the load"; want 0 down; game_off
   begin mod-314068d office user-1230-field-office; want 0 page; want 0 fight 3; want 0 down; game_off
   want 0 put evening light; begin mod-0.4.2 evening user-1230-field-office; grep -q '"m_eDLSSFGMode": 6' "$lab" && echo "ok: with frame generation" || { echo "FAIL: no frame generation: $(cat "$lab")"; rc=1; }
   want 0 halves; is "$(now half_width) $(now frame_gen)" "0 1" "full width again, generation allowed"; want 2 series; want 0 series 3

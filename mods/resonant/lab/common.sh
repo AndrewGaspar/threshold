@@ -24,7 +24,7 @@ reach() {
 L() {
   echo "+ quiver --machine $H lab $*" >&2; [[ -z ${DRY:-} ]] || return 0
   local e out rc n once='' lost; e=$(mktemp)
-  case "$1 ${3:-}" in key\ * | type\ * | mouse\ * | click\ * | launch\ * | bench\ * | create\ * | call\ stall) once=1 ;; esac
+  case "$1 ${3:-}" in key\ * | type\ * | mouse\ * | click\ * | launch\ * | bench\ * | create\ * | call\ stall | call\ travel) once=1 ;; esac
   for n in 1 2 3 4; do
     out=$(quiver --machine $H lab "$@" </dev/null 2>"$e"); rc=$?
     lost=; if ((rc)); then "${SSH[@]}" true </dev/null 2>/dev/null || lost=1; grep -qiE 'connection|not reachable|timed out' "$e" && lost=1; fi
