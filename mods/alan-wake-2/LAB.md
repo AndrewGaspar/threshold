@@ -534,7 +534,7 @@ But the HUD call runs once and draws on the shown eye's picture; up to 0.1.6 we 
 
 ## Results: launch G, two parts cut short, 2026-12-29 15:50-15:55 and 16:09-16:15 [live]: the fade is still open
 
-a366e72 (0.1.7), GE-Proton11-12-hypxr-aw2 on ntsync, hsbs, f. r1 was taken down on request; r2 by the guard, 1.2 s after the person started a game. No fault, no Xid. First runs of the strip recorder in the game: it works.
+a366e72 (0.1.7), GE-Proton11-12-hypxr-aw2 on ntsync, hsbs, f. r1 was taken down on request; r2 by the guard, 1.2 s after another game came up. No fault, no Xid. First runs of the strip recorder in the game: it works.
 
 | Recorded (`lab/halves`) | Result |
 |---|---|
@@ -569,7 +569,7 @@ Launch G, r3, 18:24:26-18:24:49: closed on request after 25 s, 3D never on. 47cd
 
 r4: stopped by our own guard at the game's "no connection" box, which draws nothing until it is answered. Since Quiver r2828 [by the dates; the box itself is still 640x250] its picture is 1920x1080, so `menus` didn't know it. Both forms are known now, and before 3D the guard looks at the screen before it calls a stop a hang.
 
-r5, 36 minutes, 88,196 pairs (25 minutes with 3D), failed 0. Ended when the person wanted the machine.
+r5, 36 minutes, 88,196 pairs (25 minutes with 3D), failed 0. Ended when the machine was needed.
 
 | | Result |
 |---|---|
@@ -586,7 +586,7 @@ For the next time: the pause menu's Load list has Chapter Select (hold space; on
 
 ## Results: the timing slot, `overlap-long` r7 to r9, 2026-12-30 15:42-16:10 [measured, under the GPU lock]
 
-c96e049 (0.1.8 with the profiler), GE-Proton11-12-hypxr-aw2 on ntsync, 1920x1080 at 240 Hz, DLSS from 720p, no vertical sync, no limit, RT, PT, RR and FG off. Start of chapter "Return 7", nobody moved. Medians of 3 rounds of 20 s. rayblaster otherwise idle: every round "quiet", 0.6 to 0.8 of a core used by others, the user out, screens asleep, the video wallpaper paused (it already was). No Xid or NVRM line in three launches.
+c96e049 (0.1.8 with the profiler), GE-Proton11-12-hypxr-aw2 on ntsync, 1920x1080 at 240 Hz, DLSS from 720p, no vertical sync, no limit, RT, PT, RR and FG off. Start of chapter "Return 7", nobody moved. Medians of 3 rounds of 20 s. rayblaster otherwise idle: every round "quiet", 0.6 to 0.8 of a core used by others, the desktop not in use, screens asleep, the video wallpaper paused (it already was). No Xid or NVRM line in three launches.
 
 | | 2D fps | slowest 1 % | ms | 3D fps | slowest 1 % | ms | 3D of 2D |
 |---|---|---|---|---|---|---|---|
@@ -650,7 +650,7 @@ No Xid, NVRM line, GPU fault or freeze in any run; `failed 0`; 15 to 17 GB on th
 | 1800 pictures while turning | no half black or darker alone | r14 |
 
 **Frame rate** (r17, no limit, no fault reports, standing at one place with a tutorial panel up; pairs a second): 2x 51.3 (40 s, 51.1 to 51.5; card at 93 %), 102.6 shown.
-4x about 45 (25 s, 44.4 to 45.5), about 180 shown: **4x costs about 12 % of the base rate** there. The 4x row is weak: r17 was ended in it, by the guard, because the user started a game. **The comparison with 0.2.0 was not made.**
+4x about 45 (25 s, 44.4 to 45.5), about 180 shown: **4x costs about 12 % of the base rate** there. The 4x row is weak: r17 was ended in it, by the guard, because another game came up. **The comparison with 0.2.0 was not made.**
 
 **Not reached**: the text over evidence (its counter stayed 0), a padlock or another object in the hand. **Seen, not ours** (inferred): with frame generation, text that stands on a place smears in some generated pictures while the camera sways.
 
@@ -736,7 +736,7 @@ Script `lab/perf`, rehearsed with stand-ins (`lab/perf-test`), not yet run in th
 The value 0 for "Uncapped" is [inference]: the settings list has the names Uncapped, 15, 30, 40, 60, 120, 60_Menu (table at 0x379fa70) and 60 as its default (0x12c4a54) [static]. If 2D sits at 60, the value is wrong: set it in the game's menu.
 
 **HDR.** The person's file has `m_eHdrQuality` 1 and `m_bPreferScRGBHdr` false. By their names [inference]: HDR wanted, and when it is on as HDR10 (10 bits a channel, PQ curve) and not scRGB (16-bit float). Not the same as HDR being on: the display must offer it.
-On 2026-12-29 rayblaster's 3D display (Odyssey G90XF) ran with the `dp3` colour preset at 8 bits, not `hdr`, while the ultrawide had `hdr` [read from hyprctl]. So their game on the 3D display is probably SDR now, as in our lab, where the display has no HDR.
+rayblaster's 3D display (Odyssey G90XF) ran with the `dp3` colour preset at 8 bits, not `hdr`, while the ultrawide had `hdr` [read from hyprctl]. So their game on the 3D display is probably SDR now, as in our lab, where the display has no HDR.
 The swapchain is R10G10B10A2 either way (r1 of launch E), so the format doesn't tell; `quiver lab hdr` does, and `perf start` prints it. `perf prep hdr` repeats the run with an HDR10 display: a second launch, worth it only if they turn HDR on there.
 HDR pictures through our composition haven't been looked at in an HDR display.
 
@@ -750,10 +750,10 @@ Carried over from Aberrant's runs (`mods/resonant/LAB.md`), in `lab/slot up`, `s
 - The video wallpaper paused through its socket. `lab/wallpaper.py` (Aberrant's) gives it back at `stop`, from the guard, or from its keeper 4 minutes after the time limit.
 - Into the world with Continue, a look before each key. The pause menu's Load only for the places Continue can't reach, each once.
 
-**Rules for runs on rayblaster since 2026-12-30, 15:25** (from the user), built into `lab/slot`:
+**Rules for runs on rayblaster** (from the user; since r7), built into `lab/slot`:
 - A start needs an unused desktop: `quiver playing` names nothing and no stream, and every screen is asleep (`hyprctl monitors -j`, `dpmsStatus` false on all). No answer counts as in use. `clear`, `up`, `run0`, `perf` and `long` ask before each start.
 - The guard asks the same through the run and takes the instance down when a game, a stream or a screen comes on. Three missing answers in a row are a warning.
-- The video wallpaper may be paused while the user is out, and is given back as it was found. `slot wallpaper` only reads whether it plays, and `perf` keeps that next to its numbers.
+- The video wallpaper may be paused while the desktop isn't in use, and is given back as it was found. `slot wallpaper` only reads whether it plays, and `perf` keeps that next to its numbers.
 - The user's own game and Proton settings are never changed.
 
 Order:

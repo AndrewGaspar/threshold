@@ -177,7 +177,7 @@ def plays():
 
 
 def desk():
-    """Who uses the desktop: "" if nobody does, None if that can't be told. The person's rule of 2026-12-30: our games only while the screens are asleep and nothing streams."""
+    """Who uses the desktop: "" if nobody does, None if that can't be told. The person's rule: our games only while the screens are asleep and nothing streams."""
     run = f"/run/user/{os.getuid()}"
     try:
         sig = max(glob.glob(run + "/hypr/*/"), key=os.path.getmtime).rstrip("/").rsplit("/", 1)[1]

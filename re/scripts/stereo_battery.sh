@@ -22,7 +22,7 @@ cap() {
     quiver lab wait "$inst" frame --timeout 2 >/dev/null 2>&1
   done
   local run=$(echo "$f" | sed -E 's/.*runs\\\\(r[0-9]+)\\\\.*/\1/') name=$(echo "$f" | sed -E 's/.*\\\\//')
-  cp "/home/ajg/Games/quiver-lab/instances/$inst/lab/runs/$run/$name" "$out/$1.bmp" && echo "$out/$1.bmp"
+  cp "$HOME/Games/quiver-lab/instances/$inst/lab/runs/$run/$name" "$out/$1.bmp" && echo "$out/$1.bmp"
 }
 set_ mode=left separation=32.5 convergence=0 per_eye=1 dlss_per_eye=1; cap monoL
 set_ mode=right; cap monoR

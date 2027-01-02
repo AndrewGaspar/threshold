@@ -292,7 +292,7 @@ Speed comes later, with `$P perf`, under the GPU lock.
 ## What rays cost one eye (2026-12-29, run r15)
 
 `lab/rays.py`, 3D off, results in [raytracing.md](raytracing.md) section 6. One launch, every setting changed live and accepted, no card fault. The guard
-ended it at 16:56:53, when the person started a game: the instance was down 5 s after that start. Missing: the third
+ended it when another game came up: the instance was down 5 s after that start. Missing: the third
 round of 4x (Performance and Quality), and the whole third group (reflections only, all ray tracing without path tracing, path tracing 1 and 2, no ray tracing at Quality). `quiver lab
 bench` writes no `bench.json` when it is cut short; the frame counts are in `aberrant.log` ("rendered", "presented").
 
@@ -335,7 +335,7 @@ saves) counts as **not covered**, whatever the table says.
 | Where | What | Can the profile preset it? |
 |---|---|---|
 | mod options | `stereo.ray_tracing` on, `stereo.half_width` on | yes. `stereo.mode` stays as they have it |
-| game, display settings | resolution 3840x2160 (theirs is 5120x1440 now, another display), DLSS Performance (theirs is Quality), **frame generation off (theirs is on)** | yes: the profile has its own copy of the game's settings folder, `renderer.ini` there (`m_iOutputResolution*`, `m_iRenderResolution*`, `m_eDLSSFGMode` 0). Untested by the lab in a real profile; the same four values are what the lab writes |
+| game, display settings | resolution 3840x2160, DLSS Performance, **frame generation off** (the profile has other values for all three) | yes: the profile has its own copy of the game's settings folder, `renderer.ini` there (`m_iOutputResolution*`, `m_iRenderResolution*`, `m_eDLSSFGMode` 0). Untested by the lab in a real profile; the same four values are what the lab writes |
 | the same | path tracing 3, Ray Reconstruction, HDR | already so |
 | Quiver | *Play on*: the 3D display | theirs |
 
@@ -654,10 +654,10 @@ Only in 3D: from the second render. The haze may move: compare its place and the
 **The title.** Right: 0 between the halves by `offsets.py` for the title and for every run of a line; in the log no `part` or `marker` on those pages, with `ui: place` lines within 0.05 of the title, else the page showed nothing. No switch brings 0.4.1's rule back; the user's own picture and dump are the "before".
 F and the dots at the rock's or the figure's depth, not 0, before and after the menu.
 
-**The fight.** Three things to see: 3D holds in a real fight; a cutscene on the way is whole in both halves, no seam, nothing uncomfortably near; the boss's bar, which is part of the HUD at the top of the screen (the user, 30 December), is whole and at the same place
+**The fight.** Three things to see: 3D holds in a real fight; a cutscene on the way is whole in both halves, no seam, nothing uncomfortably near; the boss's bar, which is part of the HUD at the top of the screen (the user), is whole and at the same place
 in both halves, offset 0 by `offsets.py`. It says nothing about bars over ordinary enemies unless some turn up.
 
-**Bars over ordinary enemies:** the user sees them right with 0.4.1 ("they read well now"), so no save is needed for that. 0.4.2's rule must keep them: if any turn up in the fight, `lab/night page` while one is in sight, each piece `marker` or `part`. The saves tried before (30 December) end in climbs and drops, with the only enemies flying beyond reach. What a save should be from: standing on firm
+**Bars over ordinary enemies:** the user sees them right with 0.4.1 ("they read well now"), so no save is needed for that. 0.4.2's rule must keep them: if any turn up in the fight, `lab/night page` while one is in sight, each piece `marker` or `part`. The saves tried before end in climbs and drops, with the only enemies flying beyond reach. What a save should be from: standing on firm
 ground in the open or in a large room, two or more enemies on foot in sight or a few steps ahead that haven't noticed yet, no jump or climb in between, a pillar or car to stand behind, health full, no cutscene or conversation about to begin; saved by hand if the game lets one,
 else by leaving to the title right after the "saving" sign there.
 
@@ -672,7 +672,7 @@ starts and runs as before; its cost isn't measured. r30 is the game without the 
 | F and the white dots on the rock | own depths, -10.1 to -27.4 of 3840, before and after the menu within 0.3 | [M] |
 | **bars over ordinary enemies** | **wrong with this build.** A bar at 45 m on the screen in five pictures of six; in the dumps (620 paints) 483 of 686 bars without a depth. Not fit to install. Cause and the new rule: feasibility.md, section 17. Left open by the new rule: bars beyond about 20 m while the game says it isn't playing (scenes, conversations) stay on the screen | [M] |
 | the Hiss' flames | moving the pattern gains nothing; the per-eye copies of the fluid part by themselves. Numbers and what follows: feasibility.md, section 20 | [M] |
-| the light at the hallway | the grey veil and the bright, outlined figure are in the game without the mod. **Open:** round patches with rainbow edges on the walls, in both pictures with the mod and faintly in the user's with 3D off, in neither of the two without it; The user's picture of 29 December (0.3.0) from where the save starts has streaks of the same kind, in a ring around the middle of the picture and across the figure's jacket: so on the screen, like reflections of the two bright windows in a lens [guess]. Today's pictures from that very spot have none, with the mod (one) or without (two): they come and go. To decide: 30 s of pictures from the same spot, without and with | [M], by eye |
+| the light at the hallway | the grey veil and the bright, outlined figure are in the game without the mod. **Open:** round patches with rainbow edges on the walls, in both pictures with the mod and faintly in the user's with 3D off, in neither of the two without it; The user's earlier picture (0.3.0) from where the save starts has streaks of the same kind, in a ring around the middle of the picture and across the figure's jacket: so on the screen, like reflections of the two bright windows in a lens [guess]. Today's pictures from that very spot have none, with the mod (one) or without (two): they come and go. To decide: 30 s of pictures from the same spot, without and with | [M], by eye |
 | the way into the boss fight, and the fight | 40 pictures over scene and fight, the character standing still until dead: whole in both halves, no seam, also with debris close by; the boss's bar on the screen (offsets below 0.4 of 3840) | [M], 30 looked at, small |
 | dodging and hitting | nothing: the character was dead before `fight` began | |
 
@@ -684,7 +684,7 @@ into the death menu with nobody looking; as far as the pictures show it only mov
 Package `package-0.4.2` from 7dc9568, dxgi.dll 3dd04feda316, on both machines; full stand-in suite on that DLL passed (804), scripts rehearsed with `NIGHT=1`.
 
 One start of the frozen package, `lab/night start evening`: 3840x2160 HDR, path tracing with Ray Reconstruction, full width, the game's own frame generation (dynamic) on from the start, the save in the open world. At most 60 pairs a second, `VKD3D_CONFIG=fault`.
-Nothing is timed. New limits (the user, 30 December): only while the desktop isn't in use, that is nothing playing, no stream, screens asleep. `rays3d clear` refuses a start otherwise, and the guard ends the run when a screen wakes or a stream starts (seen twice running, about 4 s apart).
+Nothing is timed. New limits (from the user): only while the desktop isn't in use, that is nothing playing, no stream, screens asleep. `rays3d clear` refuses a start otherwise, and the guard ends the run when a screen wakes or a stream starts (seen twice running, about 4 s apart).
 
 | Step | What | Right |
 |---|---|---|
@@ -787,7 +787,7 @@ Then, for the person's other reports:
 ## The infinite hallway: the plan (run in launch b), results below)
 
 `stereo.feedback`, feasibility.md section 18: branch `wip/aberrant-hallway`, right on the stand-in (case `hallway`), never run in the game.
-In a lab instance only, with a copy of the private save `user-1229-hallway`; no pictures into the repo.
+In a lab instance only, with a copy of a private save in front of the hallway (`lab/fg-pt`'s `SAVE`); no pictures into the repo.
 
 One launch, 3840x2160 with HDR, half width off, path tracing as the person has it, stage e. Stand still, looking along the hallway; `quiver lab shot <instance> --hdr`
 for the raw halves. In each picture take the offset (left eye's x less the right eye's, in pixels of the whole width) of the same thing in the room and in copies 1, 2 and 3: the lamp, the
@@ -895,7 +895,7 @@ In the scene the pair count stood still for about 0.75 s at one cut. Whether the
 ## Results of `new`, second try (2026-12-29, 09:26:55 to 09:30:49, half side-by-side, 1920x1080, build 0fbdd9c)
 
 **Depth is back** (`effects_once = 0`): 88 % of the tiles in the bridge corridor are shifted, -6 to +9 px. Then the guard ended the run, because an
-ACMirage.exe was on the GPU. It wasn't the person: another agent's test. No Xid or `NVRM` line. The opening scene, aiming and the one-eye light weren't reached.
+ACMirage.exe was on the GPU. It was another agent's test. No Xid or `NVRM` line. The opening scene, aiming and the one-eye light weren't reached.
 
 Near depth against the picture, facing a wall: from the shift between the halves (65 mm between the eyes, convergence 4 m) the character is at
 2.8 to 2.9 m, at 32.5 and at 100 alike; the mod read 3.16 to 3.36 m. It gives the distance that 5 % of the picture is nearer than, so somewhat more is expected.
@@ -1233,7 +1233,7 @@ mods/resonant/lab/fg-pt down
 | on 2, switch, twod and a minute in dynamic mode | 3x; the size changes while pictures are generated; 3D off and on | six times without a fault; memory doesn't grow from round to round |
 | menu, last and by itself | the pause menu | as for `lab/fg` |
 
-**The place** is the person's save of 2026-12-29 23:14 (`user-1229-hallway`): the camera looks straight into the infinite hallway, the lit room for the turns is 250 mouse px to the left. It suited `lab/fg`'s checks on 2026-12-30.
+**The place** is a private save in front of the hallway (the default `SAVE` of `lab/fg-pt`): the camera looks straight into the infinite hallway, the lit room for the turns is 250 mouse px to the left. It suited `lab/fg`'s checks on 2026-12-30.
 `launch` puts a copy into the instance as `night start` does and compares the sums. For the hallway the mod reads its nine rows between 368 and 376 thousandths of the height (`[debug] rows`, lab only), through the lights beside the openings.
 Tried on a screenshot of 0.3.1 with `feedback=2` (2026-12-30, 3840x2160): `hall_fg.py` finds copy 1's lights at -41.5 and -41.6 px of the whole width, copy 2's at -40.2 and -42.9, copy 3's right one at -46.0; the left one is behind
 the character there. With `feedback` 0 and 1 the copies weren't found at those places in screenshots, so only `feedback=2` is measured. In a recording it tells the rendered pictures from the generated ones by their sharpness.

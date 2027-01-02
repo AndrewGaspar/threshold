@@ -15,6 +15,8 @@ The repository also holds 3D mods for two newer Northlight games, each with its 
 | `mods/resonant/` | Aberrant | CONTROL Resonant, `steam:3669870`, `CONTROLResonant.exe` | its `README.md`, `feasibility.md`, `raytracing.md`, `LAB.md` |
 | `mods/alan-wake-2/` | Overlap | Alan Wake II, `epic:dc9d2e595d0e4650b35d659f90d41059` | its `README.md`, `raytracing.md`, `LAB.md`, `STEP3.md`; `games/alan-wake-2/feasibility.md` |
 
+Not built: `docs/multi-game.md` (the plan for several games in one repository, 2026-12-28, before `mods/` existed) and `games/quantum-break/` (feasibility of a Quantum Break mod).
+
 Both games are one executable without the engine DLLs' exports: their addresses are RVAs in the exe, checked against the
 known build and by signature. What follows is about Control unless it says otherwise.
 
@@ -87,8 +89,8 @@ Rehearsals with stand-ins find processes by name: run them in a PID namespace (`
 `mods/resonant/lab/guard-test` is no rehearsal: it runs containers on rayblaster.
 
 **In-game lab work runs on rayblaster** (the user's desktop: RTX 5090 32 GB, 32 threads). It has
-the GOG copy installed through Quiver for the lab; its Steam copy (steam:870780, the user's real
-play, 65 h) is Steamworks; the lab refused it. (Resonant's Steam copy does run in the lab, with the user's licence: `mods/resonant/LAB.md`, Set up.) The Steam and GOG builds share
+the GOG copy installed through Quiver for the lab; its Steam copy (steam:870780, the one
+the user plays) is Steamworks; the lab refused it. (Resonant's Steam copy does run in the lab, with the user's licence: `mods/resonant/LAB.md`, Set up.) The Steam and GOG builds share
 byte-identical engine DLLs, and the Steam `Control_DX12.exe` equals GOG's pre-patch `.bak` (only
 store URLs differ), so every RVA/signature applies to both. rayblaster has no mingw: build here and
 drive it with **`quiver --machine rayblaster lab …`** (quiver r710+): `--mod build/mod` /

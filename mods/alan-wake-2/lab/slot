@@ -110,7 +110,7 @@ keep_kernel() {
   say "kernel lines since $(head -1 "$f" | cut -d' ' -f1): $(grep -cE 'NVRM|Xid' "$f" || true) of NVRM or Xid; kept: $f"
 }
 # The person's video wallpaper: lab/wallpaper.py (Aberrant's) pauses it through mpv's socket there and gives it back there. `restore` any number of times.
-# Allowed by the person on 2026-12-30 while they're out. `clear` lets nothing start while they're there.
+# Allowed by the person while the desktop isn't in use; `clear` lets nothing start while it is.
 WP=.cache/threshold/wallpaper FAULT=.cache/threshold/CARD-FAULT
 wallpaper() {
   [[ $1 != hold ]] || { R "$WP" <<<'mkdir -p "$1"'; put mods/alan-wake-2/lab/wallpaper.py "$WP/wallpaper.py"; }
@@ -291,7 +291,7 @@ S
   [[ -z ${2:-} || $got == "$2" ]] || exit 1 ;;
 freeze)
   X tail -130 "$([[ $HOST == local ]] && echo "$OUT" || echo "$GD/out")/freeze.log"; P=$(Q show $I | sed -n 's/^prefix = "\(.*\)"/\1/p' | head -1)
-  b=/home/ajg/.local/share/Steam/compatibilitytools.d/$(proton)/files/bin
+  b=$HOME/.local/share/Steam/compatibilitytools.d/$(proton)/files/bin
   put mods/alan-wake-2/lab/stacks Games/quiver-lab/instances/$I/lab/stacks
   timeout 90 quiver "${M[@]}" lab exec $I -- env WINEPREFIX="$P" bash /lab/stacks AlanWake2.exe "$b/wine" /lab >"$OUT/winedbg.log" 2>&1 || true
   say "stacks: $(wc -l <"$OUT/winedbg.log") lines in $OUT/winedbg.log"; head -5 "$OUT/winedbg.log" ;;

@@ -23,7 +23,7 @@ Runs of `overlap`, GE-Proton11-19-hypxr-r2, clusters off, `VKD3D_CONFIG=fault`, 
 
 - Pictures looked at: both eyes whole, lit alike. Still check at 4K: "every picture ok" at full and half width.
 - **The turning check has not passed with path tracing** (3 of 3 BAD: r26, r27 at both widths). One recording examined (r27, half width): the distance between the eyes drifts from about 40 to 15 px while the close figures cross the strip, then both halves move alike. So probably the place [inference]. Repeat it facing away from them.
-- `overlap-long` r11 (GE-Proton11-12-hypxr-aw2, the 16 processors, 4K HDR, frame generation 2x wanted): only 2D came up, with path tracing, RR and the game's frame generation on. The person started a game, the guard stopped ours. **Everything together in 3D is untested.**
+- `overlap-long` r11 (GE-Proton11-12-hypxr-aw2, the 16 processors, 4K HDR, frame generation 2x wanted): only 2D came up, with path tracing, RR and the game's frame generation on. The guard stopped it early because another game came up. **Everything together in 3D is untested.**
 - Not measured: speed. The runs above had fault checking on and a 60 cap.
 - Values the game takes (0x22368e0) [static]: reflections and indirect 0 to 2, transparency 0 to 3. Reflections 3 traced nothing (r23), 2 did (r24).
 

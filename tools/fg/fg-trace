@@ -11,7 +11,7 @@ set -euo pipefail
 inst=$1 label=$2 dx=${3:-2} period=${4:-2} presents=${5:-480} shots=${6:-240}
 here=$(cd "$(dirname "$0")/../.." && pwd)
 export QUIVER_SOURCE=${QUIVER_SOURCE:-agent:threshold-fg}
-lab=/home/ajg/Games/quiver-lab/instances/$inst/lab/runs
+lab=$HOME/Games/quiver-lab/instances/$inst/lab/runs
 run=$(ls -1t "$lab" | head -1)
 rd=$lab/$run
 L=$rd/threshold.log

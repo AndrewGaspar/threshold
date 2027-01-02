@@ -83,7 +83,7 @@ quiver lab call control nav info                   # hook state, update count, j
 
 ## Locations
 
-`/home/ajg/Games/quiver-lab/fixtures/gog-2049187585/locations.txt`. Every row carries `via=` and
+`~/Games/quiver-lab/fixtures/gog-2049187585/locations.txt`. Every row carries `via=` and
 `episode=`, so it works from anywhere: `quiver lab teleport control <name> --timeout 300`.
 **All 26 rows were run with `quiver lab teleport` in rb-r4** (from `game-start` after
 `tools/lab/continue`, in an order that changes episode 12 times and returns to the hub from every

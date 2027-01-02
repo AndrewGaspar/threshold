@@ -35,8 +35,8 @@ int main() {
     expect(false, o[0] + 2, o[1], o[0], o[1], 2, "just over");
   }
   // Seen in the wild.
-  expect(false, 4247, 2389, 1920, 1080, 2, "laptop 2026-11-23, 2.2x");
-  expect(false, 15360, 4320, 5120, 1440, 2, "rayblaster 2026-12-28, 3x");
+  expect(false, 4247, 2389, 1920, 1080, 2, "laptop, 2.2x");
+  expect(false, 15360, 4320, 5120, 1440, 2, "rayblaster, 3x");
   // Left over from another display.
   expect(false, 5120, 1440, 3840, 2160, 2, "ultrawide -> 16:9: wider, less tall");
   expect(false, 3840, 2160, 5120, 1440, 2, "16:9 -> ultrawide: taller, less wide");

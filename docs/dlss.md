@@ -64,7 +64,7 @@ covers NGX's full-path load of `/usr/lib/nvidia/wine/nvngx_dlssd.dll`, and NGX t
 "Selected feature module (best choice) is disqualified. Feature is not available". The game takes the
 same SR fallback, and the vanilla game with `m_eDLSSQuality: 2` stays up in-world (live, run r15,
 `--no-mod`). Quiver ships it as the built-in fix `control-no-ray-reconstruction` (quiver
-0.1.0.r696, `[launch] dll = { nvngx_dlssd = "d" }`), installed for the user's Control on 2026-11-22.
+0.1.0.r696, `[launch] dll = { nvngx_dlssd = "d" }`), installed for the user's Control.
 That fix alone
 leaves the ray-tracing filters off (above); with Threshold they are on.
 
@@ -73,10 +73,10 @@ leaves the ray-tracing filters off (above); with Threshold they are on.
 The game has twice written an `m_iRenderResolution` in `renderer.ini` larger than its
 `m_iOutputResolution`. Both cases were seen in the user's profile copies of the file; the trigger is
 not known.
-- **Laptop, 2026-11-23:** 4247x2389 at 1920x1080 (2.21x), written during the first launch on
+- **Laptop:** 4247x2389 at 1920x1080 (2.21x), written during the first launch on
   GE-Proton11-12-hypxr with full side-by-side. DLSS ran "DLAA" at 4247x2389 and VRAM filled
   (7.7/8.1 GB). The game showed a black world under the HUD and presents took over 5 s.
-- **rayblaster, 2026-12-28:** 15360x4320 at 5120x1440 (3x), written by a short start at 21:22.
+- **rayblaster:** 15360x4320 at 5120x1440 (3x), written by a short start.
   On the next start both `CreateFeature(SuperSampling)` calls returned 0xbad00005, so DLSS was refused
   and frame generation got no input. The game rendered 66 MP and was killed for lack of memory 37 s in
   (kernel: anon-rss 21.8 GB plus 3.4 GB swap; VRAM peak 11.6 GB per Quiver).

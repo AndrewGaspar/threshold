@@ -371,9 +371,9 @@ LoadTask / SetTaskComplete (strings `DevCommandServerRPCBase::*Params`).
 ## 7. Save games (fixtures)
 
 - Location (listing): `C:\users\steamuser\Documents\My Games\Control\Saves\` in the prefix
-  (`/home/ajg/Games/ubi-prefixes/control/drive_c/users/steamuser/Documents/My Games/Control/Saves/`). It currently holds only
-  `preferences_data` (764 bytes, written 14:36; contains `default`, `en`, a GUID and key bindings). **No save slots exist yet**,
-  so the user has not reached a checkpoint. The path comes from `r::PlatformSpecific::getMyDocumentsPath` (rl export) plus
+  (`<prefix>/drive_c/users/steamuser/Documents/My Games/Control/Saves/`). In the prefix looked at it held only
+  `preferences_data` (764 bytes; contains `default`, `en`, a GUID and key bindings), **no save slots**: those come with the
+  first checkpoint. The path comes from `r::PlatformSpecific::getMyDocumentsPath` (rl export) plus
   platform storage. The literal folder string is not in any binary (built at runtime).
 - Storage model (platform_rmdwin10_f exports + exe statics): `platform::storage` **containers** named `savegame-slot-%02d`
   (string; exe+0x1f4850 … exe+0x1f7390), each holding **chunks**:

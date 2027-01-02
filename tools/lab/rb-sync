@@ -9,6 +9,6 @@ ssh -o BatchMode=yes "$host" "mkdir -p threshold-lab/build/mod threshold-lab/re/
 rsync -a --delete "$root/build/mod/" "$host:threshold-lab/build/mod/"
 rsync -a --delete "$root/tools/" "$host:threshold-lab/tools/"
 rsync -a --delete "$root/re/scripts/" "$host:threshold-lab/re/scripts/"
-fx=/home/ajg/Games/quiver-lab/fixtures/gog-2049187585
+fx=$HOME/Games/quiver-lab/fixtures/gog-2049187585
 [[ -d $fx ]] && rsync -a "$fx/" "$host:Games/quiver-lab/fixtures/gog-2049187585/"
 echo "synced to $host:threshold-lab"

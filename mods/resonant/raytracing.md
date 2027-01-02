@@ -113,7 +113,7 @@ camera still, `lab/rays.py`, GPU lock, three rounds of 8 s; memory is the whole 
 At full output that is 5.8 ms plus 3.7 ms per million rendered pixels.
 
 **Frame generation, one eye, full output [M]** (the same launch, from the frame counts in the mod's log over about 12 s each; three rounds of 2x, two of the others,
-because the person started a game and the run gave way):
+because the card was needed and the run gave way):
 
 | | Rendered | Presented | More per rendered frame | GB |
 |---|---|---|---|---|
@@ -247,26 +247,26 @@ The hang came in the second start of the evening that got that far, half a minut
 **What else used the card**: the video wallpaper (mpvpaper, 710 MiB), SREyeTracker (498 MiB), hypxr-srweave, Hyprland, quickshell, Chrome, quiver-app, Steam. All of them were there in slot 1 too, and mpvpaper is the same process since 2026-12-28.
 **Not known: whether mpvpaper was drawing** in slot 1, or at the hang. It has used 9 % of a processor core on average since its start, and next to nothing (0.08 s in about 90 s) from 01:02 to 01:04, so it plays at some times and not at others. Nothing logs when.
 
-**Against the earlier cases** (all rayblaster, 2026-12-20, local time, CONTROLResonant, Xid 109 CTX SWITCH TIMEOUT, driver 620.85.02, the user's own desktop sessions, not gamescope; taken from the session records of the my-proton-ge project,
+**Against the earlier cases** (all rayblaster, CONTROLResonant, Xid 109 CTX SWITCH TIMEOUT, driver 620.85.02, desktop sessions, not gamescope; taken from the session records of the my-proton-ge project,
 not from a kernel log we have seen; no mod is mentioned, but that wasn't noted for each)
 
-| time | channel | Info |
+| case | channel | Info |
 |---|---|---|
-| 12:26:28 | 0x38 | 0x21c01c |
-| 12:30:29 | 0x38 | 0x1dc025 |
-| 14:25:14 | 0x19 | 0x8c01a |
-| 14:32:31 | 0x21 | 0xd8028 (at 14:33:36 an Xid 31, MMU fault, from the same process) |
-| 14:42:44 | 0x1c | 0x8c01e |
-| 15:07:12 | 0x1c | 0x8c022 |
-| 15:13:00 | 0x1c | 0x8c022 |
-| 15:19:59 | 0x1c | 0x8c020 |
-| 15:39:34 | 0x1c | 0x2ac020 |
-| 21:25:20 | 0x37 | 0x2c038 |
+| 1 | 0x38 | 0x21c01c |
+| 2 | 0x38 | 0x1dc025 |
+| 3 | 0x19 | 0x8c01a |
+| 4 | 0x21 | 0xd8028 (65 s later an Xid 31, MMU fault, from the same process) |
+| 5 | 0x1c | 0x8c01e |
+| 6 | 0x1c | 0x8c022 |
+| 7 | 0x1c | 0x8c022 |
+| 8 | 0x1c | 0x8c020 |
+| 9 | 0x1c | 0x2ac020 |
+| 10 | 0x37 | 0x2c038 |
 
 None is equal to ours (0x3c, 0x5c043), but they also differ among themselves, so the values neither link ours to them nor separate it from them.
 Many of them came within about a second of opening a menu or a dialogue choice with path tracing on; ours came within about half a second of a menu key, with path tracing on.
 That project's leading suspect is the mpvpaper wallpaper (with it paused, the same settings ran about 2 hours without an Xid); not proven. It never got the hang in the lab: 26 menu cycles in gamescope, 30 under headless Hyprland.
 Control's hangs with two scene builds per update were Xid 13 and 109 too [C].
 
-**For contrast, without an Xid**: 137 minutes of the user's own play with 0.3.0, half width on at first and then off (how long isn't noted here); 20 minutes of slot 1 with 0.3.1, in which half width was switched on and off six times, in the world and in the pause menu;
+**For contrast, without an Xid**: a play session of over two hours with 0.3.0, half width on at first and then off (how long isn't noted here); 20 minutes of slot 1 with 0.3.1, in which half width was switched on and off six times, in the world and in the pause menu;
 the runs in LAB.md, among them the long one at half width (df30ae5).

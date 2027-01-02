@@ -235,7 +235,7 @@ at `target / multiplier` (the limiter, exact at fixed caps), so presents stay at
 logged as `fg: count auto 2x -> 3x (work, real fps, DLSS-G done, target, cap)`.
 
 Live on rayblaster (`control-fg`, gamescope 1920x1080@165, DLSS Quality, RT off), **under lab limits**
-(the user was playing: GPU ≤ 20 %, 6 cores), so these show behaviour, not timing:
+(the card was shared: GPU ≤ 20 %, 6 cores), so these show behaviour, not timing:
 
 - `fg: display refresh 165 Hz` detected; `count = auto` started at 2x with cap 82.5 → 165 presents/s
   (r2). When the throttled GPU let the game fall to ~53 fps it stepped to 3x (cap 55), and back to

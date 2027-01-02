@@ -26,7 +26,7 @@ cap() {
   done
   local run=$(echo "$f" | sed -E 's/.*runs\\\\(r[0-9]+)\\\\.*/\1/') name=$(echo "$f" | sed -E 's/.*\\\\//')
   if [ -n "${RB:-}" ]; then scp -q "$RB:Games/quiver-lab/instances/$inst/lab/runs/$run/$name" "$out/$1.${name##*.}"
-  else cp "/home/ajg/Games/quiver-lab/instances/$inst/lab/runs/$run/$name" "$out/$1.${name##*.}"; fi && echo "$out/$1.${name##*.}"
+  else cp "$HOME/Games/quiver-lab/instances/$inst/lab/runs/$run/$name" "$out/$1.${name##*.}"; fi && echo "$out/$1.${name##*.}"
 }
 set_ $base mode=left; cap monoL
 set_ $base mode=right; cap monoR

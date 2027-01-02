@@ -391,7 +391,7 @@ Frame pacing is the vsync interval plus the "DX12:Wait for present" fence spin (
 | `dispatchPreRenderingBeginCalls()`: if +0x149, `pushRenderSettings()` | coregame 0xad7a0 | export, static; game thread per frame (re/stereo.md call tree) |
 | `pushRenderSettings()`: clears +0x149, `RendererInterfaceWrapper` vtable +0x28 (window size) and **+0x20 (the settings, +0x84)**, `ui::System::resize`, writes `coreshared::g_vRenderResolution` = render (+0xfc), or the output size under conditions on settings +0x60/+0x68 (names not resolved) and DLSS | coregame 0xad7f0 | export, static |
 
-The user confirmed live (rayblaster, 2026-12-28) that the menu's Render Resolution change applies without a
+The user confirmed live (rayblaster) that the menu's Render Resolution change applies without a
 restart (base frame rate doubled at 1920x1080), so the renderer side handles a new render size.
 
 | More | Where | How established |

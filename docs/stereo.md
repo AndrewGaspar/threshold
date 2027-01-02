@@ -339,7 +339,7 @@ scRGB; the side-by-side texture follows the colour target's format (engine forma
 
 ### The UI layer: world markers and the pause background (`ui.cpp`)
 
-The user's report on a HypXRland XReal display (2026-11-23): world markers (collectible hints,
+The user's report on a HypXRland XReal display: world markers (collectible hints,
 objective markers) sat at the screen plane with the rest of the HUD, and the pause menu's frozen
 background was the same flat image in both eyes. Both are fixed on `wip/stereo-ui-depth`; the
 approach follows Pharos (`~/code/ac-dlss/docs/STEREO.md`, "Predator Bow and tracked markers"): the
@@ -406,7 +406,7 @@ Transform's scale, at its translation), within 64 px (x) / 80 px (y) of an ancho
 layer (128x128, with the level shield and the bar) is centred ~25 px right of and ~35 px above its
 point, an interaction icon ~30 px right of and ~45 px below its anchor.
 
-Measured (rayblaster `control-ui`, `unknown-caller` save, Research Sector lobby, Hiss soldiers, `full`,
+Measured (rayblaster `control-ui`, a private save in the Research Sector lobby, Hiss soldiers, `full`,
 32.5 mm, 4 m; `stereo ui shot TAG`: a HUD dump and the two frames around it, so the disparity of the
 captured bar is compared with the shift chosen in the same frame; the bar's orange pixels' centroid
 per half):
@@ -530,7 +530,7 @@ Measured (r12, lobby, the same capture conditions; `stereo_disparity.py` per hal
 
 The menu is identical in both halves; the background keeps the world's disparity field.
 
-**The laptop freeze (2026-11-23, main 5324374, v5).** The user's game froze for good right after
+**The laptop freeze (main 5324374, v5).** In a play session the game froze for good right after
 `stereo ui: pause background captured per eye (1920x1080 format 20)`, the run's first capture, on
 picking up a memo (`output = hsbs`, FG off, DLSS Balanced, RTX 5070 Laptop 8 GB): no present after it,
 GPU idle, one `vkd3d_queue` thread waiting on a timeline value nobody signals (a wait-before-signal on
@@ -1192,8 +1192,8 @@ switches, live: `[stereo] gfxgraph_replay` (0 = main's behaviour for +0x38 / +0x
 `gfxgraph_declare` (0 off, 1 all, 2 all but swaps and compute dispatches; 2 was not tested). Counters:
 `stereo status` `gfx` (per phase calls / commands, `replays`, `decl_replays`, command kinds).
 
-**Verified (rayblaster `control-polaris`, the user's renderer.ini: DLSS, all RT; the user's own saves
-as fixtures `unknown-caller` and `after-hotline`; separation 0 makes the two eyes' images identical,
+**Verified (rayblaster `control-polaris`, the user's renderer.ini: DLSS, all RT; two private saves
+as fixtures; separation 0 makes the two eyes' images identical,
 so |L-R| shows what one eye lacks; `re/scripts/stereo_lr.py`):**
 
 | effect | main's behaviour (replays off) | fix | how |
@@ -1216,7 +1216,7 @@ measured). Polaris and the video overlays are covered by the same mechanism but 
 
 ### The v8 crash (fixed): a particle command's draw bucket replayed with the left render's entries
 
-The user's game (v8, main 8c82317, sbs) faulted after ~8 min: `0xc0000005` at renderer+0x112ef3,
+A play session (v8, main 8c82317, sbs) ended in a fault after ~8 min: `0xc0000005` at renderer+0x112ef3,
 reading address -1, stack (innermost first) renderer+0x112e50 <- `GfxGraphDrawParticleSystemsCommand::execute`
 (0x4e560) <- `GfxGraphRenderToTextureCommand::execute` (0x4c980) <- the graph executor (0xa07e0,
 0xa09a0, 0xa03c0) <- the world graph build (0x1237da, right after its GfxGraph declare call).
@@ -1416,8 +1416,8 @@ Three queues take part:
 **Tried.** Skipping the right eye's acceleration-structure job (the scene is the same for both eyes)
 hung at once, after 2 pairs: `raytrace()` waits on state that the build advances. Removed.
 
-**2026-11-23, rayblaster r8 (HDR, async build held off, `hdr_hud_wide = 1`, throttled: the user was
-playing).** Still hung on the first teleport (37 `signaller_worker` timeouts). The trace has no async
+**2026-11-23, rayblaster r8 (HDR, async build held off, `hdr_hud_wide = 1`, lab
+throttled).** Still hung on the first teleport (37 `signaller_worker` timeouts). The trace has no async
 compute any more. Graphics and d3d's async raytrace queue (`rtd:Enable async upload`, below) are both
 stuck at 17040 (fences 1a23340 / 1a22b20). The raytrace queue is past its wait for graphics' 17040,
 and its executed list never signals 17041. Once again a queue that traces rays against the
@@ -1445,7 +1445,7 @@ cleanup between the eyes (Scene update runs `executeDeferredThreadCleanup` per r
 +0x124258; the RT job's `finishThread` cleanup at +0xa8c55), while the other eye's commands still
 reference it.
 
-**Bisect (rayblaster, HDR, first teleport to mail-room; the user was playing, lab throttled):**
+**Bisect (rayblaster, HDR, first teleport to mail-room; lab throttled):**
 
 | run | setting | result |
 |---|---|---|
@@ -1515,7 +1515,7 @@ session state) is not needed if this works.
   0.2338 vs 0.2333 linear, |L−R| 0.002; stable for 18692 pairs. So r25's hang on the laptop was the
   wedged driver, not this. It stays off by default until the hang fix is confirmed with it on.
 - **Next.**
-  1. `quiver lab up control-stereo`, then `re/scripts/stereo_rb_teleports.sh /home/ajg/threshold-lab/mod-hdr hdr`
+  1. `quiver lab up control-stereo`, then `re/scripts/stereo_rb_teleports.sh ~/threshold-lab/mod-hdr hdr`
      (6 teleports in HDR with the fix; expect a pairs count per location and `signaller 0`).
   2. Control: the same with `rt_async_build = 1` added to a copy of mod-hdr (expect the r3/r4 hang).
   3. SDR: `… mod-sbs` without `hdr`.
