@@ -17,7 +17,7 @@ The repository also holds 3D mods for two newer Northlight games, each with its 
 
 Not built: `docs/multi-game.md` (the plan for several games in one repository, 2026-12-28, before `mods/` existed) and `games/quantum-break/` (feasibility of a Quantum Break mod).
 
-Both games are one executable without the engine DLLs' exports: their addresses are RVAs in the exe, checked against the
+Resonant and Alan Wake II are each one executable without the engine DLLs' exports: their addresses are RVAs in the exe, checked against the
 known build and by signature. What follows is about Control unless it says otherwise.
 
 ## Layout
