@@ -1,0 +1,40 @@
+#!/usr/bin/env -S python3 -I
+"""flicker TAPE.raw... [--halves] [--box x,y,w,h]: how much still pictures change from frame to frame.
+
+Reads what `slot tape` saved. Per tape (and per half with --halves, both eyes of a side-by-side picture), of 255:
+  step    mean change from one frame to the next (motion, noise and flicker)
+  back    the part of it that is undone in the frame after: flicker. Steady motion or fading light leaves it near 0
+  worst   the 99.9th percentile of `back` over the picture's 16x16 blocks
+Box in fractions of the picture (of each half with --halves). Compare tapes of one spot, camera still."""
+import argparse, sys
+import numpy as np
+
+def load(path):
+    w = open(path[:-4] + ".txt").read().split()  # ok N WxH pitch P format F
+    n, (x, y), pitch, fmt = int(w[1]), map(int, w[2].split("x")), int(w[4]), int(w[6])
+    raw = np.memmap(path, "<u4", "r", shape=(n, y, pitch // 4))[:, :, :x]
+    if fmt == 24: ch, scale = (0, 10, 20), 1023        # R10G10B10A2
+    elif fmt in (27, 28, 29, 87, 90, 91): ch, scale = (0, 8, 16), 255  # 8 bits a channel, either order
+    else: sys.exit(f"{path}: format {fmt} isn't known")
+    m = scale
+    return np.stack([sum(((f >> c) & m).astype(np.float32) for c in ch) * (255 / 3 / scale) for f in raw])
+
+def measure(a):
+    step = np.diff(a, axis=0)
+    p, q = step[:-1], step[1:]
+    back = np.where(p * q < 0, np.minimum(abs(p), abs(q)), 0)
+    t = back.mean(0); h, w = t.shape[0] // 16 * 16, t.shape[1] // 16 * 16
+    blocks = t[:h, :w].reshape(h // 16, 16, w // 16, 16).mean((1, 3))
+    return abs(step).mean(), back.mean(), np.percentile(blocks, 99.9)
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("tapes", nargs="+"); p.add_argument("--halves", action="store_true"); p.add_argument("--box", default="0,0,1,1")
+    o = p.parse_args(); bx, by, bw, bh = map(float, o.box.split(","))
+    print(f"{'tape':28}{'step':>8}{'back':>8}{'worst':>8}")
+    for f in o.tapes:
+        a = load(f); W = a.shape[2]
+        for name, part in (("left", a[:, :, :W // 2]), ("right", a[:, :, W // 2:])) if o.halves else (("", a),):
+            h, w = part.shape[1:]
+            s = measure(part[:, int(by * h):int((by + bh) * h), int(bx * w):int((bx + bw) * w)])
+            print(f"{f.split('/')[-1][:-4] + ' ' + name:28}" + "".join(f"{v:8.3f}" for v in s))

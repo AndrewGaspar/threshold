@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Which part of the mod does the freeze need? The fallback when fdwatch is inconclusive.
+
+  bisect next      the next test and why (from the results so far), or the conclusion
+  bisect start     fresh container, launch that test. Then walk the menus with `slot key` and
+                   look at each screenshot; stop at any legal prompt. Last: `bisect world`
+  bisect world     press Space, wait 90 s, judge, record, take the instance down
+  bisect selftest  the decision logic against simulated causes
+
+One frozen run counts. "Clean" needs two runs. A run that is neither (the game ended, never got to
+the world) is recorded as void and doesn't count. Every launch gets a fresh container: r1 and r2 did,
+r3 (the one that ran) didn't."""
+import datetime, os, re, subprocess, sys, time
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../.."))
+SLOT = ROOT + "/mods/alan-wake-2/lab/slot"
+OUT = os.environ.get("OUT", ROOT + "/build/slot")
+LOG, CUR = OUT + "/bisect.tsv", OUT + "/bisect.now"
+PARTS = ["dxgi", "watchdog", "sdk", "lab", "config"]   # the watchdog only starts from the Present hook
+
+def on(parts):
+    s = set(parts) | ({"dxgi"} if "watchdog" in parts else set())
+    return "diag:" + ",".join(p for p in PARTS if p in s)
+
+def decide(results):
+    """results: [(test, 'frozen'|'clean'|'void')]. Returns (test, why) or (None, conclusion)."""
+    class Need(Exception): pass
+    def frozen(t, why):
+        r = [v for n, v in results if n == t]
+        if "frozen" in r: return True
+        if r.count("clean") >= 2: return False
+        raise Need(t, f"{why} ({r.count('clean')} of 2 clean runs so far)")
+    try:
+        if frozen("diag:", "every part off: only forwarding, the log and the start-up code"):
+            if frozen("nomod", "no mod, in a fresh container this time"):
+                return None, "The game freezes without the mod: not ours. Run 3 was luck, or its reused container mattered."
+            if not frozen("bare", "a DLL that only forwards"):
+                return None, "What the mod does with every part off: log, MinHook start-up, init thread, ini read or the game module's start."
+            if not frozen("system", "DXVK's own dxgi.dll in the game folder"):
+                return None, "Our forwarding itself (bare freezes, DXVK's own DLL in the same place doesn't)."
+            if not frozen("empty", "a mod folder without a DLL"):
+                return None, "Any dxgi.dll in the game folder, whoever built it: the load path."
+            return None, "The lab's mod copy step: it freezes with no DLL at all."
+        if not frozen(on(PARTS), "every part on, same build: does the freeze still happen?"):
+            return None, "Not reproduced with every part on either: the freeze is rarer than two runs show. More runs before any conclusion."
+        left = PARTS
+        while len(left) > 1:
+            half = left[: (len(left) + 1) // 2] if len(left) != 5 else left[:2]
+            left = half if frozen(on(half), f"on: {', '.join(half)}") else [p for p in left if p not in half]
+        x = left[0]
+        if not frozen(on([x]), f"{x} alone"):
+            return None, f"No single part: {x} was left over, but alone it is clean. A combination, or chance."
+        # Without the hooks there is no watchdog either.
+        rest = [p for p in PARTS if p != x and not (x == "dxgi" and p == "watchdog")]
+        if frozen(on(rest), f"everything but {x}"):
+            return None, f"{x} is enough, but the freeze also happens without it: more than one trigger."
+        return None, f"{x}: alone it freezes, without it two clean runs."
+    except Need as n:
+        return n.args
+
+def load():
+    try: return [tuple(l.rstrip("\n").split("\t")[1:3]) for l in open(LOG)]
+    except FileNotFoundError: return []
+
+def judge(text, since):
+    """freeze-watch's log -> verdict, from `since` (a datetime) on."""
+    stalled = short = gone = seen = False
+    for l in text.splitlines():
+        m = re.match(r"(?:== )?(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S* (.*)", l)
+        if not m: continue
+        seen = True
+        if datetime.datetime.fromisoformat(m[1]) < since: continue
+        if m[2].startswith("stalled for 40 s"): stalled = True
+        if m[2].startswith("stalled for 15 s"): short = True   # still stalled at the end: neither
+        if m[2].startswith("running again"): stalled = short = False
+        if "process is gone" in m[2]: gone = True
+    return "void" if not seen else "frozen" if stalled else "void" if gone or short else "clean"
+
+def slot(*a, **env):
+    r = subprocess.run([SLOT, *a], env={**os.environ, **env}); return r.returncode
+
+def main(cmd):
+    if cmd == "next":
+        t, why = decide(load()); print(f"next: {t}: {why}" if t else f"conclusion: {why}")
+    elif cmd == "start":
+        t, why = decide(load())
+        if not t: sys.exit("conclusion: " + why)
+        if os.path.exists(CUR): sys.exit("a run is open: " + open(CUR).read())
+        print(f"{t}: {why}", flush=True)
+        env = {"DIAG_OFF": "", "NOFSYNC": ""}
+        if t == "nomod": env["MOD"] = "none"
+        elif t.startswith("diag:"):
+            env["MOD"] = ROOT + "/build/variants/diag"
+            parts = t[5:].split(",") if t[5:] else []
+            env["DIAG_OFF"] = "all" if not parts else ",".join(p for p in PARTS if p not in parts)
+        else: env["MOD"] = ROOT + "/build/variants/" + t
+        if slot("up", **env) or slot("run0", **env): slot("stop"); sys.exit("didn't start: nothing recorded")
+        open(CUR, "w").write(t)
+    elif cmd == "world":
+        t = open(CUR).read()
+        # rayblaster's clock, which freeze-watch writes
+        since = datetime.datetime.fromisoformat(subprocess.check_output(["ssh", "-o", "BatchMode=yes", "rayblaster", "date '+%F %T'"], text=True).strip())
+        if slot("key", "space"): v = "void"
+        else:
+            time.sleep(90); slot("shot", "bisect-end")
+            alive = os.path.exists(OUT + "/ABORT") is False
+            v = judge(open(OUT + "/freeze.log").read(), since) if alive else "void"
+        with open(LOG, "a") as f: f.write(f"{since}\t{t}\t{v}\n")
+        n = len(load()); subprocess.run(["cp", OUT + "/freeze.log", f"{OUT}/bisect-{n}.freeze.log"])
+        os.remove(CUR); slot("stop")
+        print(f"{t}: {v}. LOOK at {OUT}/bisect-end.png: 'clean' only counts if it shows the world.")
+        main("next")
+    elif cmd == "selftest":
+        def play(freezes):
+            res = []
+            while True:
+                t, why = decide(res)
+                if not t: return why, len(res)
+                res.append((t, "frozen" if freezes(t) else "clean")); assert len(res) < 30
+        P = lambda t: set(t[5:].split(",")) if t.startswith("diag:") else set()
+        for p in PARTS:
+            why, n = play(lambda t: p in P(t)); print(f"{p:9} {n:2} runs: {why}"); assert why.startswith(p + ":")
+        for name, f, want in [("game", lambda t: True, "without the mod"), ("copy", lambda t: t != "nomod", "copy step"),
+            ("path", lambda t: t not in ("nomod", "empty"), "load path"), ("forward", lambda t: t == "bare" or t[:4] == "diag", "forwarding itself"),
+            ("startup", lambda t: t[:4] == "diag", "every part off"), ("never", lambda t: False, "Not reproduced"),
+            ("pair", lambda t: {"dxgi", "sdk"} <= P(t), "combination")]:
+            why, n = play(f); print(f"{name:9} {n:2} runs: {why}"); assert want in why, why
+        s = datetime.datetime(2026, 12, 29, 0, 23, 47)
+        for run, want in (("r2/freeze.log", "frozen"), ("freeze3.log", None)):
+            p = OUT + "/" + run
+            if os.path.exists(p):
+                v = judge(open(p).read(), s if want else datetime.datetime(2026, 12, 29, 0, 27, 36)); print(f"judge {run}: {v}"); assert want in (None, v)
+        assert judge("", s) == "void"
+        print("ok")
+    else: sys.exit(__doc__)
+main(sys.argv[1] if len(sys.argv) > 1 else "")

@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""menus: from the first launch screen into the world, matching each screen against a known one.
+Only screens in build/slot/ref (taken by hand, not in git) get a key or click. Anything else, a legal
+prompt for example, matches nothing: after 60 s it stops and leaves the screenshot to look at."""
+import os, subprocess, sys, time
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.."))
+OUT = os.environ.get("OUT", ROOT + "/build/slot"); LAB = ["quiver", "--machine", "rayblaster", "lab"]
+# reference, part of the picture that identifies it, what to do
+I = os.environ.get("INSTANCE", "overlap")
+S = [("s1", "1900x740+10+170", ["key", I, "Return"]),
+     ("s4", "620x60+5+5", ["click", I, "0.905", "0.91", "--window"]),
+     ("s4b", "1900x250+10+170", ["click", I, "0.905", "0.91", "--window"]),   # the same box as Quiver r2828 shows it, on the whole display
+     ("s5", "660x130+630+415", ["key", I, "Return"]),
+     ("s6", "940x230+490+425", ["key", I, "Return"]),
+     ("s7", "350x50+785+798", ["key", I, "Return"]),
+     ("s8", "300x400+810+635", ["click", I, "0.5", "0.653"]),
+     ("s9", "230x50+1590+928", ["key", I, "space"])]
+def size(p): return subprocess.check_output(["magick", "identify", "-format", "%wx%h", p], text=True)
+def dist(shot, ref, crop):   # a larger display of the same shape is shrunk to the reference's 1920x1080
+    s, r = size(shot), size(ref); (w, h), (x, y) = (map(int, v.split("x")) for v in (s, r))
+    if w * y != h * x: return 1.0
+    r = subprocess.run(["magick", "compare", "-metric", "NCC", "(", shot, "-resize", r, "-crop", crop, "+repage", "-colorspace", "gray", ")",
+                        "(", ref, "-crop", crop, "+repage", "-colorspace", "gray", ")", "null:"], capture_output=True, text=True)
+    try: return float(r.stderr.split("(")[1].split(")")[0])
+    except (ValueError, IndexError): return 1.0
+if sys.argv[1:] == ["test"]:   # menus test: every reference must match only itself
+    for n, c, _ in S: print(n, [round(dist(f"{OUT}/ref/{m}.png", f"{OUT}/ref/{n}.png", c), 2) for m, _, _ in S])
+    sys.exit()
+if sys.argv[1:2] == ["do"]:    # menus do s1: only that screen's key or click, after a look at the picture
+    a = {n: a for n, _, a in S}[sys.argv[2]]; sys.exit(subprocess.run(LAB + a).returncode)
+if len(sys.argv) > 1 and sys.argv[1] == "look":  # one picture and which known screen it is; no key
+    shot = OUT + "/menu.png"; subprocess.run(LAB + ["shot", I, shot, "--settle", "0"], capture_output=True)
+    v, n, act = min((dist(shot, f"{OUT}/ref/{n}.png", c), n, a) for n, c, a in S)
+    print(n if v <= 0.08 else "none", round(v, 3), " ".join(act) if v <= 0.08 else "", shot); sys.exit()
+last, shot = time.time(), OUT + "/menu.png"
+while time.time() - last < 60:
+    if subprocess.run([os.path.dirname(os.path.abspath(__file__)) + "/slot", "live"], stdout=subprocess.DEVNULL).returncode: time.sleep(2); continue  # aborted, or no answer
+    subprocess.run(LAB + ["shot", I, shot, "--settle", "1"], capture_output=True)
+    v, n, act = min(((dist(shot, f"{OUT}/ref/{n}.png", c), n, a) for n, c, a in S), key=lambda x: x[0])
+    if v > 0.08: time.sleep(1); continue
+    print(time.strftime("%T"), n, round(v, 3), " ".join(act[2:]), flush=True)
+    subprocess.run(LAB + act, capture_output=True); last = time.time()
+    if n == "s9": sys.exit(0)
+    time.sleep(3)
+sys.exit(f"no known screen for 60 s: look at {shot}")

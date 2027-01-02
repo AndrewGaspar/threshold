@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""depth FILE [SEPARATION_MM]: do the halves of a side-by-side shot show two views? Finds each tile of the left half in the right one and
+prints the shift of the nearest and the farthest part, in pixels of a half (positive: behind the screen).
+Exit 0: two views, 1: the same view twice, 3: can't tell (too little detail). depth selftest: on made-up pictures.
+Taken over from Aberrant (wip/aberrant 0fbdd9c, mods/resonant/lab/pictures.py). Needs numpy and Pillow."""
+import sys, tempfile
+import numpy as np
+from PIL import Image
+
+
+def measure(path, reach):
+    im = np.asarray(Image.open(path).convert("L"), dtype=float)
+    w, found, tiles = im.shape[1] // 2, [], 0
+    left, right = im[:, :w], im[:, w:2 * w]
+    for y in range(int(im.shape[0] * .2), int(im.shape[0] * .8) - 48, 48):  # the HUD sits near the edges
+        for x in range(int(w * .15), int(w * .85) - 48, 48):
+            a = left[y:y + 48, x:x + 48] - left[y:y + 48, x:x + 48].mean()
+            if a.std() < 1.5: continue
+            tiles += 1
+            lo, hi = max(0, x - reach), min(w - 48, x + reach)
+            b = np.lib.stride_tricks.sliding_window_view(right[y:y + 48, lo:hi + 48], 48, axis=1).transpose(1, 0, 2)
+            b = b - b.mean((1, 2), keepdims=True)
+            fit = (b * a).sum((1, 2)) / np.maximum(np.sqrt((a * a).sum() * (b * b).sum((1, 2))), 1e-9)
+            if fit.max() > .8: found.append(lo + int(fit.argmax()) - x)
+    return np.array(found), tiles, float(np.abs(left - right).mean())
+
+
+def judge(path, sep=32.5):
+    found, tiles, diff = measure(path, min(300, int(40 + 2 * sep)))
+    # Two unrelated pictures match by chance in a few tiles.
+    if len(found) < 10 or len(found) < .3 * tiles:
+        return 3, f"depth: CAN'T TELL: {len(found)} of {tiles} tiles with detail found in the other half; mean difference {diff:.2f}"
+    near, far = np.percentile(found, [5, 95])
+    moved = np.mean(found != 0)
+    bad = "BAD: both halves show the same view" if moved <= .1 else ""
+    return int(bool(bad)), f"depth: {len(found)} of {tiles} tiles, near {near:+.0f} px, far {far:+.0f} px, {moved:.0%} shifted, mean difference {diff:.2f}: {bad or 'ok'}"
+
+
+def selftest():
+    rng = np.random.default_rng(1)
+    base = np.kron(rng.random((270, 240)), np.ones((4, 4))) * 90 + 40
+    flat = np.full((1080, 960), 60.)
+    two = np.roll(base, 11, 1); two[600:] = np.roll(base, -9, 1)[600:]
+    with tempfile.TemporaryDirectory() as d:
+        for right, left, want in ((base, base, 1), (two, base, 0), (flat, flat, 3)):
+            p = d + "/x.png"
+            Image.fromarray(np.clip(np.hstack([left, right]) + rng.standard_normal((1080, 1920)) * .3, 0, 255).astype("uint8")).save(p)
+            code, line = judge(p); print(line)
+            assert code == want
+    print("PASSED")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["selftest"]: selftest(); sys.exit()
+    if len(sys.argv) < 2: sys.exit(__doc__)
+    code, line = judge(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 32.5)
+    print(line); sys.exit(code)

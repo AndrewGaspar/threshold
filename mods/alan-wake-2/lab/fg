@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Frame generation in 3D (stereo.frame_gen, src/fg.h) in the lab. Only after the coordinator's "go", in a slot of its own. From Aberrant's lab/fg.
+#   fg prep          instance down: the game's own setting at 2x, 1920x1080@60, 60 rendered pictures a second at most. No launch
+#   fg start         `long start`: guard, launch. The option is on from the start, 3D too: does it come by itself after the logos?
+#   (menus: `menus look`, then `menus do sN`; in the world stand still where a quarter turn crosses something lit)
+#   fg state         what Streamline says, as it is
+#   fg run           control, on 1, twod, menu, on 2, on 3, in this order; stops at the first bad one, and then generation is off
+#     control        3D, nothing generated: do the picture checks fit this place?
+#     on N           N generated pictures per rendered one: both viewports, the count, every presented picture still and turning
+#     twod           3D off and on, three times: the game's own frame generation in between
+#     menu           pause menu: nothing generated, halves; and back
+#   fg hold NAME S   while something else happens (load, cutscene, walking): no half black in any picture, nothing refused
+#   fg after         instance down: the game's own setting off again
+# Needs RELEASE; INSTANCE is overlap-long unless set. Files: build/slot. PAN: mouse pixels of a turn, PAN_STEP of them every 10 ms.
+set -uo pipefail
+SELF=$(realpath "$0"); L=$(dirname "$SELF"); cd "$L/../../.."
+export INSTANCE=${INSTANCE:-overlap-long} OUT=${OUT:-$PWD/build/slot} QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap FGON=1
+S=${SLOT:-$L/slot}; PAN=${PAN:-600} K=${TICK:-1} HOST=rayblaster; . "$L/net"; mkdir -p "$OUT"
+nap() { sleep "$(( $1 * K ))"; }
+say() { echo "$*" | tee -a "$OUT/fg-result.txt"; }
+call() { Q call "$INSTANCE" "$@"; }
+setc() { local o; o=$(Q set "$INSTANCE" "$@" --wait 2>&1) || grep -q 'no reload line' <<<"$o" || { echo "$o"; return 1; }; }
+O='install:overlap.ini:[stereo]'
+bad() { say "BAD: $*"; call fg 0 >/dev/null; setc "${O}frame_gen=0"; echo "generation and the option are off, the game still runs. Look at $OUT, then: $S stop"; exit 1; }
+ini() { # VALUE: the game's own setting, in our clone only
+  R "$INSTANCE" "$1" <<'S'
+set -eu; d=~/Games/quiver-lab/instances/$1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2
+case $(realpath "$d") in */quiver-lab/instances/overlap*/*) ;; *) echo "not our clone: $d"; exit 1;; esac
+s() { sed -i -E "s/(\"$1\": )[^,]*(,?)\$/\1$2\2/" "$d/renderer.ini"; }
+s m_eDLSSFGMode "$2"; s m_eFSRFGMode 0; s m_eVSync 0; s m_eTargetFrameRate 60
+grep -E 'FGMode|VSync|TargetFrameRate' "$d/renderer.ini"
+S
+}
+# Two answers 3 s apart against what is wanted: WANT is control, own, menu, or how many are generated per rendered picture.
+viewports() {
+  call fg >"$OUT/fg-a.json"; nap 3; call fg >"$OUT/fg-b.json"
+  python3 -I - "$OUT/fg-a.json" "$OUT/fg-b.json" "$1" <<'PY' | tee -a "$OUT/fg-result.txt"; return "${PIPESTATUS[0]}"
+import json, sys
+a, b = (json.load(open(f)) for f in sys.argv[1:3]); want, bad = sys.argv[3], []
+d = {k: b[k] - a[k] for k in ("own", "packed", "pair", "tag_errors", "no_hudless")}
+f = {i + 1: y - x for i, (x, y) in enumerate(zip(a["factors"], b["factors"])) if y - x}; n = sum(f.values())
+print(f"  {want}: options sent {d}; mode {b['mode']}, {b['frames']} per picture (at most {b['most']}); status {b['status']}, results {b['results']}; pairs by pictures shown {f}; viewports {b['viewports']}")
+if b["state"] != "allowed": bad.append(b["state"])
+if any(b["status"]) or any(b["results"]) or d["tag_errors"] or d["no_hudless"]: bad.append("a fault reported")
+if want == "own":
+    if d["pair"] or d["packed"] or not d["own"] or not b["mode"]: bad.append("not the game's own frame generation")
+elif want == "menu":  # it may keep the world, and so the pairs, for a while
+    if d["own"] or not d["packed"] + d["pair"]: bad.append("the menu isn't in halves")
+    if d["packed"] and not d["pair"] and b["mode"]: bad.append("generated for a menu in halves")
+elif want == "control":
+    if b["mode"] or d["own"]: bad.append("something is generated, or 3D is off")
+else:
+    if d["pair"] < 30 or d["own"] or b["mode"] != 1 or b["frames"] != int(want): bad.append(f"not {want} per pair in both eyes")
+    if f.get(int(want) + 1, 0) < .95 * max(n, 1) or n < .8 * d["pair"]: bad.append(f"not {int(want) + 1} pictures for each pair")
+if bad: print("  " + "; ".join(bad))
+sys.exit(bool(bad))
+PY
+}
+record() { # NAME still|pan N [SECONDS of rows only]
+  local n=fg-$1 a i dir
+  if [[ $2 == pan ]]; then Q mouse "$INSTANCE" --steps "$(( ${PAN#-} / ${PAN_STEP:-2} ))" "$PAN" 0 >/dev/null & sleep .4; fi
+  call frames "${COUNT:-120}" "$n" 8 >/dev/null || return 1
+  for ((i = 0; i < 30; i++)); do a=$(call frames | tr -d '"'); [[ $a == busy* ]] || break; sleep 1; done; wait
+  [[ $a == ok* ]] || { say "  $n: $a"; return 1; }
+  echo "$a" >"$OUT/$n.txt"; dir=$(Q logs "$INSTANCE" 2>/dev/null | grep -oE '/[^ ]*rayblaster[^ ]*' | head -1); [[ -d $dir ]] || dir=$(dirname "${dir:-/x/x}")
+  cp "$dir/$n.raw" "$OUT/" || { say "  $n: no recording came back"; return 1; }
+  [[ $2 != raw ]] || return 0
+  python3 -I "$L/pictures_fg.py" "$2" "$OUT/$n.raw" "$3" ${4:+"$4"} | sed 's/^/  /' | tee -a "$OUT/fg-result.txt"; return "${PIPESTATUS[0]}"
+}
+# The place as it is without generated pictures, for the next still ones: a turn and back doesn't end exactly where it began (r10).
+ref() { call fg 0 >/dev/null; nap 2; record ref-still still 0 >/dev/null || bad "no pictures to compare with"; }
+both_ways() { # NAME N
+  local r=; [[ $1 == control ]] || r=$OUT/fg-ref-still.raw
+  record "$1-still" still "$2" "$r" || return 1
+  record "$1-pan" pan "$2"; local rc=$?
+  Q mouse "$INSTANCE" --steps 100 "$(( -PAN ))" 0 >/dev/null; nap 1; return $rc
+}
+begin() { "$S" live >/dev/null || { "$S" live; exit 1; }; say "== $*, $(date +%T)"; }
+case ${1:-} in
+prep) "$S" check && ini 1 && Q edit "$INSTANCE" display=1920x1080@60 net=quiver-only | tail -1 ;;
+after) ini 0 ;;
+start)
+  : "${RELEASE:?which build in build/release}"; m=$OUT/fg-mod; rm -rf "$m" "$OUT/fg-result.txt"; cp -r "build/release/$RELEASE" "$m" && chmod -R u+w "$m" || exit 1
+  sed -i 's/^mode = off/mode = sbs/; s/^frame_gen = 0/frame_gen = 1/' "$m/overlap.ini"
+  [[ $(grep -cxE 'mode = sbs|frame_gen = 1' "$m/overlap.ini") == 2 ]] || { echo "the settings aren't as wanted"; exit 1; }
+  MOD=$m "$L/long" start ;;
+state) call fg ;;
+control) begin control; call fg 0 >/dev/null; setc "${O}mode=sbs" "${O}frame_gen=1"; nap 3
+  viewports control && both_ways control 0 || bad "without generated pictures: the checks don't fit this place, or 3D is wrong here"; "$S" shot fg-control 0 ;;
+on) n=${2:?how many}; begin "$n generated"; ref; call fg "$n" >/dev/null || bad "the game wasn't asked"; nap 4
+  viewports "$n" && both_ways "on$n" "$n" || bad "$n generated"; "$S" shot "fg-on$n" 0 ;;
+twod) begin "3D off and on"; ref; call fg 1 >/dev/null; setc "${O}mode=off"; nap 4; viewports own || bad "3D off"
+  for _ in 1 2 3; do setc "${O}mode=off"; nap 2; setc "${O}mode=sbs"; nap 3; done
+  viewports 1 && record after-2d still 1 "$OUT/fg-ref-still.raw" || bad "3D on again" ;;
+menu) begin menu; call fg 1 >/dev/null; nap 2; Q key "$INSTANCE" Escape; nap 6; "$S" shot fg-menu 0; viewports menu || bad "in the menu"
+  Q key "$INSTANCE" Escape; nap 3; "$S" shot fg-after-menu 0; viewports 1 && record after-menu still 1 || bad "after the menu" ;;
+run) for s in control "on 1" twod menu "on 2" "on 3"; do "$SELF" $s || exit 1; done; call fg 1 >/dev/null; say "ALL STEPS ok by the numbers: now look at the pictures" ;;
+hold) n=${2:?name} s=${3:?seconds}; begin "$n for $s s"; COUNT=$(( s * 120 > 1800 ? 1800 : s * 120 )) record "$n" raw 1 || bad "$n: no recording"
+  nap 1; "$L/halves" "$OUT/fg-$n.raw" | tee -a "$OUT/fg-result.txt"; [[ ${PIPESTATUS[0]} == 0 ]] || bad "$n: a half went dark, or there was no pair"
+  call fg | tr -d ' \n' | grep -q '"state":"allowed"' || bad "$n: refused"; say "  $n ok" ;;
+*) sed -n '2,/^set/p' "$SELF" | grep '^#'; exit 2 ;;
+esac

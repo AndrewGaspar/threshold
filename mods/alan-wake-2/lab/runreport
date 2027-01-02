@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""runreport LOG: a run in numbers, from overlap.log alone. A scene is a stretch in which the limiter saw a cutscene; its restarts and steps
+are counted against the line before it. Exit 1 with a fault in the log or a picture that failed."""
+import re, sys
+from statistics import median
+if len(sys.argv) != 2: sys.exit(__doc__)
+end = 0; pairs = {}; stage = "?"; last = None; failed = 0; faults = []; stalls = []; fps = []; scenes = []; cur = None
+rs = st = cuts = 0; since = None; on = 0.0; prev_t = None; still = None; flags = 0
+for l in open(sys.argv[1], errors="replace"):
+    m = re.match(r"\[ *([\d.]+) +\d+\] (.*)", l)
+    if not m: continue
+    t, x = float(m[1]), m[2]; end = t
+    if x.startswith("fault: 0x"): faults.append(f"{t:.0f} s {x[:80]}")
+    elif m := re.match(r"stall: no present for (\d+) ms", x): still = t - int(m[1]) / 1000
+    elif x.startswith("stall: presenting again") and still is not None: stalls.append((still, t - still)); still = None
+    elif m := re.search(r"last_second=updates (\d+).*cuts (\d+)", x): fps.append(int(m[1])); flags = int(m[2])
+    elif m := re.search(r"pair=stage (.), pairs (\d+), .*history restarts (\d+)", x):
+        stage, n, r = m[1], int(m[2]), int(m[3])
+        if last is not None and n > last: pairs[stage] = pairs.get(stage, 0) + n - last; on += min(t - prev_t, 10)
+        last, prev_t, before, rs = n, t, rs, r
+        if cur: cur["r1"] = r
+    elif m := re.search(r"closeup=separation ([\d.]+) mm.*cutscene (yes|no).*steps (\d+), cuts (\d+)", x):
+        mm, yes, s = float(m[1]), m[2] == "yes", int(m[3])
+        if yes and not cur: cur = dict(t0=t, r0=before, r1=rs, s0=st, low=mm, flags=0, stage=stage)
+        if cur: cur.update(s1=s, low=min(cur["low"], mm), flags=max(cur["flags"], flags), t1=t)
+        if cur and not yes: scenes.append(cur); cur = None
+        st = s
+    elif m := re.search(r"picture=.*failed (\d+)", x): failed = int(m[1])
+if cur: scenes.append(cur)
+print(f"run {end / 60:.1f} min, 3D on about {on / 60:.1f} min; pairs " + (", ".join(f"{k} {v}" for k, v in sorted(pairs.items())) or "none") + f"; pictures failed {failed}")
+print(f"updates/s: median {median(fps):.0f}, lowest {min(fps)}" if fps else "no trace")
+print("stalls over 5 s: " + (", ".join(f"{d:.0f} s at {a:.0f} s" for a, d in stalls) or "none") + (f"; STILL STALLED since {still:.0f} s" if still is not None else ""))
+for i, c in enumerate(scenes, 1):
+    print(f"scene {i} at {c['t0']:.0f} s, {c['t1'] - c['t0']:.0f} s, stage {c['stage']}: history restarts {c['r1'] - c['r0']}, limiter steps {c['s1'] - c['s0']}, "
+          f"cut flags up to {c['flags']}/s, smallest separation {c['low']} mm")
+print("faults: " + ("; ".join(faults) or "none"))
+sys.exit(1 if faults or failed else 0)

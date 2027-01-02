@@ -1,0 +1,253 @@
+format = 1
+surface = "overlap"
+title = "Overlap"
+help = "Alan Wake II: stereoscopic 3D (test version). Turn DLSS on. For path tracing and frame generation in 3D, use the preset or their own options below."
+
+[match]
+files = ["overlap.ini"]
+
+[file.ini]
+path = "overlap.ini"
+format = "ini"
+owner = "quiver"
+reload = "poll"
+
+[[page]]
+id = "stereo"
+title = "Stereoscopic 3D"
+options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.max_crossed_held", "stereo.flat_views", "stereo.ui_markers", "stereo.ui_circle", "stereo.ui_pause", "stereo.swap_eyes", "stereo.frame_gen", "stereo.ray_tracing", "stereo.path_tracing", "stereo.half_width"]
+
+[[page]]
+id = "development"
+title = "Development"
+options = ["stereo.stage", "stereo.effects_once", "stereo.ui_panels", "stereo.flat_lift", "stereo.ui_dump", "stereo.ray_clusters", "stereo.ray_histories", "trace.enabled", "trace.interval_ms"]
+
+[[preset]]
+id = "path_tracing_3d"
+label = "3D with path tracing and frame generation"
+help = "Turns on 3D, path tracing in 3D, frame generation in 3D and half width per eye. Path tracing, Ray Reconstruction and frame generation themselves are switched on in the game's display settings."
+set = { "stereo.mode" = "sbs", "stereo.path_tracing" = true, "stereo.frame_gen" = true, "stereo.half_width" = true }
+
+[option."stereo.mode"]
+type = "enum"
+label = "3D mode"
+help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. Choose DLSS as the upscaler in the game's display settings. While ray tracing, path tracing or frame generation is on in the game, there is 3D only with the matching option below."
+values = [
+  { value = "off", label = "Off" },
+  { value = "sbs", label = "Side by side" },
+  { value = "left", label = "Left eye only", level = "debug" },
+  { value = "right", label = "Right eye only", level = "debug" },
+]
+default = "off"
+apply = "live"
+
+[option."stereo.output"]
+type = "enum"
+label = "Output"
+help = "Half side-by-side keeps the game's width and squeezes each eye into one half. Full (not tested yet) is twice as wide, keeps the game's frame generation off, and needs 3D on at launch and a Proton that allows a swapchain larger than its window."
+values = [
+  { value = "hsbs", label = "Half side-by-side" },
+  { value = "sbs", label = "Full side-by-side (untested)" },
+]
+default = "hsbs"
+apply = "restart"
+
+[option."stereo.stage"]
+type = "enum"
+label = "Side-by-side test stage"
+help = "How much of the side-by-side mode is on. Each stage adds to the one before."
+values = [
+  { value = "0", label = "0: one render" },
+  { value = "a", label = "a: draw twice, show one" },
+  { value = "b", label = "b: each eye's DLSS history" },
+  { value = "c", label = "c: each eye's camera" },
+  { value = "d", label = "d: each eye's shadow and fog light history" },
+  { value = "e", label = "e: both eyes side by side; distortion, glow and lens flares in one" },
+  { value = "f", label = "f: distortion, glow and lens flares in both (default)" },
+]
+default = "f"
+level = "debug"
+apply = "live"
+
+[option."stereo.separation"]
+type = "float"
+label = "Eye separation"
+help = "Offset of each eye from the game camera, in millimetres (32.5 = a 65 mm interocular distance at the game's scale). Larger is deeper."
+min = 0
+max = 100
+step = 0.5
+unit = "mm"
+default = 32.5
+apply = "live"
+
+[option."stereo.convergence"]
+type = "float"
+label = "Screen distance"
+help = "Distance of the screen plane in metres: nearer things come out of the screen, farther ones sit behind it."
+min = 0
+max = 50
+step = 0.5
+unit = "m"
+special = [{ value = 0, label = "Parallel" }]
+default = 4.0
+apply = "live"
+
+[option."stereo.max_crossed"]
+type = "float"
+label = "Close-up limit"
+help = "How far things may come out of the screen, in percent of its width. When something comes closer, the whole picture gets less depth until it fits."
+min = 0
+max = 10
+step = 0.5
+unit = "%"
+special = [{ value = 0, label = "Off" }]
+default = 3.0
+apply = "live"
+
+[option."stereo.max_crossed_held"]
+type = "float"
+label = "Close-up limit for held things"
+help = "The same while you examine an object, a note, a keypad or evidence. The map and the case board keep to the close-up limit."
+min = 0
+max = 10
+step = 0.5
+unit = "%"
+special = [{ value = 0, label = "As in play" }]
+default = 5.0
+apply = "live"
+
+[option."stereo.flat_views"]
+type = "bool"
+label = "Map and case board at the screen"
+help = "The map and the case board lie just behind the screen, and what is on them near it. Off: where the screen distance puts them."
+default = true
+apply = "live"
+
+[option."stereo.flat_lift"]
+type = "float"
+label = "Map and case board behind the screen"
+help = "How far, in percent of the picture's width."
+min = -1
+max = 2
+step = 0.05
+unit = "%"
+default = 0.15
+level = "debug"
+apply = "live"
+
+[option."stereo.ui_markers"]
+type = "bool"
+label = "Markers at the depth of what they mark"
+help = "Icons on evidence, prompts, marks on the map and the text over evidence sit where the thing is. Off: at the screen, like the rest of the HUD."
+default = true
+apply = "live"
+
+[option."stereo.ui_pause"]
+type = "bool"
+label = "3D behind the pause menu"
+help = "The still picture behind the pause menu is in 3D, the menu itself stays flat. Turned on while paused, it comes with the next pause."
+default = true
+apply = "live"
+
+[option."stereo.ui_circle"]
+type = "bool"
+label = "Pointer circle at the depth under it"
+help = "The circle that points at things sits at the depth of what is under it. Off: at the screen."
+default = true
+apply = "live"
+
+[option."stereo.ui_dump"]
+type = "int"
+label = "Describe the HUD in the log"
+help = "The page's next so many paints: where each part is and what it was taken for."
+min = 0
+max = 20
+default = 0
+level = "debug"
+apply = "live"
+
+[option."stereo.effects_once"]
+type = "bool"
+label = "Effects take one step per frame"
+help = "For stage f. Off: the second eye repeats every step of an effect's simulation, which may play it too fast. On: one step, little tested."
+default = false
+level = "debug"
+apply = "live"
+
+[option."stereo.swap_eyes"]
+type = "bool"
+label = "Swap eyes"
+help = "Cross-eyed viewing, or a display that expects the right eye on the left."
+default = false
+apply = "live"
+
+[option."stereo.frame_gen"]
+type = "bool"
+label = "Frame generation in 3D"
+help = "Lets the game's DLSS frame generation run for both eyes, with half side-by-side only. The game's own setting switches it on and chooses 2x to 4x. Off: there is no 3D while it is on. FSR's frame generation doesn't work in 3D."
+default = false
+apply = "live"
+
+[option."stereo.ray_tracing"]
+type = "bool"
+label = "Ray tracing in 3D"
+help = "3D also while ray tracing is on, not path tracing. Without Ray Reconstruction some denoiser settings are still refused; the log says so. Tested for a few minutes only; a fault here can hang the graphics card. Off: there is no 3D while ray tracing is on."
+default = false
+apply = "live"
+
+[option."stereo.path_tracing"]
+type = "bool"
+label = "Path tracing in 3D"
+help = "3D also while path tracing is on, together with Ray Reconstruction only: turn both on in the game. A fault here can hang the graphics card; none in the tests so far, about an hour in all."
+default = false
+apply = "live"
+
+[option."stereo.half_width"]
+type = "bool"
+label = "Half width per eye"
+help = "Draws each eye at the width it has on the screen, half the picture's, instead of squeezing it afterwards. Much less work for the graphics card, a little less sharp. Half side-by-side only."
+default = false
+apply = "live"
+
+[option."stereo.ui_panels"]
+type = "bool"
+label = "Blurred panels per eye"
+help = "HUD panels that blur what is behind them show each eye its own picture. Off: the left eye's in both, as a comparison."
+default = true
+level = "debug"
+apply = "live"
+
+[option."stereo.ray_clusters"]
+type = "bool"
+label = "Ray tracing in 3D with clusters"
+help = "Also when the game uses NVIDIA's cluster structures, which some Proton builds offer. Untested."
+default = false
+level = "debug"
+apply = "live"
+
+[option."stereo.ray_histories"]
+type = "bool"
+label = "Ray tracing's histories per eye"
+help = "Off: the denoisers of ray tracing keep one history for both eyes, as a comparison."
+default = true
+level = "debug"
+apply = "live"
+
+[option."trace.enabled"]
+type = "bool"
+label = "Log the engine's frame"
+help = "Writes the order and threads of the engine's render calls, and the camera, to overlap.log."
+default = false
+level = "debug"
+apply = "live"
+
+[option."trace.interval_ms"]
+type = "int"
+label = "Summary interval"
+min = 1000
+max = 60000
+step = 1000
+unit = "ms"
+default = 5000
+level = "debug"
+apply = "live"

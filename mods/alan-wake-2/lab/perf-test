@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Rehearses `perf` on this machine with stand-ins for slot, ssh and quiver. Leaves its small folder in /tmp.
+set -uo pipefail
+L=$(cd "$(dirname "$0")" && pwd); W=$(cd "$L/../../.." && pwd); T=$(mktemp -d); fails=0; mkdir -p "$T"/{bin,out,home/.local/bin}
+ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); sed 's/^/      /' "$T/o"; fi; }
+cat >"$T/bin/ssh" <<'S'
+#!/usr/bin/env bash
+while [[ $1 == -o ]]; do shift 2; done; shift; cd "$HOME"; [[ $# != 1 ]] || exec bash -c "$1"; exec "$@"
+S
+cat >"$T/bin/scp" <<'S'
+#!/usr/bin/env bash
+while [[ $1 == -* ]]; do [[ $1 != -o ]] || shift; shift; done; to=$HOME/${2#*:}; mkdir -p "$(dirname "$to")"; cp "$1" "$to"
+S
+cat >"$T/bin/nvidia-smi" <<'S'
+#!/bin/sh
+cat "$T/free"
+S
+cat >"$T/slot" <<'S'
+#!/usr/bin/env bash
+echo "slot $*" >>"$T/calls"
+case $1 in check) echo "person's game: $(cat "$T/person")"; echo "exe: the known build"; echo "proton: right"; echo "instance: exists";;
+on3d) [[ $(cat "$T/how") != no3d ]];; esac
+S
+cat >"$T/bin/quiver" <<'S'
+#!/usr/bin/env bash
+[[ $1 != --machine ]] || shift 2; echo "$*" >>"$T/calls"
+case "$*" in
+"lab list") echo "overlap-perf  x  down";;
+"lab shot"*) magick -size 64x36 gradient: "$4";;
+"lab bench"*) while [[ $1 != --out ]]; do shift; done; mkdir -p "$2"; [[ $(cat "$T/how") != nobench ]] || exit 1; cp "$T/bench.json" "$2/bench.json"; taskset -pc "$(cat "$T/pid")" 2>/dev/null | sed "s/.*: /mask /" >>"$T/calls"; sleep 2.2
+  for v in 2d 3d; do printf '{"t_s":0.0}\n{"t_s":1.5}\n' >"$2/$v-r1.samples.jsonl"; done; echo benched;;
+"lab call"*" profile") echo '"ok: 9 updates"';;
+"lab call"*" profile "*) echo "2D and 3D" >"$HOME/Games/quiver-lab/instances/overlap-perf/lab/runs/r1/$6.txt";;
+esac
+S
+# The game: a process of that name. The processors: 0 and 1 have the larger cache.
+cp "$(command -v sleep)" "$T/bin/AlanWake2.exe"; "$T/bin/AlanWake2.exe" 300 & echo $! >"$T/pid"; trap 'kill $(cat "$T/pid")' EXIT
+for c in 0 1 2 3; do mkdir -p "$T/cpus/cpu$c/cache/index3"; ((c < 2)) && z="96K 0-1" || z="32K 2-3"; echo "${z% *}" >"$T/cpus/cpu$c/cache/index3/size"; echo "${z#* }" >"$T/cpus/cpu$c/cache/index3/shared_cpu_list"; done
+export CPUS=$T/cpus; mkdir -p "$T/home/Games/quiver-lab/instances/overlap-perf/lab/runs/r1"
+echo "{\"text\":\"process up (pid $(cat "$T/pid"))\"}" >"$T/home/Games/quiver-lab/instances/overlap-perf/events.jsonl"
+chmod +x "$T/slot" "$T"/bin/*; export T HOME=$T/home PATH=$T/bin:$PATH OUT=$T/out SLOT=$T/slot TICK=1 NAP=0
+at=$HOME/Games/quiver-lab/instances/overlap-perf/prefix/drive_c/users/steamuser/AppData/Local/Remedy/AlanWake2; mkdir -p "$at"
+printf '{\n\t"m_iOutputResolutionX": 1920,\n\t"m_iOutputResolutionY": 1080,\n\t"m_iRenderResolutionX": 1280,\n\t"m_iRenderResolutionY": 720,\n\t"m_eHdrQuality": 1,\n\t"m_eVSync": 1,\n\t"m_eTargetFrameRate": 60\n}\n' >"$T/ini"
+bench() { python3 - "$@" >"$T/bench.json" <<'P'
+import json, sys
+f = lambda v: dict(fps=v, **{"fps.low1": [x * .8 for x in v], "frame_ms": [1000 / x for x in v], "frame_ms.p99": [1300 / x for x in v], "nvml_w": [400] * len(v)})
+v = [[float(x) for x in a.split(",")] for a in sys.argv[1:]]
+print(json.dumps(dict(display=dict(width=3840, height=2160, refresh=240), method=dict(rounds_run=len(v[0])), results=[dict(label=n, samples=f(x)) for n, x in zip(("2d", "3d", "3d-e"), v)])))
+P
+}
+reset() { echo fine >"$T/how"; : >"$T/calls"; echo none >"$T/person"; echo 30000 >"$T/free"; cp "$T/ini" "$at/renderer.ini"; bench 150,151,150 85,86,85 90,90,91; }
+run() { (cd "$W" && "$L/perf" "$@") >"$T/o" 2>&1; }
+valid() { python3 -c 'import json, sys; assert list(json.load(open(sys.argv[1])).values()) == [3840, 2160, 1920, 1080, 1, 0, 0]' "$at/renderer.ini"; }
+reset; run prep; r=$?
+ok "prep: size, render size, no limits, HDR setting kept" '((r == 0)) && valid && grep -q "display=3840x2160@240 sight=on display.hdr=off" "$T/calls" && ! grep -q "lab launch" "$T/calls"'
+reset; run prep hdr; ok "prep hdr" 'grep -q "display.hdr=on" "$T/calls"'
+reset; echo "Some Game" >"$T/person"; run prep; r=$?; ok "prep: not while the person plays" '((r != 0)) && cmp -s "$T/ini" "$at/renderer.ini" && ! grep -q "lab edit" "$T/calls"'
+reset; echo 9000 >"$T/free"; run prep; r=$?; ok "prep: not with little memory" '((r != 0)) && ! grep -q "lab edit" "$T/calls"'
+reset; INSTANCE=control run prep; r=$?; ok "only our instances" '((r != 0)) && [[ ! -s $T/calls ]]'
+reset; run run 3; r=$?; ok "run: judged first, trace off, under the lock, a result" '((r == 0)) && [[ $(grep -n "slot on3d" "$T/calls" | cut -d: -f1) -lt $(grep -n "lab bench" "$T/calls" | cut -d: -f1) ]] && grep -q "trace\]enabled=0" "$T/calls" && grep -q "lab bench overlap-perf --gpu .*--rounds 3 .*--variant 3d-e=" "$T/calls" && grep -q "  57%" "$T/o" && grep -q "^usable" "$T/o"'
+reset; echo no3d >"$T/how"; run run 3; r=$?; ok "run: no 3D, no measurement" '((r != 0)) && ! grep -q "lab bench" "$T/calls"'
+reset; echo nobench >"$T/how"; run run 3; r=$?; ok "run: a bench that fails is said" '((r != 0)) && grep -q "NO RESULT: exit 1" "$T/o"'
+reset; bench 60,60,60 59.9,60,60 60,60,60; run report "$T/bench.json"; r=$?; ok "report: a frame limit is seen" '((r != 0)) && grep -q "a limit, not the cost" "$T/o"'
+reset; bench 150,170,130 85,86,85 90,90,91; run report "$T/bench.json"; r=$?; ok "report: noise is seen" '((r != 0)) && grep -q "rounds differ" "$T/o"'
+reset; bench 150,151,150 150,150,151 90,90,91; run report "$T/bench.json"; r=$?; ok "report: 3D that costs nothing" '((r != 0)) && grep -q "was it on" "$T/o"'
+mask() { taskset -pc "$(cat "$T/pid")" | sed 's/.*: //'; }; before=$(mask)
+reset; run cache 2; r=$?
+ok "cache: all, large, large, all, and put back" '[[ $(grep ^mask "$T/calls" | paste -sd" ") == "mask $before mask 0,1 mask 0,1 mask $before" ]] && [[ $(mask) == "$before" ]] && grep -q "all 32.*2d" "$T/o" && grep -q "rounds overlap: no difference shown" "$T/o"'
+echo 64K >"$T/cpus/cpu2/cache/index3/size"; reset; run cache 1; r=$?; ok "cache: not where it can't tell the large one" '((r != 0)) && grep -q "no larger cache" "$T/o" && ! grep -q "lab bench" "$T/calls" && [[ $(mask) == "$before" ]]'
+reset; run profile 1; r=$?; ok "profile: 2D, then 3D" '((r == 0)) && [[ $(grep -c "call overlap-perf profile 1 profile-" "$T/calls") == 2 ]] && [[ -s $T/out/profile-2d.txt && -s $T/out/profile-3d.txt ]]'
+# others.py by itself: a process that is only there in one round, more of one that is always there, and what came and went unseen
+python3 - "$T/oth" <<'P'
+import json, os, sys, time
+d = sys.argv[1]; os.makedirs(d + "/out"); t = time.time() - 1000
+base = [[.4, "steamwebhelper"]]
+rows = lambda a, b, other, unseen=.1: [dict(t=t + i + 1, s=1, other=other, sum=sum(o[0] for o in other), unseen=unseen, big=i % 2 == 0) for i in range(a, b)]
+l = rows(0, 20, base) + rows(30, 50, base + [[.15, "ffmpeg"]]) + rows(60, 80, [[.8, "steamwebhelper"]]) + rows(90, 110, base, .9) + rows(120, 140, base)
+open(d + "/f", "w").write("".join(json.dumps(x) + "\n" for x in l))
+for k, n in enumerate(("2d-r1", "3d-r1", "2d-r2", "3d-r2", "2d-r3")):
+    f = f"{d}/out/{n}.samples.jsonl"; open(f, "w").write('{"t_s": 0.0}\n{"t_s": 20.0}\n'); os.utime(f, (t + 30 * k + 20,) * 2)
+P
+python3 -I "$L/others.py" report "$T/oth/f" "$T/oth" >"$T/o"; r=$?
+ok "others: which rounds were touched" '((r == 1)) && [[ $(cut -c1-13 "$T/o" | tr -s " " | paste -sd,) == "quiet 2d-r1,TOUCHED 3d-r1,TOUCHED 2d-r2,TOUCHED 3d-r2,quiet 2d-r3" ]] && grep -q "3d-r1.*ffmpeg 0.15" "$T/o" && grep -q "large cache 50 %" "$T/o"'
+((fails)) && { echo "$fails FAILED"; exit 1; }; echo PASSED

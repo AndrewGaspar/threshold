@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# long: the long run in the shipped configuration (LAB.md, "Launch E"). Each step by hand, a look at the picture before the next one.
+#   long start          nobody plays, new instance if there is none, network, guard, /dev/ntsync there, launch, ntsync really open
+#   (menus: `menus look`, then `menus do sN`, until the world is there)
+#   long on             3D on: only mode=sbs, plus the trace, which only logs. Prints every setting in use
+#   long ask            pause menu, Load, the first save: a picture of the question. Only if it is the right save:
+#   long scene [S]      confirm, start it, a picture every second from 60 s on, S (75) seconds in all
+#   long walk MIN       walk and turn
+#   long report [LOG]   what the log says so far: time and pairs per stage, stalls, faults, and per cutscene the history restarts
+# Needs RELEASE; INSTANCE is overlap-long unless set.
+set -euo pipefail
+SELF=$(realpath "$0"); L=$(dirname "$SELF"); cd "$L/../../.."
+export INSTANCE=${INSTANCE:-overlap-long} PROTON=${PROTON:-GE-Proton11-12-hypxr-aw2} NOFSYNC= SYNC=ntsync QUIVER_SOURCE=agent:overlap QUIVER_LAB_OWNER=claude:overlap
+export OUT=${OUT:-$PWD/build/slot}; mkdir -p "$OUT"; S=${SLOT:-$L/slot}; U=${TICK:-1}   # TICK=0: no waiting, for the test
+HOST=rayblaster; . "$L/net"
+nap() { sleep "$(( $1 * U ))"; }
+pic() { Q shot "$INSTANCE" "$OUT/$1.png" --settle 0 >/dev/null; }
+folder() { Q logs "$INSTANCE" 2>/dev/null | grep -oE '/[^ ]*rayblaster[^ ]*' | head -1 | sed 's|/overlap.log$||'; }
+case ${1:-} in
+start)
+  : "${RELEASE:?which build in build/release}"
+  c=$("$S" check); echo "$c"
+  grep -q "person's game: none" <<<"$c" || { echo "STOP: the person may be playing"; exit 1; }
+  ! grep -qE 'NOT THE KNOWN|WRONG' <<<"$c" || { echo "STOP: not the known files"; exit 1; }
+  grep -q 'instance: exists' <<<"$c" || "$S" create saves-ok
+  "$S" up
+  Q exec "$INSTANCE" -- ls -l /dev/ntsync || { "$S" stop; echo "STOP: no /dev/ntsync in there, no launch"; exit 1; }
+  if "$S" run0; then echo "$(date +%T) start: ntsync" >"$OUT/sync.txt"
+  else echo "STOP: look at the lines above, then 'slot stop'"; exit 1; fi ;;
+on)
+  "$S" on3d; Q set "$INSTANCE" 'install:overlap.ini:[trace]interval_ms=1000' >/dev/null
+  l=$(folder)/overlap.log; tr -d '\r' <"$l" | grep -oE 'stereo\.[a-z_]+ = .*' | awk '{v[$1]=$0} END{for(k in v)print v[k]}' | sort | tee "$OUT/settings.txt"
+  # Anything but mode that isn't what the build ships would make the run say less.
+  bad=$(while read -r k _ v; do w=$(sed -nE "s/^${k#stereo.} = (.*)/\1/p" "build/release/$RELEASE/overlap.ini"); [[ $k == stereo.mode || $w == "$v" ]] || echo "$k is $v, ships $w"; done <"$OUT/settings.txt")
+  [[ -z $bad ]] || { echo "NOT THE SHIPPED SETTINGS: $bad"; exit 1; } ;;
+ask)
+  "$S" live; Q key "$INSTANCE" Escape; nap 3; Q click "$INSTANCE" 0.085 0.413; nap 4; Q click "$INSTANCE" 0.14 0.42; nap 2; pic ask
+  echo "look at $OUT/ask.png: the question, and the right save behind it?" ;;
+scene)
+  "$S" live; d=$OUT/scene-$(date +%H%M%S); mkdir "$d"; Q key "$INSTANCE" Return; nap 20; pic load; Q key "$INSTANCE" space
+  s=$SECONDS e=$(( SECONDS + ${2:-75} * U ))
+  while (( SECONDS < e )); do
+    if (( SECONDS - s >= 60 )); then Q shot "$INSTANCE" "$d/$(( SECONDS - s ))-$(date +%N).png" --settle 0 >/dev/null || true; else sleep 1; fi
+    "$S" live >/dev/null || { "$S" live || true; exit 1; }
+  done
+  "$S" live; "$SELF" report | grep scene || echo "NO SCENE SEEN in the log: look at $OUT/load.png" ;;
+walk)
+  e=$(( SECONDS + ${2:?minutes} * 60 * U )) i=0
+  while :; do
+    i=$(( i + 1 )); k=w; (( i % 4 )) || k=s; x=500; (( i % 6 < 3 )) || x=-300
+    Q key --hold 2000 "$INSTANCE" $k; Q mouse "$INSTANCE" --steps 60 $x 0; nap 3
+    "$S" live >/dev/null || { "$S" live || true; exit 1; }
+    (( SECONDS < e )) || break
+  done
+  "$S" sync ntsync && echo "$(date +%T) after walking: ntsync" >>"$OUT/sync.txt" ;;
+report) l=${2:-$(folder)/overlap.log}; "$L/runreport" "$l"; [[ -n ${2:-} || ! -e $OUT/sync.txt ]] || cat "$OUT/sync.txt" ;;
+*) sed -n '2,/^set/p' "$SELF" | grep '^#'; exit 2 ;;
+esac
