@@ -1,14 +1,16 @@
 """On rayblaster: gives the lab instance the person's renderer.ini, but for what 3D and the lab need. Theirs is only read.
-  settings.py INSTANCE [WIDTHxHEIGHT [hdr] [rays] [half] [nograin] [fg]]
+  settings.py INSTANCE [WIDTHxHEIGHT [hdr] [rays] [half] [nograin] [fg] [asis]]
 default 1920x1080, SDR; hdr: HDR as they have it; rays: ray tracing, path tracing and Ray Reconstruction too (3D stays off then, but
 for the option ray_tracing); half: DLSS renders at half the size (Performance), not at two thirds; nograin: without film grain;
-fg: DLSS frame generation in dynamic mode from the first picture, as after choosing it in the game's menu (needs stereo.frame_gen)"""
+fg: DLSS frame generation in dynamic mode from the first picture, as after choosing it in the game's menu (needs stereo.frame_gen);
+asis: the settings of their 3D profile in Quiver (its own copy, not Steam's), with their render size, V-Sync and target rate"""
 import glob, json, os, sys
 
 os.chdir(os.path.expanduser("~"))
 at = "drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant/renderer.ini"
 lab = f"Games/quiver-lab/instances/{sys.argv[1]}/prefix/{at}"
-theirs = json.load(open(f".local/share/Steam/steamapps/compatdata/3669870/pfx/{at}"))
+profile = f".local/share/quiver/mods/steam-3669870/profiles/pxpkgc8/prefix/{at}"
+theirs = json.load(open(profile if "asis" in sys.argv else f".local/share/Steam/steamapps/compatdata/3669870/pfx/{at}"))
 new = dict(theirs)
 # 3D doesn't work with these.
 for k in theirs:
@@ -23,6 +25,8 @@ if "nograin" in sys.argv:
     new["m_bFilmGrain"] = False
 new.update(m_iOutputResolutionX=w, m_iOutputResolutionY=h, m_iRenderResolutionX=int(w * part), m_iRenderResolutionY=int(h * part),
            m_iLastWindowSizeX=1280, m_iLastWindowSizeY=720, m_eVSync=0)
+if "asis" in sys.argv:
+    new.update({k: theirs[k] for k in ("m_iRenderResolutionX", "m_iRenderResolutionY", "m_eVSync")})
 if "hdr" not in sys.argv[3:]:
     new["m_eHdrQuality"] = 0
 elif not theirs.get("m_eHdrQuality"):

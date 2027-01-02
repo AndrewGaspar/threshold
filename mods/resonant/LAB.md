@@ -1342,3 +1342,33 @@ Instance `aberrant-fg-pt`, two starts of the frozen package (dxgi.dll c32ef84257
 | No limit, under the GPU lock (intervals between presents, generated ones included) | Standing 10 s: 232 and 235 fps, 1 % low 186 and 191, p99 5.1 and 4.9 ms. Walking and turning, 30 s and 120 s: 229 and 229 fps, 1 % low 170 and 174, p99 5.5 and 5.3 ms. No pause of 300 ms or more. |
 
 Not covered: the mod's page in Quiver (the lab changes aberrant.ini), V-Sync on, a real display, other rooms.
+
+## Why it ran slowly on 2027-01-01: what the records say, and the run that is to answer the rest (prepared, NOT RUN)
+
+The person's session of 12:40:00 to 13:09:35 on rayblaster (0.4.2, profile "Aberrant 3D"): 34 rendered and 75 shown pictures a second, 11,895 "hitches". From records only: Quiver's `perf
+history --json` and launch log, `upper/aberrant.log`, the profile's `renderer.ini`, file times. [M] measured then, [I] inferred.
+
+- **The game had its frame generation off for about 1155 of 1766 s** [M, the log's `frame generation: two eyes: mode 0/3` lines]: 279 to 848 s, and from 1378 s to the end, each about 3 s after an
+  autosave, and some short ones. On 12-30 at 11:12 it was 704 of 3088 s (the log stops with the last line, so the last stretch is taken to go on to the end). What was on the screen then isn't known: a scene or a conversation [I].
+- **No stutter of long pauses** [M]: 99.9 % of the pictures took 49.1 ms or less, so at most some 130 longer ones in 29 minutes. But the slowest 5 % took 46.3 to 49 ms: at least 306 s at 20 to 22 pictures a second, evenly slow.
+- **"Hitches" don't measure it** [M]: sessions without our mod have 46,818, 54,312 and 78,580 of them. At most 130 of the 11,895 can be pictures longer than 49.1 ms. How Quiver counts them isn't known here.
+- **The person changed the game's settings at 12:55:41** [M, file time; the mod rebuilt its textures at 894, 922 and 936 s]: DLSS renders 2560x1440 (Quality) since; the mod's line at the start of the session says 960x1080 an eye,
+  which is Performance. So the last stretch had 1.78 times the pixels [I]. In the lab Quality cost a third more (49.7 against 65.5 pairs a second): not enough for 46 ms.
+- **The same between this session and the one of 02:52 that night, which had 53 rendered and 132 shown** [M]: mod, options, Proton (GE-Proton11-19-hypxr-r2), Quiver's environment, kernel, driver, display (165 Hz, no VRR). So none of them alone is the cause.
+- The morning of 12-30 (56 rendered) is no measure: by its textures it ran without path tracing until its last 20 s [I].
+- Not on record: the kernel's log and memory pressure of that hour. Nothing else of Quiver's or the agents' ran from 12:40 to 13:09 [M, activity log].
+
+**Open, and the part that answers it.** One start, `P=mods/resonant/lab/night`, instance `aberrant`, the build 8363081 (0.4.2 + picture without HUD + warp), the save `user-0101-scene` (a copy of the newest autosave, 13:03:02,
+3 s before the last slow stretch), the profile's own settings (`ASIS`), 165 Hz, V-Sync on, no limit of ours. Unlike theirs: a lab session, HDR on, film grain off. Before: `$P put slow saves`; the instance's owner asked. 30 minutes at most, the guard ends it.
+
+| min | command | question | reads as |
+|---|---|---|---|
+| 0 to 4 | `$P start slow`, `Continue` | | |
+| 4 to 6 | `$P rates 90` at once | does generation go off by itself (`mode 0`), and does the cutscene signal say why? About 21 pairs? | yes: it is this place, not that day. 40 or more: something of that day; then start again, later and only if allowed, with Quiver's three switches off one by one (`QUIVER_STEAM_OVERLAY_3D`, `QUIVER_REPLAY_3D`, `QUIVER_SIGHT_INPUT`) |
+| 6 to 13 | `$P slow` | Quality against Performance, 3D against flat, three rounds | flat as slow as half of 3D's rate allows: the scene costs that. Flat far more than twice as fast: our second eye costs too much there. Card below 90 %: it waits for something else, look at `waited for memory` and the processor |
+| 13 to 15 | `$P rates 60` in play | what play gives with the same settings | |
+| 15 to 21 | nav.md, step 4 (`half_width = 0`, `[debug] without_hud` 0 and 1) | the picture without HUD at full width | |
+| 21 to 28 | nav.md, steps 1 to 3, no `travel` | the warp | |
+| 28 | `$P down`, `$P restore` | | |
+
+Any new Xid or NVRM line ends it, and nobody starts again without the person.

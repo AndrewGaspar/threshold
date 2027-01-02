@@ -9,6 +9,7 @@
 #                               The mod's limit of 60 pictures a second is added to that file (CAP=0: not; VKCAP=60: vkd3d's instead, for a build
 #                               without it, and then for the whole launch). Only the timing parts lift it. An uncapped menu ran at over 200
 #                               FG=1: the game's own frame generation on (dynamic) from the start, in the lab's copy of its settings
+#                               ASIS=1: render size, V-Sync and target rate as in their 3D profile; HZ=165: the display's rate (240)
 #                               PLAIN=1: the game without our mod, the same settings; only `shot`, `key`, `down` then, and the guard sees no hang
 #                               VKCONFIG=fault: vkd3d logs the driver's report of a fault at a lost device; not for timing, its cost isn't known. Proton has vkd3d say nothing otherwise
 #   shot N, key K               into the world and through menus: a look before each key; `key` takes the next picture itself (shots `menu-TIME-K.png`)
@@ -41,7 +42,7 @@ launch)
   memory_free_ok || exit 1
   keep_kernel start || exit 1
   "$me/session" unwatch 2>/dev/null; rm -f "$OUT/ABORT" "$OUT/stalls"; date +%s >"$OUT/t0"
-  "$me/session" settings 3840x2160 hdr rays half $([[ $how == off ]] || echo nograin) ${FG:+fg} || exit 1
+  "$me/session" settings 3840x2160 hdr rays half $([[ $how == off ]] || echo nograin) ${FG:+fg} ${ASIS:+asis} || exit 1
   trap 'wallpaper restore' EXIT; wallpaper pause "$END" || exit 1
   # 3D off is the package's own file. On: the same file with the person's three choices.
   S "cd $T || exit 1; pkill -f '[l]ongrun.py .*$I'; rm -rf STOP BAD PART samples.jsonl bad-state.json shots perf costs monitor.log parts.log launch.log run
@@ -50,7 +51,7 @@ launch)
      [ ${CAP:-60} = 0 ] || grep -q '^max_fps' run/aberrant.ini || printf '\\n[debug]\\nmax_fps = ${CAP:-60}\\n' >>run/aberrant.ini
      [ -z '${EXTRA:-}' ] || python3 -I night.py ini run/aberrant.ini ${EXTRA:-} || exit 1  # lab/night's
      echo ${VKCAP:-0} >VKCAP; echo menu >PART; grep -E '^(mode|ray_tracing|half_width|output) =' run/aberrant.ini" || exit 1
-  S "$Q edit $I net=quiver-only proton=$PROTON mod_dir=\$HOME/$T/run display=3840x2160@240 display.hdr=on sight=on log_file=run:aberrant.log \
+  S "$Q edit $I net=quiver-only proton=$PROTON mod_dir=\$HOME/$T/run display=3840x2160@${HZ:-240} display.hdr=on sight=on log_file=run:aberrant.log \
        'reload_pattern=config (loaded|reloaded)' dll.dxgi=n,b env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= env.VKD3D_FRAME_RATE=${VKCAP:-} env.VKD3D_CONFIG=${VKCONFIG:-} env.VKD3D_DEBUG=${VKCONFIG:+err} &&
      quiver lab up $I && quiver lab exec $I -- test -w /dev/ntsync" || { echo "the instance isn't ready"; L down $I; exit 1; }
   # The guard first, with its end as a time of day: nothing after this needs us.

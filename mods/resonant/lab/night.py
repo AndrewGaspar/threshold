@@ -5,7 +5,7 @@ same place. lab/night starts it. The guard and longrun.py's monitor watch it lik
   night.py act INSTANCE PART [ARG ...]      one part; it presses nothing but walking and looking, in `forms` the one key it is given, in `fight` attacks and dodges
   night.py times                            how long the parts take, counted from the same lists (on any machine)
 """
-import json, os, sys, threading, time
+import json, os, subprocess, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import longrun as lr
@@ -256,7 +256,52 @@ def halves():
     arm("full-again", {"half_width": 0}, then=slow_turn())
 
 
-PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
+def second():
+    """Counters that only grow, and what the card and the memory do now."""
+    s = lr.state() or {}
+    p = s.get("pair", {})
+    fg = p.get("fg", {})
+    try:
+        q = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,clocks.sm,power.draw,memory.used", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5).stdout
+        card = [float(x) for x in q.split(",")]
+        if len(card) != 4:
+            raise ValueError
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        card = [0, 0, 0, 0]
+    try:
+        stall = int(open("/proc/pressure/memory").read().rsplit("total=", 1)[1])  # microseconds in which everything waited for memory
+    except (OSError, IndexError):
+        stall = 0
+    return {"t": time.time(), "pairs": p.get("pairs", 0), "presents": s.get("presents", 0), "late": s.get("late", 0), "mode": fg.get("mode"), "now": fg.get("now"),
+            "scene": (p.get("closeup") or s.get("closeup") or {}).get("signal"), "card": card, "stall": stall}
+
+
+def rates(name, seconds):
+    """One line a second into rates.jsonl, and the mean of them here."""
+    rows = [second()]
+    for _ in range(seconds):
+        if lr.ended():
+            break
+        lr.nap(1)
+        rows.append(second())
+        with open("rates.jsonl", "a") as f:
+            f.write(json.dumps({"arm": name, **rows[-1]}) + "\n")
+    a, b = rows[0], rows[-1]
+    dt, n = max(b["t"] - a["t"], .001), len(rows[1:]) or 1
+    card = [sum(r["card"][i] for r in rows[1:]) / n for i in range(4)]
+    lr.say(f"{name:12} {(b['pairs'] - a['pairs']) / dt:5.1f} pairs, {(b['presents'] - a['presents']) / dt:5.1f} updates a second; generation mode {sorted({str(r['mode']) for r in rows})}, "
+           f"cutscene signal {sorted({str(r['scene']) for r in rows})}, card {card[0]:.0f} %, {card[1]:.0f} MHz, {card[2]:.0f} W, {card[3]:.0f} MiB, late {b['late'] - a['late']}, waited for memory {(b['stall'] - a['stall']) / 1000:.0f} ms")
+
+
+def slow():
+    """What a second costs here: DLSS Quality (theirs at the end of 2027-01-01) and Performance, in 3D and flat. Interleaved, since a scene goes on meanwhile."""
+    for n in range(3):
+        for name, kv in (("quality", {"renderer": "render2560x1440"}), ("performance", {"renderer": "render1920x1080"}),
+                         ("perf-flat", {"renderer": "render1920x1080", "mode": "off"}), ("qual-flat", {"renderer": "render2560x1440", "mode": "off"})):
+            arm(name, kv, settle=3, pictures=0 if n else 1, then=lambda: rates(f"{name} {n + 1}", 8))
+
+
+PARTS = {"rates": lambda: rates("as it is", int(args[0])), "slow": slow, "basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
          "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "same": same, "page": page, "watch": watch, "fight": fight, "halves": halves}
 
 
@@ -296,7 +341,7 @@ def times():
     lr.together = lambda *c: nap(each["key"])
     lr.conf = lambda k: values.get(k, "sbs" if k == "mode" else "")
     for part in PARTS:
-        now[0], args = 0.0, {"specks": ["900", "600"], "forms": ["sbs", "Return"], "hallway": ["walk"], "flames": ["11"], "watch": ["40"], "fight": ["40"]}.get(part, [])
+        now[0], args = 0.0, {"specks": ["900", "600"], "forms": ["sbs", "Return"], "hallway": ["walk"], "flames": ["11"], "watch": ["40"], "rates": ["300"], "fight": ["40"]}.get(part, [])
         home.clear()
         act()
         print(f"{part:14} {now[0] / 60:4.1f} min")
