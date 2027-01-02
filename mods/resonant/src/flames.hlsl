@@ -47,7 +47,7 @@ float shift(uint v) { return at_zero + per_depth * (float(v) * (1. / 4294967296.
     const float gap = float(a + b) - (shift(r) - shift(l)) * w;  // between the two, for the first eye
     if (l != 0 && r != 0 && gap < 2.5) {
       v = min(l, r);
-      s = l < r ? -float(a) / w - shift(l) : float(b) / w - shift(r);
+      s = l < r ? -float(a + 1) / w - shift(l) : float(b + 1) / w - shift(r);  // one further in: the last one has some of the nearer one's colour
     }
   }
   depth_out[id.xy] = v;
@@ -60,7 +60,8 @@ float shift(uint v) { return at_zero + per_depth * (float(v) * (1. / 4294967296.
   const float2 uv = (float2(id.xy) + .5) / float2(colour_size);
   const int2 at = int2(uv * float2(depth_size)), last = int2(depth_size) - 1;
   float s = from[uint2(at)];
-  if (s > 8.) {
+  const bool searched = s > 8.;
+  if (searched) {
     uint best = 0;
     [loop] for (int y = -2; y <= 2; y++)
       [loop] for (int x = -2; x <= 2; x++) {
@@ -70,5 +71,9 @@ float shift(uint v) { return at_zero + per_depth * (float(v) * (1. / 4294967296.
       }
   }
   const float u = uv.x + s;
+  if (searched && s < 8. && u >= 0. && u < 1.) {  // what has a depth of its own there is at its own place already, not here too
+    const uint v = depth[uint2(u * float(depth_size.x), at.y)];
+    if (v > kNone && abs(shift(v) + s) * float(depth_size.x) > 1.) s = 9.;
+  }
   colour_out[id.xy] = s > 8. || u < 0. || u > 1. ? float4(0, 0, 0, 0) : colour.SampleLevel(smooth, float2(u, uv.y), 0);
 }

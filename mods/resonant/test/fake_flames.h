@@ -27,8 +27,6 @@ static struct {
   int taken = 0, given = 0, again = 0, faults = 0;
   uint32_t random = 1;
   const Flame* camera = nullptr;
-  uint8_t list[0x1000];                   // the engine's command list
-  void* list_at = list;
 } flames;
 
 static float to_float(uint16_t h) {
@@ -233,15 +231,14 @@ static void t_dispatch(void* shader, void* command, void*) {  // the command's t
     flame_depth(to, to - kZ0 + kC0, *flames.camera);
   }
 }
-static void** t_list_now() { return &flames.list_at; }
-static void t_list_again() { flames.again++; }
+static void t_list_again() { flames.again++, flames.faults += !at_of<uint64_t>(ctx, 0xc38); }
 
 static void flames_render(const uint8_t* options, const std::vector<int>& steps) {
   Flame eye;
   for (int b = 0; b < kBands; b++) eye.at[b] = flame_place(options, kFlameU[b], kBandZ[b]);
   eye.box = flame_place(options, .5, kBoxZ);
   flames.camera = &eye;
-  at_of<void*>(flames.list, 8) = hall.list;
+  at_of<void*>(ctx, 8) = hall.list;  // the engine's command list
   for (int i : steps) {
     uint8_t* c = commands[i].b;
     if (at_of<void*>(c, 0) == base + 0x52065a8) {
@@ -333,7 +330,7 @@ static int test_flames() {
       }
     return wrong;
   };
-  // The box: at its place to a texel of the depth, nothing of it elsewhere, no gap beside it, and there the colour and depth of what is behind.
+  // The box: at its place to a texel of the depth, nothing of it elsewhere (but for one pixel, where the first eye's edge was between two), no gap beside it, and there the colour and depth of what is behind.
   auto box = [&] {
     const Flame& f = flames.shown[1];
     int wrong = 0;
@@ -354,7 +351,7 @@ static int test_flames() {
     const double u = unlike();
     const int d = depths(), b = box();
     if (u > .03 || d) printf("     unlike %.3f, depths wrong %d\n", u, d);
-    return place && u <= .03 && !d && !b;
+    return place && u <= .03 && !d && b <= 1;
   };
   auto textures = [&] { return flames.taken - flames.given; };
 
@@ -374,7 +371,7 @@ static int test_flames() {
   ini(false), updates(1);
   CHECK(steps(2));
   updates(2);
-  CHECK(steps(2) && apart("each its own, 3 later") < 30);  // it went on from the first one's
+  CHECK(steps(2) && apart("each its own, 3 later") < 8);  // it went on from what it had been given
   updates(100);
   CHECK(steps(2) && apart("and after 100") > 8);
   ini(true), updates(3);

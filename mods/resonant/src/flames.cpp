@@ -233,7 +233,8 @@ struct Now {
   Constants k{};
   bool done = false;
 } g_now;
-std::set<uint32_t> g_stale;  // the second eye's textures that weren't written by its own steps
+std::set<uint32_t> g_stale;  // the second eye's textures that its own steps would have written
+std::set<uint32_t> g_moved;  // what we write: the game has two of each, in turn, so the last one is right as well
 int g_missed = 0;
 
 bool init() {
@@ -415,7 +416,7 @@ void flames_begin(void* renderer, const uint8_t* view, const double shift[2], do
         room(colour, depth) && (g_fence->GetCompletedValue() >= g_slots[g_slot] || no("the GPU is behind"))) {
       g_now.k.depth_size[0] = depth.w, g_now.k.depth_size[1] = depth.h, g_now.k.colour_size[0] = colour.w, g_now.k.colour_size[1] = colour.h;
       g_now.compose = g.compose, g_now.colour = g.colour, g_now.depth = g.depth;
-      g_stale.insert({g.colour, g.depth}), g_stale.insert(g.written.begin(), g.written.end());
+      g_moved.insert({g.colour, g.depth}), g_stale.insert(g.written.begin(), g.written.end());
       if (!std::exchange(g_said, true) || g_steps != g.steps.size() || g_needed != g.needed)
         TH_LOG("flames: one fluid for both eyes: %u x %u, depth %u x %u; the second eye leaves %u commands out, %u more are needed by others", colour.w, colour.h,
                depth.w, depth.h, unsigned(g.steps.size()), g.needed);
@@ -424,10 +425,11 @@ void flames_begin(void* renderer, const uint8_t* view, const double shift[2], do
       return;
     }
   }
-  if (g_stale.empty()) return;
-  // The second eye goes on by itself: from the first one's fluid, not from what was left in its own.
+  if (g_moved.empty()) return;
+  // The second eye goes on by itself: from the flames it has, and for the rest of the fluid from the first one's, not from what was left in its own.
+  for (uint32_t h : g_moved) g_stale.erase(h);
   feedback_forget({g_stale.begin(), g_stale.end()});
-  g_stale.clear(), g_forgotten++;
+  g_stale.clear(), g_moved.clear(), g_forgotten++;
 }
 
 void flames_leave_out(std::vector<uint8_t*>& commands) {
