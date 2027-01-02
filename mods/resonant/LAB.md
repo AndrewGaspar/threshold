@@ -645,6 +645,8 @@ The build is wip/aberrant-hiss with wip/aberrant-nav, branch `wip/aberrant-hiss-
 What it is: Quiver's debug build of vkd3d-proton, which lists every step of a few frames (Quiver's design/FRAME-INSPECT.md, "Two listings of a game with a mod, on another machine"). The question: does
 `hiss_once` really leave out the second fluid's simulation? Expected: its shaders run twice as often with 0 as with 1, and our four steps (clear, scatter, settle, paint) run once a frame with 1, never with 0.
 
+Checked without a game (2027-01-02, laptop): the frozen `dxgi.dll` and the inspector work in one process, 3 of 3 listings right, on the RTX 5070 with the images bound to shaders and on the integrated GPU without them (Quiver's `frame_inspect_proxy`). No Xid.
+
 Needed first: a Quiver on rayblaster that has `quiver lab frame` (r2988 there doesn't; `start inspect` refuses without it). Then `lab/night put inspect saves`: the scripts, the two DLLs (sums checked) and the save. Build, save, resolution and settings are those of `flames-once`.
 
 | | | min |
