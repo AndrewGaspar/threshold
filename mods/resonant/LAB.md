@@ -640,6 +640,40 @@ The build is wip/aberrant-hiss with wip/aberrant-nav, branch `wip/aberrant-hiss-
 | `pair.flames.why` not empty with 1 | it refused; nothing was tested |
 | anything odd elsewhere in the picture after the flames | the command list's state wasn't put back whole: 0 at once, no further look |
 
+## The frame inspector: the plan (one start, at most 20 minutes; rehearsed with stand-ins, never run with the game; after the run above, waits for its own "go")
+
+What it is: Quiver's debug build of vkd3d-proton, which lists every step of a few frames (Quiver's design/FRAME-INSPECT.md, "Two listings of a game with a mod, on another machine"). The question: does
+`hiss_once` really leave out the second fluid's simulation? Expected: its shaders run twice as often with 0 as with 1, and our four steps (clear, scatter, settle, paint) run once a frame with 1, never with 0.
+
+Needed first: a Quiver on rayblaster that has `quiver lab frame` (r2988 there doesn't; `start inspect` refuses without it). Then `lab/night put inspect saves`: the scripts, the two DLLs (sums checked) and the save. Build, save, resolution and settings are those of `flames-once`.
+
+| | | min |
+|---|---|---|
+| `lab/night start inspect` | `inspect=frame` and the two DLLs; refuses below 10400 MiB free (a recording takes up to 512 MB); comes down again if the inspector isn't in the game's folder. Then Continue, a look before each key | 4 |
+| into the Gap | as above, to the red box; then nobody touches anything | 3 |
+| `lab/night inspect` | `hiss_once` 0, 1, 0: 6 s to settle, one picture, 4 frames listed each time; pairs must go on after each | 3 to 5 |
+| `lab/night down` | also sets `inspect=off` | 1 |
+| `lab/night listings` | the game is down by then: copies the listings here and compares them (`tools/frame-diff` of Quiver) | (0) |
+
+11 to 13 minutes of the slot; the guard ends it at 20.
+
+**One launch with `inspect=off` must come before the next timing run on `aberrant`.** The DLLs leave the game's folder only at a launch, not at `down`. Every `longrun launch` without `INSPECT=1` sets it off and comes down again if the inspector is still there.
+If the guard took the game down, run `lab/night down` all the same: it is what sets `inspect=off`.
+
+The guard meanwhile: `lab/night inspect` writes until when a frame is recorded (`RECORDING`, two minutes at most). Until then a present that stands still is forgiven if it goes on within 20 s of the mod's report (which comes after 5 s); otherwise
+it is a hang as ever. An Xid, an awake screen, a stream or a game of the person's end the run as always. Offline: `STALL=1 lab/rehearse`.
+
+Listings hold the game's shader hashes and resource names: they go to `~/.cache/threshold/scratch/aberrant/listings`, never into the repository. `lab/listings.py` prints numbers only; only those and our conclusions come into notes.
+
+| Outcome | Means |
+|---|---|
+| some shaders 2 : 1, ours 0 : 1, the third listing like the first | as meant: the numbers say how many steps a frame are saved |
+| nothing 2 : 1, ours once | moved, but the second simulation still runs: wrong commands left out |
+| nothing 2 : 1, ours never | it refused: `pair.flames.why` in listings.jsonl |
+| ours more than once | several pools or several calls a frame: look at the order of the steps |
+| the third listing unlike the first | the picture moved on by itself, or switching back leaves something: compare `two-two2.txt` |
+| incomplete, or "too few presents" | nothing about the flames; the inspector's limits with this game |
+
 ## The Hiss' flames, and a fight: the plan (run on 30 December, r29 to r32; results below)
 
 Quiver on rayblaster is r2840 since 30 December, 12:07: it can record 3D replays from inside a game (`QUIVER_REPLAY_CAPTURE_SOCKET`). Each launch says whether the game has that variable (`replay recording in the game: no`).

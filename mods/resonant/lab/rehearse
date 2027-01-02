@@ -8,6 +8,7 @@
 # RAYS3D=1: only the launch with rays in both eyes: every gate, a fault in one, half width failing, and a made-up Xid that must end it all.
 # LONG=1: only the longer run with the exact package (lab/longrun): both launches, a fault in the middle, no guard, the end time, a made-up Xid.
 # NIGHT=1: only the evening's parts (lab/night): every part, the wrong build, a fault, the saves put back, a made-up Xid.
+# STALL=1: only the guard: a present that hangs, with and without a frame being recorded.
 # HDR=1: only the 3840x2160 launch, whole and with each fault its checks are there for.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
@@ -77,6 +78,8 @@ elif a[0] == "launch":
         if not os.environ.get("STAYS"): os.path.exists(I + "/install/dxgi.dll") and os.remove(I + "/install/dxgi.dll")
         os.remove(log); mod = ""
     else: mod = a[a.index("--mod") + 1] + "/aberrant.ini"
+    core = I + "/install/D3D12Core.dll"
+    if not os.environ.get("LEFT"): open(core, "w").write("VKD3D_FRAME_INSPECT_DIR" if load("edit", {}).get("inspect") == "frame" else "the game's own")
     if os.path.exists(mod): open(ini, "w").write(open(mod).read())
     if mod: open(log, "a").write("swapchain\n" + ("" if os.environ.get("NOPROBE") else "probe: constants 1, shaders 1, UI 1\n"))
     import subprocess
@@ -84,6 +87,22 @@ elif a[0] == "launch":
     os.path.exists("/dev/shm/wine-stand-in-fsync") and os.remove("/dev/shm/wine-stand-in-fsync")
     g = subprocess.Popen(["CONTROLResonant.exe", "90"], executable="/usr/bin/sleep", pass_fds=[f.fileno()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     open(home + "/game", "w").write(str(g.pid))
+elif a[0] == "frame":
+    if "--help" in a: sys.exit(bool(os.environ.get("NOFRAME")))
+    if load("edit", {}).get("inspect") != "frame": sys.exit("Error: aberrant doesn't have the debug vkd3d-proton")
+    if os.environ.get("NOLISTING"): sys.exit("Error: the game answered: too few presents")
+    assert float(open(home + "/.cache/aberrant-guard/RECORDING").read()) > now + 60, "the guard wasn't told"
+    k = load("frames", 0) + 1; json.dump(k, open(home + "/frames", "w")); n = int(a[a.index("--frames") + 1]); d = f"{I}/lab/runs/r1/frame-{k}"; os.makedirs(d)
+    h = 0xcbf29ce484222325
+    for c in b"DXBC" + bytes(20) + (33).to_bytes(4, "little") + b"flame": h = h * 0x100000001b3 & 2**64 - 1 ^ c
+    what = [0, 0] * (1 if conf("hiss_once") == "1" else 2) + ([1] if conf("hiss_once") == "1" else []) + [2, 2]
+    for f in range(1, n + 1):
+        b = [{"root": [], "open": [], "heap_indexed": False, "bound": [{"kind": "uav", "res": p}]} for p in what]
+        json.dump({"complete": True, "bindings": b, "targets": [], "steps": [{"n": i, "op": "dispatch", "pipeline": p, "bindings": i} for i, p in enumerate(what)],
+            "pipelines": [{"shaders": [{"stage": "cs", "hash": x}]} for x in ("aa", f"{h:016x}", "cc")],
+            "resources": [{"id": i, "dim": "2d", "format": "R8", "width": 1, "height": 1, "name": "secret"} for i in range(3)]}, open(f"{d}/frame-{f}.json", "w"))
+        json.dump({}, open(f"{d}/frame-{f}.heaps.json", "w"))
+    print(json.dumps({"run": 1, "request": k, "dir": d, "frames": [{"frame": f, "complete": True, "gaps": [], "steps": {"dispatch": len(what)}} for f in range(1, n + 1)]}))
 elif a[0] == "show": print('sight on', load("edit", {}))
 elif a[0] == "bench":
     open(home + "/bench", "a").write(" ".join(a) + "\n")
@@ -281,11 +300,27 @@ if [[ -n ${LONG:-} ]]; then
   is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
   [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
 fi
+if [[ -n ${STALL:-} ]]; then  # the guard and a present that hangs, with and without a recording
+  kill $g; g_=$t/.cache/aberrant-guard; cp "$here/guard" "$g_/guard"
+  trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$t"' EXIT
+  hang() {  # WHAT RECORDING(0|1|old) AGAIN(seconds, or never) WANTED(up|down) [again without a recording]
+    local i=$t/Games/quiver-lab/instances/hang lg p; rm -rf "$i" "$g_"/{ABORT,RECORDING}; mkdir -p "$i/lab/runs/r1"
+    (cd "$g_" && GRACE=10 exec python3 -I guard hang 5 >"$t/hang.log" 2>&1) & p=$!; sleep 2; mkdir "$i/lab/runs/r2"; lg=$i/lab/runs/r2/aberrant.log; echo "first present" >"$lg"
+    case $2 in 1) echo $(($(date +%s) + 100)) >"$g_/RECORDING" ;; old) echo $(($(date +%s) + 100)) >"$g_/RECORDING"; touch -d '-130 seconds' "$g_/RECORDING" ;; esac
+    echo "[9.0 1] stall: no present for 5400 ms (thread 7)" >>"$lg"; [[ $3 == never ]] || { sleep "$3"; echo "[9.9 1] stall: presenting again" >>"$lg"; }
+    sleep "$([[ $3 == never ]] && echo 21 || echo 9)"
+    if [[ -n ${5:-} ]]; then grep -q 'goes on' "$t/hang.log" || { echo "FAIL: $1: not noted"; rc=1; }; kill -0 $p 2>/dev/null || { echo "FAIL: $1: the first one"; rc=1; }; rm -f "$g_/RECORDING"; echo "[30.0 1] stall: no present for 5100 ms (thread 7)" >>"$lg"; sleep 9; fi
+    is "$(kill -0 $p 2>/dev/null && echo up || echo down)" "$4" "$1"; kill $p 2>/dev/null; wait $p 2>/dev/null; cat "$t/hang.log"
+  }
+  hang "a hang without a recording" 0 never down; hang "one that ends, without a recording" 0 1 down; hang "one while recording that ends" 1 4 up
+  hang "one while recording that doesn't end" 1 never down; hang "a recording's note that is too old" old never down; hang "a second one, after the recording" 1 4 down again
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
 if [[ -n ${NIGHT:-} ]]; then
   lab=$inst/prefix/$at/renderer.ini; export FULL=1 QUICK=.03 BUILDS=$t/builds SAVES=$t/saves; P=$here/night; T=$t/.cache/aberrant-long; g_=$t/.cache/aberrant-guard; st=$inst/lab/steam
   for m in mod-3026cf2 mod-8dc7e0a; do mkdir -p "$BUILDS/$m"; cp "$here"/../dist/* "$BUILDS/$m/"; echo "$m" >"$BUILDS/$m/dxgi.dll"; done
   mkdir -p "$SAVES"/user-1229-{sinkhole,hallway/remote}; echo user-1229-hallway | tee "$SAVES/user-1229-hallway/remote/slot" >"$SAVES/user-1229-hallway/remote/preferences"
-  mkdir -p "$SAVES/user-1230-boss/remote"; echo user-1230-boss >"$SAVES/user-1230-boss/remote/slot"; echo x >"$SAVES/user-1230-boss/remotecache.vdf"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-hall-light"; echo user-1230-hall-light >"$SAVES/user-1230-hall-light/remote/slot"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-field-office"; echo user-1230-field-office >"$SAVES/user-1230-field-office/remote/slot"; mkdir -p "$BUILDS/mod-314068d"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-314068d/"; echo mod-314068d >"$BUILDS/mod-314068d/dxgi.dll"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-0.4.2"; echo mod-0.4.2 >"$BUILDS/mod-0.4.2/dxgi.dll"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-once"; echo mod-once >"$BUILDS/mod-once/dxgi.dll"
+  mkdir -p "$SAVES/user-1230-boss/remote"; echo user-1230-boss >"$SAVES/user-1230-boss/remote/slot"; echo x >"$SAVES/user-1230-boss/remotecache.vdf"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-hall-light"; echo user-1230-hall-light >"$SAVES/user-1230-hall-light/remote/slot"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-field-office"; echo user-1230-field-office >"$SAVES/user-1230-field-office/remote/slot"; mkdir -p "$BUILDS/mod-314068d"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-314068d/"; echo mod-314068d >"$BUILDS/mod-314068d/dxgi.dll"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-0.4.2"; echo mod-0.4.2 >"$BUILDS/mod-0.4.2/dxgi.dll"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-once"; printf 'mod-once DXBC%s' "" >"$BUILDS/mod-once/dxgi.dll"; python3 -c 'import sys;open(sys.argv[1],"wb").write(b"mod-once "+b"DXBC"+bytes(20)+(33).to_bytes(4,"little")+b"flame")' "$BUILDS/mod-once/dxgi.dll"
   printf 'x slot-0 auto-6- x' >"$SAVES/user-1229-hallway/remote/preferences_savegame"; echo last >"$SAVES/user-1229-hallway/remote/slot-0_auto-6-header"; echo wanted >"$SAVES/user-1229-sinkhole/slot-0_auto-4-header"
   echo user-1229-sinkhole >"$SAVES/user-1229-sinkhole/slot"; touch -d 2026-12-01 "$SAVES/user-1229-sinkhole/slot"  # some slots only
   mkdir -p "$st/remote"; echo own >"$st/remote/slot"
@@ -318,6 +353,14 @@ if [[ -n ${NIGHT:-} ]]; then
   want 0 put boss office; begin mod-314068d boss user-1230-boss; is "$(ls "$st/remote")" slot "that save whole, with nothing of another"; want 2 fight; want 0 flames 11; want 0 same; is "$(now mode) $(grep -c '"arm"' "$OUT"/same-*/arms.jsonl)" "sbs 4" "3D is on again"; want 0 page; is "$(now ui_dump) $(ls "$OUT"/page-*/shots/*.jpg | wc -l)" "0 3" "a page looked at"; want 0 watch 5; want 0 fight 5; is "$(now hiss_mask) $(now ui_dump) $(now mode)" "0 0 sbs" "as it was after the fight"; want 0 down; game_off
   want 0 put once; begin mod-once once user-1229-sinkhole; is "$(now hiss_once)" 0 "a fluid for each eye at the start"; want 0 flames-once; is "$(now hiss_once) $(now swap_eyes) $(now half_width) $(now mode) $(grep -c '"arm"' "$OUT"/flames-once-*/arms.jsonl)" "0 0 0 sbs 9" "as it was after it"
   want 0 travel; want 2 travel nowhere; STAYS=1 want 1 travel 00000000000000a2 3; want 0 travel 00000000000000a2 3; is "$(cat "$t/travelled")" 00000000000000a200000000000000a2 "one request each"; is "$(now hiss_once)" 1 "one fluid through the load"; want 0 down; game_off
+  want 1 inspect; mkdir "$t/kit"; export KIT=$t/kit; want 1 put inspect; echo a >"$KIT/d3d12.dll"; echo VKD3D_FRAME_INSPECT_DIR >"$KIT/d3d12core.dll"; want 0 put inspect
+  NOFRAME=1 want 1 start inspect; [[ ! -f $t/game ]] && echo "ok: not with a Quiver that has no lab frame" || { echo FAIL; rc=1; }; cp "$T/inspect/d3d12.dll" "$t/d"; echo b >>"$T/inspect/d3d12.dll"; want 1 start inspect; cp "$t/d" "$T/inspect/d3d12.dll"
+  begin mod-once inspect user-1229-sinkhole; grep -q '"inspect": "frame"' "$t/edit" && grep -q '"inspect.dlls": "'"$T/inspect" "$t/edit" && echo "ok: with the inspector" || { echo "FAIL: $(cat "$t/edit")"; rc=1; }
+  NOLISTING=1 want 1 inspect; sleep 1; want 0 inspect; is "$(now hiss_once) $(wc -l <"$(ls -td "$OUT"/inspect-*/ | head -1)listings.jsonl")" "0 3" "three listings, as it was after them"; want 0 down; game_off
+  grep -q '"inspect": "off"' "$t/edit" && echo "ok: off afterwards" || { echo "FAIL: still on"; rc=1; }; export DIFF=$REAL_HOME/code/ubisoft-linux/tools/frame-diff; want 0 listings; x=$("$P" listings 2>&1); grep -qE 'aa|secret' <<<"$(grep -v tmp <<<"$x")" && { echo "FAIL: names on the screen"; rc=1; }
+  grep -q 'two against one: 2 differ' <<<"$x" && grep -q 'step 1: two 0, one 1, two2 0' <<<"$x" && echo "ok: compared" || { echo "FAIL: $x"; rc=1; }; (cd "$t" && LISTINGS=$here/x want 1 listings)
+  sed -i 's/^name/name/;$ainspect = "off"' "$inst/lab.toml" 2>/dev/null || echo 'inspect = "frame"' >"$inst/lab.toml"; echo VKD3D_FRAME_INSPECT_DIR >"$inst/install/D3D12Core.dll"; cp "$BUILDS/mod-once/dxgi.dll" "$inst/install/"; LEFT=1 want 1 start once
+  [[ -f $t/down ]] && echo "ok: down, the inspector was still in the game" || { echo "FAIL: goes on with the inspector"; rc=1; }; game_off; rm -f "$OUT/ABORT"; begin mod-once once user-1229-sinkhole; want 0 down; game_off
   begin mod-314068d office user-1230-field-office; want 0 page; want 0 fight 3; want 0 down; game_off
   want 0 put evening light; begin mod-0.4.2 evening user-1230-field-office; grep -q '"m_eDLSSFGMode": 6' "$lab" && echo "ok: with frame generation" || { echo "FAIL: no frame generation: $(cat "$lab")"; rc=1; }
   want 0 halves; is "$(now half_width) $(now frame_gen)" "0 1" "full width again, generation allowed"; want 2 series; want 0 series 3

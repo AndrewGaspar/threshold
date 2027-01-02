@@ -5,7 +5,7 @@ same place. lab/night starts it. The guard and longrun.py's monitor watch it lik
   night.py act INSTANCE PART [ARG ...]      one part; it presses nothing but walking and looking, in `forms` the one key it is given, in `fight` attacks and dodges
   night.py times                            how long the parts take, counted from the same lists (on any machine)
 """
-import json, os, sys, threading, time
+import json, os, subprocess, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import longrun as lr
@@ -220,6 +220,43 @@ def flames_once():
         arm(name, {"hiss_once": v}, settle=5, pictures=1, then=go)
 
 
+def recorded(name, frames=4):
+    """`quiver lab frame`: the next frames, step by step. They stay in the run's folder; where is in listings.jsonl. The guard is told that the game may stand still."""
+    def until(s):
+        with open(lr.GUARD + "/RECORDING.new", "w") as f:
+            f.write(str(time.time() + s))
+        os.replace(lr.GUARD + "/RECORDING.new", lr.GUARD + "/RECORDING")
+    before, t = lr.state(), time.time()
+    until(100)
+    try:
+        r = subprocess.run(["quiver", "lab", "frame", lr.inst, "--frames", str(frames), "--json"], capture_output=True, text=True, timeout=90, stdin=subprocess.DEVNULL)
+        code, out, err = r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        code, out, err = -1, "", "no answer within 90 s"
+    until(15)
+    took = time.time() - t
+    try:
+        d = json.loads(out) if code == 0 else {}
+    except ValueError:
+        d, err = {}, "not json: " + out[:200]
+    got = d.get("frames", [])
+    if len(got) != frames:
+        lr.say(f"{name}: FAILED: no listing: {err.strip()[:400]}")
+    with open("listings.jsonl", "a") as f:
+        f.write(json.dumps({"name": name, "dir": d.get("dir"), "took": took, "complete": [x["complete"] for x in got], "gaps": [x["gaps"] for x in got],
+                            "steps": [sum(x["steps"].values()) for x in got], "before": before, "after": lr.state()}) + "\n")
+    lr.say(f"{name}: {len(got)} frames in {took:.0f} s, complete {[x['complete'] for x in got]}, steps {[sum(x['steps'].values()) for x in got]}")
+    lr.nap(8)
+    if got and not lr.ended():
+        lr.pairs_go(name + ", after the recording")
+
+
+def inspect():
+    """The frames' steps with a fluid for each eye, with one for both, and once more with two: the same camera on the flames, nobody touches anything."""
+    for name, v in (("two", 0), ("one", 1), ("two2", 0)):
+        arm(name, {"hiss_once": v}, settle=6, pictures=1, then=lambda: lr.ended() or recorded(name))
+
+
 def curtain():
     for name, kv in (("3d-pt", {}), ("2d-pt", {"mode": "off"}), ("2d-no-pt", {"mode": "off", "renderer": "pt0"}), ("3d-no-pt", {"renderer": "pt0"}),
                      ("2d-no-rays", {"mode": "off", "renderer": NO_RAYS}), ("3d-pt-again", {})):
@@ -272,7 +309,7 @@ def halves():
 
 
 PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
-         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "flames-once": flames_once, "same": same, "page": page, "watch": watch, "fight": fight, "halves": halves}
+         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "flames-once": flames_once, "inspect": inspect, "same": same, "page": page, "watch": watch, "fight": fight, "halves": halves}
 
 
 def act():
@@ -304,6 +341,9 @@ def times():
                 k, _, v = kv.split("]", 1)[1].partition("=")
                 values[k] = v
         return '{"pair": {"why": ""}}' if a[0] == "call" else ""
+
+    global recorded
+    recorded = lambda name: nap(50)  # a guess; nobody has done it with a game
 
     def nap(s):
         now[0] += s

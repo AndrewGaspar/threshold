@@ -3,7 +3,8 @@
   guard INSTANCE MINUTES     (session watch starts it; its files are in ~/.cache/aberrant-guard)
   guard INSTANCE @EPOCH      until that moment instead
   guard desk                 only says whether somebody uses the desktop; exit code 0: nobody does, 1: somebody, 2: can't tell
-Ends the run at the first: an Xid or NVRM line, a game of the person's, the desktop in use (a screen awake, a stream; twice running), a present that hangs (the mod's stall report),
+Ends the run at the first: an Xid or NVRM line, a game of the person's, the desktop in use (a screen awake, a stream; twice running), a present that hangs (the mod's stall report;
+while a frame is recorded, see `hangs`, only one that doesn't come back within 20 s),
 the game gone, no answer to whether the person plays (three times running), or MINUTES since the start.
 Writes why into ABORT; every later step of `session` then refuses. After a line of the kernel's it also leaves CARD-FAULT (nothing here removes
 it: no launch with rays until somebody has read it) and copies of the kernel's lines and the mod's log in fault/. It only ever touches
@@ -196,12 +197,42 @@ def newest():
     return d[-1] if d else ""
 
 
+GRACE = float(os.environ.get("GRACE", 20))  # seconds; the rehearsal's are shorter
+forgiven, hanging = 0, 0.0
+
+
+def hangs(log):
+    """The line of a present that hangs. The mod reports one after 5 s, and again when it goes on. While the lab lists frames (RECORDING says until when,
+    lab/night.py writes it; two minutes at most) the game may stand still for seconds: that is no fault if it goes on within GRACE."""
+    global forgiven, hanging
+    lines = [l for l in log.splitlines() if "stall: no present" in l or "stall: presenting again" in l]
+    stalls = [l for l in lines if "no present" in l]
+    if len(stalls) <= forgiven:
+        return None
+    now = time.time()
+    try:
+        recording = now < min(float(open("RECORDING").read()), os.path.getmtime("RECORDING") + 120)
+    except (OSError, ValueError):
+        recording = False
+    if not hanging and not recording:
+        return stalls[-1]
+    hanging = hanging or now
+    if "presenting again" in lines[-1]:
+        say(f"stood still while a frame was recorded, and goes on: {stalls[-1]}")
+        forgiven, hanging = len(stalls), 0.0
+    elif now - hanging > GRACE:
+        return stalls[-1]
+    return None
+
+
 if inst == "desk":
     d = desk()
     print("can't tell whether the desktop is in use" if d is None else d or "nobody uses the desktop")
     sys.exit(2 if d is None else bool(d))
 threading.Thread(target=follow, daemon=True).start()
 old, blind, used = newest(), 0, 0
+if os.path.exists("RECORDING"):
+    os.remove("RECORDING")
 say(f"watching {inst} for {minutes:.4g} minutes")
 n = 0
 while True:
@@ -240,9 +271,9 @@ while True:
                 log = open(d + "/aberrant.log", errors="replace").read()
             except OSError:
                 log = ""
-            stall = [l for l in log.splitlines() if "stall: no present" in l]
+            stall = hangs(log)
             if stall:
-                down("the game stopped presenting: " + stall[0])
+                down("the game stopped presenting: " + stall)
             if d.endswith(f"/r{run.get('id')}"):
                 if run.get("phase") == "exited":
                     how = run.get("exit") or {}
