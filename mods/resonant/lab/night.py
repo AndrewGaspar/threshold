@@ -205,6 +205,21 @@ def flames():
         arm(name, kv, settle=5, pictures=15)
 
 
+def flames_once():
+    """The same camera on the flames, a fluid for each eye and one for both in turn, nobody touches anything; then each while the camera turns and the character walks."""
+    for name, kv in (("two", {"hiss_once": 0}), ("one", {"hiss_once": 1}), ("two2", {"hiss_once": 0}), ("one2", {"hiss_once": 1})):
+        arm(name, kv, settle=5, pictures=15)
+    arm("one-swapped", {"hiss_once": 1, "swap_eyes": 1}, settle=5, pictures=8)
+    arm("one-half", {"hiss_once": 1, "half_width": 1}, settle=8, pictures=8)
+
+    def go():
+        for cmd in (lr.mouse(300, 0, 300), lr.mouse(-300, 0, 300), lr.key("a", 900), lr.key("d", 900)):
+            if not lr.ended():
+                during(cmd)
+    for name, v in (("moving-one", 1), ("moving-two", 0)):
+        arm(name, {"hiss_once": v}, settle=5, pictures=1, then=go)
+
+
 def curtain():
     for name, kv in (("3d-pt", {}), ("2d-pt", {"mode": "off"}), ("2d-no-pt", {"mode": "off", "renderer": "pt0"}), ("3d-no-pt", {"renderer": "pt0"}),
                      ("2d-no-rays", {"mode": "off", "renderer": NO_RAYS}), ("3d-pt-again", {})):
@@ -257,7 +272,7 @@ def halves():
 
 
 PARTS = {"basics": basics, "look": look, "sinkhole": sinkhole, "sinkhole-more": sinkhole_more, "hallway": hallway, "hallway-motion": hallway_motion, "hallway-costs": lambda: lr.unlimited(hallway_costs),
-         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "same": same, "page": page, "watch": watch, "fight": fight, "halves": halves}
+         "costs": lambda: lr.unlimited(lr.costs), "specks": specks, "gaps": gaps, "forms": forms, "gap": gap, "curtain": curtain, "flames": flames, "flames-once": flames_once, "same": same, "page": page, "watch": watch, "fight": fight, "halves": halves}
 
 
 def act():

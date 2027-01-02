@@ -252,21 +252,27 @@ static double hall_place(const std::vector<float>& row, double middle, double re
 }
 
 // The engine's side: names, the description of an entry's texture, and the pool for textures of this format.
-constexpr uint32_t kHallDistance = 20, kHallReads = 21, kHallWrites = 22, kHissMask = 23, kHissFade = 24;
+constexpr uint32_t kHallDistance = 20, kHallReads = 21, kHallWrites = 22, kHissMask = 23, kHissFade = 24, kHissClip = 25, kHissInput = 26, kHissDepth = 27;
 static void* t_name_id(uint32_t* out, const void* name) {
   struct { const char* p; uint64_t n; } s;
   memcpy(&s, name, sizeof s);
   const std::string n(s.p, s.n);
-  *out = n == "g_fFeedbackDistance" ? kHallDistance : n == "g_tHissMask" ? kHissMask : n == "g_fHissCameraFadeScale" ? kHissFade : 0;
+  static const std::map<std::string, uint32_t> known{
+      {"g_fFeedbackDistance", kHallDistance}, {"g_tHissMask", kHissMask}, {"g_fHissCameraFadeScale", kHissFade},
+      {"g_fHissNearClipStart", kHissClip},    {"g_tInputTexture", kHissInput}, {"g_tDepthTexture", kHissDepth}};
+  *out = known.count(n) ? known.at(n) : 0;
   return out;
 }
 static void* t_pool_desc(uint32_t* out, const void* e) {
   const UiTexture* t = at_of<UiTexture*>((void*)e, 0x58);
-  const uint32_t d[11] = {t->w, t->h, 1, hall.levels, kHallFormat, 1, 0, 0, 0, 0, ~0u};
+  const uint32_t d[11] = {t->w, t->h, 1, hall.levels, t->format, 1, 0, 0, 0, 0, ~0u};
   return memcpy(out, d, sizeof d);
 }
 static int hiss_taken = 0;
+static UiTexture* flames_take(const uint32_t* desc);  // fake_flames.h
+static bool flames_give(UiTexture* t);
 static UiTexture* hall_take(const uint32_t* desc) {
+  if (UiTexture* t = flames_take(desc)) return t;
   if (desc[4] == 4) return hiss_taken++, hall_texture(desc[0], desc[1], desc[3], 4, DXGI_FORMAT_R8_UNORM);
   hall.taken++;
   UiTexture* t = hall_texture(desc[0], desc[1], desc[3]);
@@ -275,6 +281,7 @@ static UiTexture* hall_take(const uint32_t* desc) {
   return t;
 }
 static bool hall_give(UiTexture* t) {
+  if (flames_give(t)) return true;
   if (!hall.dev || (t->format != kHallFormat && t->format != 4)) return false;
   if (t->format == 4) return hiss_taken--, hall_free(t), true;
   return hall.given++, hall_free(t), true;

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# src/flames.hlsl -> src/flames_shaders.h (checked in: the build needs no shader compiler). Wine's own D3DCompile, in a throwaway prefix and a
+# sandbox without any graphics card.
+set -euo pipefail
+if [[ -z ${NO_CARD:-} ]]; then exec env NO_CARD=1 bwrap --bind / / --dev /dev --die-with-parent -- "$(readlink -f "$0")" "$@"; fi
+src=$(cd "$(dirname "$0")/../src" && pwd)
+scratch=~/.cache/threshold/scratch; mkdir -p "$scratch"; t=$(mktemp -d -p "$scratch")
+export WINEPREFIX=$t/pfx WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" DISPLAY= WAYLAND_DISPLAY=
+trap 'wineserver -k 2>/dev/null || true; rm -rf "$t"' EXIT
+cat >"$t/c.cpp" <<'C'
+#include <windows.h>
+#include <d3dcompiler.h>
+#include <cstdio>
+#include <string>
+int main(int n, char** a) {
+  FILE* f = fopen(a[1], "rb");
+  std::string s(1 << 20, 0);
+  s.resize(fread(s.data(), 1, s.size(), f));
+  auto compile = (decltype(&D3DCompile))(void*)GetProcAddress(LoadLibraryW(L"d3dcompiler_47.dll"), "D3DCompile");
+  printf("#pragma once\n// Made by scripts/shaders from flames.hlsl: not to be edited.\n#include <cstddef>\n#include <cstdint>\n\nnamespace aberrant {\n\n");
+  for (int i = 2; i < n; i++) {
+    ID3DBlob *code = nullptr, *say = nullptr;
+    if (FAILED(compile(s.data(), s.size(), "flames.hlsl", nullptr, nullptr, a[i], "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &say))) {
+      fprintf(stderr, "%s: %s\n", a[i], say ? (char*)say->GetBufferPointer() : "");
+      return 1;
+    }
+    size_t words = code->GetBufferSize() / 4;
+    auto* p = (const unsigned*)code->GetBufferPointer();
+    fprintf(stderr, "%s: %u bytes\n", a[i], unsigned(words * 4));
+    printf("constexpr uint32_t kFlames_%s[] = {", a[i]);
+    for (size_t k = 0; k < words; k++) printf("%s0x%x,", k % 16 ? " " : "\n    ", p[k]);
+    printf("\n};\n");
+  }
+  printf("// In the order they run in.\nconstexpr struct {\n  const void* code;\n  size_t bytes;\n} kFlamesShaders[] = {\n");
+  for (int i = 2; i < n; i++) printf("    {kFlames_%s, sizeof kFlames_%s},\n", a[i], a[i]);
+  printf("};\n\n}  // namespace aberrant\n");
+}
+C
+x86_64-w64-mingw32-g++ -O1 -static "$t/c.cpp" -o "$t/c.exe"
+wine "$t/c.exe" "Z:$src/flames.hlsl" clear scatter settle paint 2>"$t/err" | tr -d '\r' >"$t/out.h" || { cat "$t/err" >&2; exit 1; }
+grep bytes "$t/err"; cp "$t/out.h" "$src/flames_shaders.h"

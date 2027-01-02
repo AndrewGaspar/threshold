@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Pictures that an effect graph keeps from one render to the next and draws into the next one: the "infinite hallway"
 // and the bosses' gates, the travel doors, trails, the Hiss' smears. The graph has one of each, so with two renders per
@@ -14,6 +15,8 @@
 //                     N  it lies N metres away (needs feedback 1 or 2). Not yet run in the game. Section 20.
 namespace aberrant {
 
+struct Texture;
+
 void feedback_register();  // config
 void feedback_install();   // looks whether the functions are where they should be; else it stays off
 
@@ -23,6 +26,11 @@ void feedback_begin(void* renderer, const double shift[2], double convergence_m)
 void feedback_swap();
 void feedback_idle();
 void feedback_presented();  // after the engine's present: everything is on its queue, the next update hasn't begun
+
+// For flames.cpp. Before the swap: the second eye's texture of an entry; after it, the first eye's. Null: one for both.
+Texture* feedback_second(uint32_t handle);
+// After begin: these of the second eye's are out of date. This update uses the first eye's; from the next one on there are fresh copies.
+void feedback_forget(const std::vector<uint32_t>& handles);
 
 std::string feedback_json();
 

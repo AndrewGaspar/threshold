@@ -815,13 +815,32 @@ would need another shader. Even right, it can only make the two fluids' input al
   decided. The right half stays the stronger one when the eyes are swapped, so it goes with the second render.
 - Leaving these textures shared, a small change, brings the first fault back: alike, but at the screen's depth.
 
-**One fluid for both eyes: what it takes** [plan, nothing built]. After the pair, the second eye's fluid is written over with the first's, moved for each pixel by the depth the fluid carries. Then the copies can part for one step at most, each eye still starts its flames from its own picture of the thing, and nothing of the game's drawing changes.
-1. Knowing the graph's textures: those the draws around `hiss_simulation` read and write. Its commands are already found for `hiss_mask`; the list by size alone (640x360, 1280x720) isn't safe.
-2. A small shader that writes a texture moved by a second one with depth, for four formats (colour, velocity, pressure, depth). The hallway's pass (`shifts`) does this with one offset for the whole texture. Places uncovered by the move keep the second eye's own content.
-3. Resource states and the moment: after the last use in the second render, before the next pair, on the queue `feedback` uses now.
-4. A stand-in with a moving fluid: alike after 100 pairs, right place at three depths, `feedback` 0 and the hallway unchanged. Then the same six rows in the game.
+**One fluid for both eyes: `stereo.hiss_once = 1`** [built 2027-01-02, **not run in the game**; 0, a fluid for each eye, is the default until it has been seen there; live; needs `feedback` 1 or 2]. Unlike the first plan, nothing is written back after
+the pair: the second eye gets the first one's finished flames just before they are laid over its picture.
 
-Medium: the shader and finding the textures are the work, no new hook in the game. Risk: the carried depth is coarse, so edges of flames may smear by a texel or two. Not before 0.4.2 is out.
+1. *Which commands.* The game's only shader with a parameter `g_fHissNearClipStart` lays the fluid over the picture [S]. Of the graph's own textures it reads two: the flames' picture (1280x720 at 4K with DLSS Performance, 16-bit float) and the depth that is carried along
+   (640x360, a 32-bit number, larger is nearer, none up to 429568). From those two back through the update's commands: whatever only makes them, or what they are made from, is a step. A command that writes something of the engine's, something we can't name, or something that anything
+   else reads stays. So nothing is found by size or by a name list.
+2. *The second eye leaves the steps out*: one simulation a pair, as often as without the mod. This only saves time. If a command is kept that could have gone, the picture is the same.
+3. *The move* comes when it is the turn of the second eye's compose, on the engine's own command list, which gets its state back by the engine's function for that (the engine calls it after DLSS [S]). Something at the carried depth's distance z goes from the first eye's place to the second's: by
+   the separation times (1 - convergence / z), for each texel of depth. Nearest wins. The result is copied into the second eye's own two textures.
+4. *Then the game's compose runs unchanged*, and compares the moved depth with the second eye's own picture: things in front hide the flames there as they should.
+
+| | | |
+|---|---|---|
+| a place without a depth | the game shows nothing there in either eye, and no more does the second eye after the move | [S] |
+| where the second eye sees behind something | if the first eye had the two sides next to each other, the farther one goes on behind the nearer with its last colour; else empty | |
+| the edge of the picture | what only the second eye sees has no flames: a strip at one side, 1 to 2 % of the width at the usual separation | computed |
+| a tongue of flame | lies at the depth that the fluid carries for it, in both eyes: flat on the thing it comes from, as the game means it | [S] |
+| `feedback`, pictures within pictures | the second eye's copies of all other textures go on as before. Switched off again, or with no flames for a moment, its fluid starts from the first one's, not from what it was long ago | stand-in |
+| cuts, loads, a new graph | nothing of ours is kept between pairs: no history, only the textures' sizes | stand-in |
+| half width | the shift is in widths, so the same | stand-in |
+| generated frames | made from the finished pictures: nothing to do | |
+| cost | four small compute steps and two copies at 640x360 and 1280x720, for the whole simulation saved. Not measured | |
+
+If compose never has its turn in three pairs, or a texture is of another kind, it goes back to a fluid for each eye and the log says why; the state has `pair.flames`.
+
+Not known: how much smearing at edges the coarse depth gives; whether the game has commands that need the steps' textures (`needed` in the state); what the user thinks of it. Whether the depth of the flames is then right to the eye, too: the same flat tongue in both eyes is steadier, not deeper.
 
 ## Not established
 

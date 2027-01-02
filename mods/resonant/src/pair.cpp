@@ -25,6 +25,7 @@
 #include "fg.h"
 #include "half.h"
 #include "markers.h"
+#include "flames.h"
 #include "flares.h"
 #include "game.h"
 #include "probe.h"
@@ -491,6 +492,7 @@ uintptr_t render_pair(const Frame& f, RenderCall render) {
     if (o.convergence_m > 0)
       for (int i : {0, 1}) by[i] = m00 * eye_offset_m(o, i ? 1 : -1) / o.convergence_m / 2;
     feedback_begin(f.self, by, o.convergence_m);
+    flames_begin(f.self, f.options + kOptView, by, o.convergence_m);
   } else {
     feedback_idle();
   }
@@ -621,6 +623,7 @@ void pair_presented() {
 void pair_register() {
   effects_register();
   feedback_register();
+  flames_register();
   probe_register();
   cfg_listen("stereo.", [](const std::string& id, const std::string& v) {
     if (id == "stereo.stage") {
@@ -648,6 +651,7 @@ bool pair_install() {
   closeup_install();
   probe_install();
   feedback_install();
+  flames_install();
   return target_hook(kSwapchainMode, (void*)hk_swapchain_mode, (void**)&o_swapchain_mode) &&
        target_hook(kClear, (void*)hk_clear, (void**)&o_clear) && target_hook(kBind, (void*)hk_bind, (void**)&o_bind) &&
        target_hook(kDrawGamma, (void*)hk_draw_gamma, (void**)&o_draw_gamma) &&
@@ -734,7 +738,7 @@ std::string pair_json() {
            g_restarts.load(), g_draw_gamma.load(), g_draw_colour.load(), g_draw_hdr.load(), g_clears_skipped.load(),
            g_stores_skipped.load(), g_paints.load(), g_paints_skipped.load(), g_fences_dropped.load(), g_resets_repeated.load(),
            g_videos_skipped.load(), g_shapes_again.load(), g_undrawn.load(), g_frame_gen ? "true" : "false", g_fg_refused.load(), trip.empty() ? "false" : "true");
-  return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"feedback\":" + feedback_json() + ",\"culling\":" + culling_json() + ",\"closeup\":" + closeup_json() +
+  return b + json_str(why) + ",\"flares\":" + flares_json() + ",\"effects\":" + effects_json() + ",\"feedback\":" + feedback_json() + ",\"flames\":" + flames_json() + ",\"culling\":" + culling_json() + ",\"closeup\":" + closeup_json() +
          ",\"fg\":" + fg_json() + ",\"half\":" + half_json() + ",\"markers\":" + markers_json() + ",\"probe\":" + probe_json() + ",\"rays\":" + rays_json() +
          ",\"display\":" + hypr_status() + "}";
 }

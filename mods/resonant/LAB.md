@@ -608,6 +608,32 @@ Not covered: enemies' health bars and a fight, a jump, a travel door, the dialog
 
 Keys, from the game's own list: dodge Shift, reach (jump points) R; the Gap is G **held** for about two seconds.
 
+## One fluid for both eyes: the plan (one start, at most 20 minutes, waits for the coordinator's "go")
+
+feasibility.md, section 20. Build `mod-once` with `stereo.hiss_once`, 0 at the start; 3840x2160 HDR, path tracing with Ray Reconstruction, full width, no frame generation, 60 pairs a second at most, `VKD3D_CONFIG=fault`. Only behaviour: nothing is timed. The save and the way are those of r29.
+Before: `lab/night put once saves`. After `down`: `lab/night restore`.
+
+| | | min |
+|---|---|---|
+| `lab/night start once` | Continue, a look before each key | 4 |
+| into the Gap | G held for two seconds; walk to the red box until its lit panels fill a sixth of the picture; then nobody touches anything | 3 |
+| `lab/night flames-once` | 15 pictures each with 0, 1, 0, 1 from the same spot; 8 with the eyes swapped and 8 at half width, both with 1; then a slow turn there and back and a step to each side, a picture a second, with 1 and with 0 | 6 |
+| a look at the pictures | 3D whole, flames in both halves? If there is time: nearer to the box, `lab/night flames-once` again | 0 or 5 |
+| `lab/night down` | | 1 |
+
+`lab/flames.py BOX two=.. one=.. two2=.. one2=..`, the box over the flames above the panels as in r29; `one-swapped` in a call of its own, `one-half` too.
+
+| Outcome | Means |
+|---|---|
+| `one` and `one2` alike over 0.9 at the box's place, `two` near 0.45 as in r29 | it works. On by default only after the user has seen it |
+| `one` alike, but at the screen's place (`screen` above `alike`) | the move has no or the wrong depth |
+| `one` between 0.6 and 0.9 | moved, but something differs: edges, or the seeds' share. Compare the pictures by eye |
+| no flames in one half | the move came at the wrong moment: `pair.flames` and the log |
+| `left_out` 0, or `needed` large | right, but it saves nothing: the log says how many |
+| flames lag behind or jump in the turn with 1, not with 0 | the carried depth isn't where the picture is |
+| `pair.flames.why` not empty with 1 | it refused; nothing was tested |
+| anything odd elsewhere in the picture after the flames | the command list's state wasn't put back whole: 0 at once, no further look |
+
 ## The Hiss' flames, and a fight: the plan (run on 30 December, r29 to r32; results below)
 
 Quiver on rayblaster is r2840 since 30 December, 12:07: it can record 3D replays from inside a game (`QUIVER_REPLAY_CAPTURE_SOCKET`). Each launch says whether the game has that variable (`replay recording in the game: no`).

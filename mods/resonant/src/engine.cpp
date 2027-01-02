@@ -20,6 +20,7 @@
 #include "feedback.h"
 #include "game.h"
 #include "fg.h"
+#include "flames.h"
 #include "half.h"
 #include "live.h"
 #include "markers.h"
@@ -154,6 +155,7 @@ uintptr_t hk_present(void* self) {
   trace_leave('P');
   closeup_presented();
   feedback_presented();
+  flames_presented();
   pair_presented();
   live_presented(self);
   half_settle(self, pair_half_width());

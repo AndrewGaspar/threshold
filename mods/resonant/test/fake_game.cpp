@@ -279,11 +279,13 @@ static UiTexture* hall_take(const uint32_t* desc);  // fake_hall.h
 static bool hall_give(UiTexture* t);
 static void hall_render(const uint8_t* options);
 static bool hall_on;
+static void flames_render(const uint8_t* options, const std::vector<int>& steps);  // fake_flames.h
+static bool flames_on;
 static void depth_render();  // fake_depth.h
 static void depth_present();
 static bool depth_on;
 static void t_take(void* pool, const uint32_t* desc, const char* name, UiTexture** out) {
-  if (desc[4] == 0x77 || (hall_on && desc[4] == 4)) return void(*out = hall_take(desc));
+  if (desc[4] == 0x77 || (hall_on && desc[4] == 4) || desc[4] == 0x50 || desc[4] == 0x51) return void(*out = hall_take(desc));
   ui_faults += pool != ui_inner || *out || !*name || desc[2] != 1 || desc[3] != 1 || desc[5] != 1 || desc[10] != ~0u;
   ui_taken.push_back(*out = new UiTexture{.w = desc[0], .h = desc[1], .format = uint8_t(desc[4])});
   if (ui_library) at_of<void*>((void*)(*out)->d3d, 0x58) = ui_resource();
@@ -491,7 +493,7 @@ constexpr uintptr_t kRayKept[] = {0x611fcc0, 0x611fcc8, 0x611fd00, 0x611fd08, 0x
 static int pool_used;
 static std::vector<size_t> ray_history[9];  // per call: the call that made what it found, + 1
 static void t_give_back(size_t* t) {
-  if (hall_on && hall_give(reinterpret_cast<UiTexture*>(t))) return;
+  if ((hall_on || flames_on) && hall_give(reinterpret_cast<UiTexture*>(t))) return;
   if (auto i = std::find(ui_taken.begin(), ui_taken.end(), reinterpret_cast<UiTexture*>(t)); i != ui_taken.end()) {
     delete *i, ui_taken.erase(i);
     return;
@@ -620,6 +622,7 @@ static void fake_render(void* self, const uint8_t* o) {
   c.effects = std::exchange(fx_count(0x28), 0), c.passes = std::exchange(fx_count(0x38), 0);
   c.particles = std::exchange(fx_count(0x48), 0);
   if (c.particles) c.particle_draws = commands[2].particles() += 5;
+  if (flames_on) flames_render(o, c.steps);
   if (hall_on) hall_render(o);
   if (cull_on) cull_render(o);
   calls.push_back(c);
@@ -672,6 +675,9 @@ static void t_apply(uint8_t* self, const uint8_t* block, int force) {
 static bool ui_wanted;
 static void* t_name_id(uint32_t* out, const void* name);
 static void* t_pool_desc(uint32_t* out, const void* e);
+static void t_dispatch(void* shader, void* command, void* graph);  // fake_flames.h
+static void** t_list_now();
+static void t_list_again();
 static void build_code() {
   uint8_t* scratch = base + 0x2000000;
   uint8_t* ret = scratch;
@@ -744,6 +750,13 @@ static void build_code() {
      "48 83 c4 40 5f 48 8b 5c 24 18 48 8b 6c 24 20 c3");
   fn(0x31b57a0, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 48 89 7c 24 20 41 56 48 83 ec 20 48 63 42 1c 48 8b f2 48 8b f9 83 f8 3f",
      (void*)t_pool_desc, "48 83 c4 20 41 5e 48 8b 5c 24 08 48 8b 6c 24 10 48 8b 74 24 18 48 8b 7c 24 20 c3");
+  p = base + 0x31a7620;
+  put(p, "48 8b c1 4c 8b c2 48 8b d0 48 81 c1 90 00 00 00 e9");
+  rel32(p, thunk(scratch + 0x20 * n++, (void*)t_dispatch));
+  fn(0x1d9f9c0, "40 53 48 83 ec 20 65 48 8b 04 25 58 00 00 00 8b 0d 00 00 00 00 48 8b 1c c8 b8 e0 e3 03 00", (void*)t_list_now, "48 83 c4 20 5b c3");
+  rel32(base + 0x1d9f9c0 + 17, scratch + 0x900);
+  fn(0x1d71ac0, "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 48 81 ec 90 01 00 00 48 8b f9 48 8b 49 08 48 8b 01 ff 50 40", (void*)t_list_again,
+     "48 81 c4 90 01 00 00 5f 48 8b 5c 24 08 48 8b 6c 24 10 48 8b 74 24 18 c3");
   if (ui_wanted) ui_code(put, ret, scratch + 0x4000);
   cull_code(scratch + 0x5000, ret);
   p = base + 0x353e010;
@@ -1364,6 +1377,7 @@ static void test_pair(const Opt& world) {
 }
 
 #include "fake_hall.h"
+#include "fake_flames.h"
 #include "fake_depth.h"
 
 static void test_culling() {
@@ -1710,6 +1724,11 @@ int main(int argc, char** argv) {
     Sleep(1500);
     test_culling();
     CHECK(read_log().find("culling: not on this build") == std::string::npos);
+    puts(fails ? "FAILED" : "PASSED");
+    return fails != 0;
+  }
+  if (how == "flames") {  // the Hiss' flames: one fluid for both eyes
+    test_flames();
     puts(fails ? "FAILED" : "PASSED");
     return fails != 0;
   }

@@ -9,6 +9,7 @@
 
 #include "core/config.h"
 #include "core/log.h"
+#include "flames.h"
 #include "game.h"
 
 namespace aberrant {
@@ -153,8 +154,9 @@ void Effects::again(bool batch) const {
   }
   for (uint32_t i = 0; i < lists_[2].count; i++) memcpy(particle(i) + kParticleCount, &particles_[i], 4);
   uint32_t counts[3] = {lists_[0].count, lists_[1].count, lists_[2].count};
-  if (g_once && counts[0]) {
-    auto keep = without_steps(commands_);
+  auto keep = g_once && counts[0] ? without_steps(commands_) : commands_;
+  flames_leave_out(keep);
+  if (keep.size() != commands_.size()) {
     memcpy(lists_[0].list, keep.data(), keep.size() * sizeof keep[0]);
     counts[0] = uint32_t(keep.size());
   }
