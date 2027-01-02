@@ -119,7 +119,7 @@ elif a[0] == "call" and a[2] == "renderer":
 elif a[0] == "call" and a[2] == "travel":
     if a[3] == "list": print(json.dumps([{"id": "00000000000000a1", "jump_point": ""}, {"id": "00000000000000a2", "jump_point": "x"}]))
     else: open(home + "/travelled", "a").write(a[3]); print(json.dumps({"id": a[3], "jump_point": "x"}))
-elif a[0] == "call" and a[2] == "where": print(json.dumps({"x": 100.0 * (os.path.exists(home + "/travelled") and not os.environ.get("STAYS")), "y": 0, "z": 0, "streaming": False}))
+elif a[0] == "call" and a[2] == "where": print(json.dumps({"x": 6.0 * (0 if os.environ.get("STAYS") or not os.path.exists(home + "/travelled") else os.path.getsize(home + "/travelled")), "y": 0, "z": 0, "streaming": False}))
 elif a[0] == "call":
     p = s["pairs"]; two = [p, p]; way = os.environ.get("DRAWN") or ("hdr" if load("edit", {}).get("display.hdr") == "on" else "gamma")
     if os.environ.get("FULL"): print(json.dumps({"presents": int(now * (205 if os.environ.get("NOCAP") else 58)), "left_alone": 0, "late": 1, "late_ms": 400, "pair": {"pairs": p, "stopped": False, "why": 'path tracing with Ray Reconstruction is on: turn on "Ray tracing in both eyes"' if refused() else "", "single": 0, "undrawn": 0, "fences_held": p,
