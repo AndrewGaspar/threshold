@@ -214,7 +214,7 @@ guard)
   fault() { grep -E 'NVRM|Xid' "$OUT/kernel.log" >"$OUT/gpu-faults.log" && {
       echo "$(date '+%F %T') $I: $(head -1 "$OUT/gpu-faults.log")" >>"$HOME/$FAULT"   # no start after that until somebody takes the file away
       journalctl -k --no-pager -o short-iso >"$OUT/kernel-fault.log" 2>/dev/null || true; down "kernel: $(head -1 "$OUT/gpu-faults.log")"; }
-    l=$(log)/overlap.log; [[ -e $OUT/looking && $l -nt $OUT/guard.pid ]] && grep -m1 'fault: 0x' "$l" >"$OUT/game-fault.log" 2>/dev/null && { sleep 2; cp "$l" "$OUT/" || true; down "$(cut -c1-120 "$OUT/game-fault.log")"; }; true; }
+    l=$(log 2>/dev/null || true)/overlap.log; [[ -e $OUT/looking && $l -nt $OUT/guard.pid ]] && grep -m1 'fault: 0x' "$l" >"$OUT/game-fault.log" 2>/dev/null && { sleep 2; cp "$l" "$OUT/" || true; down "$(cut -c1-120 "$OUT/game-fault.log")"; }; true; }
   # Later steps refuse from here on; the game stays up until the evidence is in or HANG_S is over.
   hang() {
     local d; d=$OUT/hang-$(date +%H%M%S); echo "$1" >"$OUT/ABORT"; say "HANG: $1"; mkdir -p "$d"

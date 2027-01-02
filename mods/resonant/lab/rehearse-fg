@@ -34,6 +34,7 @@ while [[ $1 == -* ]]; do shift 2; done; shift; cd "$HOME"; exec bash -c "$*"
 S
 printf '#!/bin/sh\ncase "$*" in *memory.free*) echo "${FREE:-24000}" ;; *compute-apps*) echo "4242, ${BIG:-300}, a program" ;; *memory.used*nounits*) echo "${USED:-9000}" ;; *) echo "9000 MiB, 32607 MiB" ;; esac\n' >"$t/.local/bin/nvidia-smi"
 printf '#!/bin/sh\n[ -z "$XID" ] || echo "kernel: NVRM: Xid (PCI): 109"\n' >"$t/.local/bin/journalctl"
+printf '#!/bin/sh\necho "[{\\"name\\":\\"DP-1\\",\\"dpmsStatus\\":false}]"\n' >"$t/.local/bin/hyprctl"  # the guard asks whether the desktop is in use
 cat >"$t/.local/bin/quiver" <<'Q'
 #!/usr/bin/env python3
 import json, os, re, subprocess, sys, time
@@ -45,6 +46,7 @@ I = home + "/Games/quiver-lab/instances/" + os.environ["NAME"]; ini, run = I + "
 a = sys.argv[1:]
 if a[0] == "--machine": a = a[2:]
 if a[0] == "playing": print('{"connected":true,"playing":[]}'); sys.exit()
+if a[0] == "stream": print("no streams on this machine"); sys.exit()
 a = a[1:]
 f = home + "/state"; s = json.load(open(f)) if os.path.exists(f) else {"t": time.time(), "pairs": 0, "menu": 0, "sent": {"own": 0, "packed": 0, "pair": 0}, "shown": 0, "pan": 0, "done": ""}
 conf = lambda k: (re.search(rf"^{k} = ?(.*)", open(ini).read(), re.M) or ("", ""))[1]
