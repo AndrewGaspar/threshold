@@ -1343,7 +1343,34 @@ Instance `aberrant-fg-pt`, two starts of the frozen package (dxgi.dll c32ef84257
 
 Not covered: the mod's page in Quiver (the lab changes aberrant.ini), V-Sync on, a real display, other rooms.
 
-## Why it ran slowly on 2027-01-01: what the records say, and the run that is to answer the rest (prepared, NOT RUN)
+## Why it ran slowly on 2027-01-01: the game stood in its pause menu (r34, run 2027-01-02)
+
+**Run: r34, 09:44:10 to 10:01:30, one start, instance `aberrant`, build 8363081, no Xid or NVRM line. [M]** What it and the desktop's log add to the records below:
+
+- **The pause menu is what turns generation off.** Opening it writes an autosave at once (09:46:13) and the game goes to mode 0, on each of its pages. So the two long stretches of that session were the pause menu, not scenes.
+- **Nobody used it meanwhile** [I, strong]: in the desktop shell's log (`quickshell log`) Steam's "don't sleep" ends 30 s after each of the two autosaves (12:45:14, 13:03:32). It comes back at 12:54:13, as generation does, and after
+  13:03 not before the exit. No screensaver and no lock until 13:09:47.
+- **Play itself was fine** [I]: 72,600 generated pictures in about 610 s with generation on are 119 a second; with some 38 rendered that is close to the 160 the person had set.
+
+| their settings (Quality, half width, path tracing, aim 160, V-Sync on, 165 Hz) | pairs a second | card |
+|---|---|---|
+| in play, place of the 13:03 save | 37.5, 38.8 (dynamic) | 97 %, 499 to 508 W |
+| pause menu there, six pages | 48.5 to 49.2 | 98 %, 536 W |
+| pause menu, two other places | 40.5; 44.0 (the 12:44 save) | 98 % |
+| left alone in the menu for 4.5 minutes | 44.0 throughout | 98 %, 2767 MHz |
+| menu: Performance, 3D | 64.6, 64.8, 64.7 | 98 %, 491 W |
+| menu: flat, Quality / Performance (full width) | 57.5, 57.1 / 81.9, 81.7 | 99 %, 552 to 575 W |
+| in play, full width an eye | 23.3 (6x) | 97 %, 551 W |
+
+- **Not repeated: the 20 to 22 pictures a second** of at least 306 s in that session. The lowest in a pause menu here was 40.5. The card was always the limit here (98 %, at its power limit); there it averaged 86 % and 426 W, so there something else
+  held pictures back. The main difference left is the way to the screen: Wine's Wayland driver on the real desktop there, gamescope without a display here. Not tested. It costs the person nothing while the menu is open, unless play has it too.
+- Waiting for memory: 4.6 s in 1129 s. No thread of the game used more than half a core on average (`waits.py`).
+- The third round's flat rows are void: the menu was closed by mistake during them.
+- **Picture without HUD at full width: not decided.** `fg.without_hud` is 1920 with the fix and 3840 without, as meant. Ten generated pictures each in fast turns (6x): with it 2 have faint doubles of digits on bright ground, in both eyes; without it 1 has
+  the ability panel torn apart, in one eye. Different moments of the turn, too few.
+- The warp: nav.md.
+
+### What the records said, and the plan (before the run)
 
 The person's session of 12:40:00 to 13:09:35 on rayblaster (0.4.2, profile "Aberrant 3D"): 34 rendered and 75 shown pictures a second, 11,895 "hitches". From records only: Quiver's `perf
 history --json` and launch log, `upper/aberrant.log`, the profile's `renderer.ini`, file times. [M] measured then, [I] inferred.

@@ -2,7 +2,7 @@
 
 `src/nav.cpp`. The verbs exist only with a lab channel (`QUIVER_LAB`); without one nothing is hooked. Addresses are RVAs in
 `CONTROLResonant.exe`, build 27132321. Tags: [S] disassembly, [Str] string, [H] a name proved by its hash (below), [G] guess.
-**Static so far: not run in the game yet.**
+**Run in the game once (r34, 2027-01-02): works, in 2D and 3D; `travel ID` not tried.**
 
 ```sh
 quiver lab where I                          # place, facing, camera, jumping, streaming
@@ -62,11 +62,12 @@ give the lab nearly everything else.
   the calls, the walk over chunks, the wait, the camera's angles and the answers; and that without a lab nothing is patched. It can't check that the
   reading of the game is right.
 
-## First start in the game (not run yet), together with the picture without HUD
+## First start in the game (r34, 2027-01-02) [M]
 
-One start of about 30 minutes with the branch `wip/aberrant-next`, on a copy of a save in the lab, never the user's:
-1. 3D off: `where` (is the position right, does it follow the player?), then `teleport` a few metres away and `teleport back`.
-2. `jump` to a loaded jump point, then `teleport` far away: does the ground stream in, does the camera follow, does nobody fall?
-3. The same once in 3D. `travel` last: it changes the level and may save.
-4. Frame generation on, `half_width = 0`, a place with HUD and small lights. `[debug] without_hud` 0 and 1 in turns while turning, a series each. `fg.without_hud` in
-   the `stereo` state must be the output's width, then half of it. (feasibility.md section 15)
+On a lab copy of a save, one place above ground and one below:
+- `where` follows the player: 1.2 s of walking changed it by 7 m. Yaw is as in Control: facing 90 is +X, and the camera's yaw agrees with the player's facing after walking.
+- `teleport` 7 m away and `teleport back`: on the spot to the centimetre, answers in 0.3 s (2D).
+- `jump NAME` to a loaded point some 325 m away: there, on the floor, the surroundings complete in the first picture; the camera turned behind the player within 3 s.
+- `teleport back` over the same 325 m in 3D: whole in both halves, nobody fell. `streaming` was true right after and false 3 s later, so the answer can come before streaming is done.
+- `jump list` gives the loaded points; `travel list` gives ids, in its first rows without a jump point. `travel ID` wasn't tried: it changes the level and may save.
+- The facing isn't kept by the camera at once after a teleport; look again after 3 s.
