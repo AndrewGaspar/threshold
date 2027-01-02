@@ -106,35 +106,37 @@ try() {
 case ${1:-} in
 pre)
   person_plays && { echo "a game of the person's is running: don't start"; exit 1; }
-  quiver --machine $H lab host | head -4; quiver --machine $H lab list | awk '/ up /'
+  L host | head -4; L list | awk '/ up /'
   S 'pgrep -x steam >/dev/null && echo steam runs'; kernel "$(($(date +%s) - 7200))"
-  (cd "$W" && git status --short && git log --oneline -1 && sha256sum build/resonant/mod/dxgi.dll) ;;
+  (cd "$W" && git status --short && git log --oneline -1 && sha256sum "$MOD/dxgi.dll") ;;
 make)
   person_plays && exit 1
   rm -f "$OUT/ABORT" "$OUT/stalls" "$OUT/same"
-  quiver --machine $H lab list | grep -qw "$I" ||
-    L create steam:3669870 --name $I --display 1920x1080@60 --exe CONTROLResonant.exe --proton GE-Proton11-12-hypxr-aw2 || exit 1
-  L edit $I net=quiver-only "mod_dir=$W/build/resonant/mod" log_file=run:aberrant.log \
-    'reload_pattern=config (loaded|reloaded)' 'dll.dxgi=n,b' env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC=1 || exit 1
+  have=$(DRY= L list) || exit 1; grep -q "^$I " <<<"$have" ||
+    L create steam:3669870 --name $I --display 1920x1080@60 --exe CONTROLResonant.exe --proton "$PROTON" || exit 1
+  L edit $I net=quiver-only "proton=$PROTON" "mod_dir=$MOD" log_file=run:aberrant.log \
+    'reload_pattern=config (loaded|reloaded)' 'dll.dxgi=n,b' env.PROTON_ENABLE_NVAPI=1 env.DXVK_ENABLE_NVAPI=1 env.PROTON_NO_FSYNC= || exit 1
   L up $I || exit 1
+  L exec $I -- test -w /dev/ntsync || { echo "no /dev/ntsync in the container: the game would run on fsync, not started"; L down $I; exit 1; }
   S "ls $R/lab/steam/remote 2>/dev/null | wc -l" | sed 's/^/save files in the instance: /' ;;
 saves)
   ready
   S "set -e; to=$R/lab/steam/remote; [ -z \"\$(ls \$to 2>/dev/null)\" ] || { echo already there; exit 0; }
      set -- .local/share/Steam/userdata/*/3669870/remote; [ \$# -eq 1 ] && [ -d \"\$1\" ] || { echo not one save folder; exit 1; }
      mkdir -p \$to; cp --reflink=auto --preserve=timestamps \"\$1\"/* \$to/; ls \$to | wc -l" ;;
-watch)
-  T0=$(ssh $H date +%s)
-  while sleep 4; do
-    [[ ! -f $OUT/ABORT ]] || exit 1
-    x=$(kernel "$T0"); [[ -z $x ]] || abort "$x"
-    g=$(person_plays) && abort "the person started: $g"
-    [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"
-  done ;;
+watch)  # MINUTES: the guard, on rayblaster (lab/guard)
+  person_plays && exit 1
+  rm -f "$OUT/ABORT"
+  S "mkdir -p $G && cat >$G/guard" <"$here/guard" || exit 1
+  S "cd $G; $MINE && kill \$(cat pid); rm -f ABORT WHO
+     setsid nohup python3 -I guard $I ${2:-25} >log 2>&1 </dev/null & echo \$! >pid" || exit 1
+  sleep 4; S "cd $G; cat log; $MINE" ;;
+unwatch) S "cd $G; $MINE && kill \$(cat pid); rm -f pid; tail -3 log" ;;
 launch)
   ready; person_plays && exit 1
   L edit $I net=quiver-only
-  L launch $I ${MOD:+--mod "$MOD"} --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  launch --mod "$MOD" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
   conf '[stereo]mode=off' '[trace]enabled=1'
   L shot $I "$OUT/launch.png" --settle 2; log | head -30
   S "grep -hE 'm_eRT|m_ePT|DLSSRR|FGMode|SSAAMethod|OutputRes' $R/prefix/drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant/renderer.ini" ;;
@@ -155,7 +157,7 @@ off)
   ready; conf '[stereo]mode=off'; L shot $I "$OUT/off.png" --settle 2
   echo "off against the start: $(diff_of "$OUT/start.png" "$OUT/off.png")"; log | grep -E 'stereo: (no 3D|the second|a present)|stall:' ;;
 down)
-  log >"$OUT/final.log"; L kill $I; L down $I
+  "$0" unwatch; log >"$OUT/final.log"; L kill $I; L down $I; wallpaper restore
   kernel "$(($(date +%s) - 3600))" ;;
 *) sed -n 2,14p "$0"; exit 2 ;;
 esac

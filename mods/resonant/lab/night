@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# The comparisons that wait for the game, one command a part. LAB.md, "The evening's parts", has the plan, the order and the times.
+# Only after the coordinator's word, each `start`. Built on lab/longrun: the guard with its end time, the monitor (3D and rays off at a fault) and the
+# parts run on rayblaster; an Xid takes the game down there and leaves CARD-FAULT, and nothing here starts again after it. DRY=1 prints the lab commands.
+#   put [BUILD ...]      before the slot, no game: builds, saves (lab copies) and scripts to rayblaster, checked there; with names: those builds and the
+#                        scripts only, and with `saves` among them the saves. At most RATE MB a second (5), nice: others may be measuring there
+#   start new|old|hall|hiss|boss|office|evening|light|plain   a launch: `evening` is the 0.4.2 package in the open world with the game's own frame generation on, `light` the package where `plain` starts; 0.3.2, 0.3.0, 0.3.2 with the save in the endless hallway, or the build with debug.hiss_mask, with yesterday's save, the one before a boss or the one in the open world, or the game without our mod where the boss's save starts (only shot, key, down); 3840x2160 HDR, path tracing, 3D on. Then into the world:
+#                        "Continue" is the save for it: no Load Game menu. 60 pictures a second at most but in the timing parts (0.3.0: all through)
+#   save new|old|hall    only that save put in place, no launch: for lab/longrun, which starts with what is there (instance down)
+#   shot N, key K        a look before each key; `key` takes the next picture itself
+#   PART [ARGS]          one part, its pictures and numbers fetched to build/lab/night/PART-TIME, and a verdict on the numbers:
+#                          basics look sinkhole sinkhole-more hallway [walk] hallway-motion hallway-costs costs specks Y H gaps forms MODE KEY gap curtain flames METRES
+#                          same (3D, then 2D, nothing pressed: beside `plain`) page (what is open now: 3 pictures, the page into the log) watch N (pictures only, for a cutscene) fight N (attacks and dodges, a picture with each) halves (half width on and off)
+#   series N             N pictures one after the other, also without the mod
+#   flat, down           3D and rays off, now; the end, with the kernel's lines
+#   restore              the instance's own saves back (instance down)
+#   times                how long each part takes
+set -uo pipefail
+me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export INSTANCE=${INSTANCE:-aberrant} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/night}
+. "$me/common.sh"
+T=.cache/aberrant-long
+B=${BUILDS:-$HOME/.cache/threshold/scratch/aberrant} V=${SAVES:-$HOME/.cache/threshold/saves/control-resonant}
+#                 the frozen mod folder; the save; settings on top of "everything on"; minutes for the guard, menus included
+declare -A MODS=([new]=mod-3026cf2 [old]=mod-8dc7e0a [hall]=mod-3026cf2 [hiss]=mod-314068d [boss]=mod-314068d [office]=mod-314068d [evening]=mod-0.4.2 [light]=mod-0.4.2 [plain]=) SAVE=([new]=user-1229-sinkhole [old]=user-1229-sinkhole [hall]=user-1229-hallway [hiss]=user-1229-sinkhole [boss]=user-1230-boss [office]=user-1230-field-office [evening]=user-1230-field-office [light]=user-1230-hall-light [plain]=user-1230-hall-light)
+# The one of its slots that is wanted; else the last one written. `start` puts it where the game's "Continue" looks, in the lab copy.
+declare -A SLOT=([user-1229-sinkhole]=auto-4)
+declare -A HALF=([new]=0 [old]=1 [hall]=0 [hiss]=0 [boss]=0 [office]=0 [evening]=0 [light]=0 [plain]=0) END_=([new]=35 [old]=15 [hall]=55 [hiss]=32 [boss]=15 [office]=15 [evening]=30 [light]=12 [plain]=10)
+bad() { S "cd $T; cat BAD 2>/dev/null; exit 0"; }
+send() {  # COMMAND, there: $OUT/put.tar is its input, one slow stream; again from the start if the connection drops
+  [[ -z ${DRY:-} ]] || return 0
+  local rc n
+  for n in 1 2 3; do
+    python3 -I -c '
+import sys, time
+rate, t0, n = float(sys.argv[2]) * 1e6, time.time(), 0
+with open(sys.argv[1], "rb") as f:
+    while b := f.read(1 << 18):
+        sys.stdout.buffer.write(b); sys.stdout.buffer.flush(); n += len(b); time.sleep(max(0, t0 + n / rate - time.time()))' "$OUT/put.tar" "${RATE:-5}" | "${SSH[@]}" "$1"
+    rc=${PIPESTATUS[1]}; ((rc == 255)) || return $rc; reach || return 1
+  done; return 1
+}
+
+place() {  # BUILD's save where the game's "Continue" looks: a fresh lab copy. The instance is down (clear says so). Its own saves are kept once
+  local v=${SAVE[$1]}
+  S "set -e; [ -d $T/saves/$v/remote ]; cd $R/lab/steam; [ -e remote.own ] || mv remote remote.own; rm -rf remote; cp -a ~/$T/saves/$v/remote remote; ls remote | wc -l
+     w='${SLOT[$v]:-}'; if [ -n \"\$w\" ]; then last=\$(grep -aoE 'auto-[0-9]+|key-[0-9]+|return' remote/preferences_savegame | head -1); [ -n \"\$last\" ] && [ -e remote/slot-0_\$w-header ] || exit 1
+       for f in remote/slot-0_\$w-*; do cp \"\$f\" remote/slot-0_\$last-\${f#remote/slot-0_\$w-}; done; fi" || { echo "the save isn't in place: not started"; return 1; }
+}
+
+case ${1:-} in
+put)
+  only=(); saves=; (($# > 1)) || { only=(new old hall); saves=1; }
+  for b in "${@:2}"; do if [[ $b == saves ]]; then saves=1; elif [[ -n ${MODS[$b]:-} ]]; then only+=("$b"); else exit 2; fi; done
+  for b in "${only[@]}"; do
+    m=$B/${MODS[$b]}; (cd "$m" && sha256sum dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml) >"$OUT/$b.sha256" || exit 1
+    tar -C "$m" -c dxgi.dll aberrant.ini quiver-mod.toml quiver-options.toml >"$OUT/put.tar"
+    send "mkdir -p $T/builds && rm -rf $T/builds/$b && mkdir $T/builds/$b && nice tar -x -C $T/builds/$b && chmod -R u+w $T/builds/$b" && S "cd $T/builds/$b && nice -n 19 sha256sum -c --quiet -" <"$OUT/$b.sha256" || exit 1
+    echo "$b: $(cut -c1-12 "$OUT/$b.sha256" | head -1) there"
+  done
+  # Whole save folders have `remote`. One with some slots only goes on top of the whole one: nothing the game expects is missing then.
+  trap 'rm -f "$OUT/put.tar"' EXIT
+  [[ -z $saves ]] || for v in $(printf '%s\n' "${SAVE[@]}" | sort -u); do
+    w=$V/$v/remote; [[ -d $w ]] || w=$V/${SAVE[hall]}/remote
+    tar -C "$w" -c . >"$OUT/put.tar" && send "umask 077; mkdir -p $T/saves && rm -rf $T/saves/$v && mkdir -p $T/saves/$v/remote && tar -x -C $T/saves/$v/remote" || exit 1
+    [[ $V/$v/remote == "$w" ]] || { tar -C "$V/$v" -c . >"$OUT/put.tar" && send "tar -x -C $T/saves/$v/remote" || exit 1; }
+    have=$([[ -d $V/$v/remote ]] && cd "$V/$v/remote" || cd "$V/$v"; find . -type f -exec sha256sum {} + | sort)
+    there=$(S "cd $T/saves/$v/remote && find . -type f -exec sha256sum {} + | sort") || exit 1
+    [[ -n $have && -z $(comm -23 <(echo "$have") <(echo "$there")) ]] || { echo "$v isn't there as it is here"; exit 1; }
+    echo "$v: $(wc -l <<<"$there") files there, $(wc -l <<<"$have") of its own"
+  done
+  for f in longrun.py night.py; do S "cat >$T/$f" <"$me/$f" || exit 1; done ;;
+start)
+  b=${2:?new, old or hall}; [[ -n ${SAVE[$b]:-} ]] || exit 2; v=${SAVE[$b]}
+  "$me/rays3d" clear || exit 1
+  [[ -n ${DRY:-} || $b == plain ]] || S "cd $T/builds/$b && sha256sum -c --quiet -" <"$OUT/$b.sha256" || { echo "rayblaster hasn't got this build: $0 put"; exit 1; }
+  place "$b" || exit 1
+  S "cd $T && rm -rf mod arms.jsonl && if [ $b = plain ]; then mkdir mod; else cp -r builds/$b mod; fi" || exit 1
+  for f in longrun.py night.py; do S "cat >$T/$f" <"$me/$f" || exit 1; done
+  echo "$b" >"$OUT/build"
+  if [[ $b == plain ]]; then export PLAIN=1; EXTRA=; else EXTRA="stereo.half_width=${HALF[$b]} debug.culling=1 debug.renderer= debug.ui_dump=0 debug.hiss_mask=0"; fi
+  case $b in hiss | boss | office | evening | light | plain) export VKCONFIG=fault ;; esac  # nothing is timed in these
+  [[ $b != evening ]] || export FG=1  # the game's own generation, dynamic, from the start
+  [[ $b == old || $b == plain ]] && export CAP=0 VKCAP=60 || export CAP=60 VKCAP=
+  MOD=$B/${MODS[$b]} END=${END:-${END_[$b]} minutes} EXTRA=$EXTRA \
+    "$me/longrun" launch on || exit 1
+  echo "$b, the save $v, up to ${END:-${END_[$b]} minutes} from the start" ;;
+basics | look | sinkhole | sinkhole-more | hallway | hallway-motion | hallway-costs | costs | specks | gaps | forms | gap | curtain | flames | same | page | watch | fight | halves)
+  p=$1; shift; [[ $(cat "$OUT/build" 2>/dev/null) != plain ]] || { echo "$p needs the mod"; exit 1; }
+  case $p in hallway*) [[ $(cat "$OUT/build" 2>/dev/null) == hall ]] || { echo "$p needs: $0 start hall"; exit 1; } ;; specks) [[ $# == 2 ]] || exit 2 ;; flames) [[ ${1:-} =~ ^[0-9.]+$ ]] || exit 2 ;; watch | fight) [[ $# == 1 && $1 =~ ^[0-9]+$ ]] || exit 2 ;;
+    forms) [[ $# == 2 && $1 =~ ^(off|sbs)$ ]] || exit 2 ;; esac
+  ready; x=$(bad); [[ -z $x ]] || { echo "a fault is on record: $x"; exit 1; }
+  S "pgrep -f '[n]ight.py act $I' >/dev/null" && [[ -z ${DRY:-} ]] && { echo "a part is running"; exit 1; }
+  d=$OUT/$p-$(date +%H%M%S); mkdir -p "$d"
+  S "cd $T || exit 1; rm -rf costs arms.jsonl; mkdir -p shots.old && mv shots/* shots.old/ 2>/dev/null
+     QUICK=${QUICK:-1} setsid nohup python3 -I night.py act $I $p $* >night.log 2>&1 </dev/null &"
+  [[ -z ${DRY:-} ]] || exit 0
+  sleep 2; while S "pgrep -f '[n]ight.py act $I' >/dev/null" 2>/dev/null; do sleep 4; done
+  S "cd $T && for f in shots/*.png; do [ -e \$f ] && case \$f in *specks*) ;; *) magick \$f -quality 93 -sampling-factor 1x1 \${f%.png}.jpg && rm \$f ;; esac; done; exit 0"
+  for try in 1 2 3; do
+    "${SSH[@]}" "cd $T && tar -c night.log shots \$(ls -d arms.jsonl samples.jsonl BAD bad-state.json costs 2>/dev/null)" </dev/null | tar -x -C "$d" && [[ ${PIPESTATUS[0]} == 0 ]] && break; reach || exit 1; done
+  log >"$d/aberrant.log" 2>/dev/null; cat "$d/night.log"
+  python3 -I - "$d" <<'PY'; rc=$?
+import glob, json, os, statistics, sys
+d, bad = sys.argv[1], []
+name = os.path.basename(d).rpartition("-")[0]
+if name in ("costs", "hallway-costs"):
+    if not glob.glob(d + "/costs/**/bench.json", recursive=True): bad.append("nothing was measured")
+elif not os.path.exists(d + "/arms.jsonl"): bad.append("no settings on record")
+if " FAILED" in open(d + "/night.log").read(): bad.append("a FAILED in night.log")
+rows = [json.loads(l) for l in open(d + "/arms.jsonl")] if os.path.exists(d + "/arms.jsonl") else []
+for r in rows:
+    s = r["state"]
+    if not s: bad.append(r["arm"] + ": the mod didn't answer"); continue
+    p, m, f = s["pair"], s["pair"].get("markers", {}), s["pair"].get("feedback", {})
+    odd = [x for x in (p["stopped"] and "3D stopped", r["set"].get("mode", "sbs") == "sbs" and p["why"] not in ("", "-") and "no 3D: " + p["why"],
+                       m.get("stopped") and "markers: " + m["stopped"], f.get("failed") and f"feedback: {f['why']}") if x]
+    bad += [f"{r['arm']}: {x}" for x in odd]
+    print(f"{r['arm']:14} pairs {p['pairs']}, half {p['half'].get('on')}", {k: m.get(k) for k in ("calls", "on_a_place", "hidden", "reticle_m")} if m else "",
+          {k: f.get(k) for k in ("mode", "textures", "mb", "hallway", "shifts")} if f else "")
+for f in glob.glob(d + "/costs/**/bench.json", recursive=True):
+    for r in json.load(open(f))["results"]: print(f"{r['label']}: {statistics.mean(r['samples']['frame_ms']):.2f} ms")
+if os.path.exists(d + "/BAD"): bad.append(open(d + "/BAD").read().strip())
+if "end: done" not in open(d + "/night.log").read(): bad.append("the part didn't come to its end")
+print("BAD: " + "\n     ".join(bad) if bad else "ok by the numbers: look at the pictures, " + d + "/shots"); sys.exit(bool(bad))
+PY
+  k=$(kernel "$(cat "$OUT/t0")"); [[ -z $k ]] || { echo "KERNEL: $k"; exit 1; }; ready; exit $rc ;;
+save) b=${2:?new, old or hall}; [[ -n ${SAVE[$b]:-} ]] || exit 2; "$me/rays3d" clear || exit 1; place "$b" && echo "${SAVE[$b]} is in place" ;;
+restore) "$me/rays3d" clear || exit 1; S "set -e; cd $R/lab/steam; [ -d remote.own ]; rm -rf remote; mv remote.own remote; rm -rf ~/$T/saves; ls remote | wc -l" ;;
+series)  # N pictures one after the other, also without the mod
+  [[ ${2:-} =~ ^[0-9]+$ ]] || exit 2; ready; fresh "series-$(cat "$OUT/build")-$(date +%H%M%S)"; SMALL=1 shots s "$2" 0 && echo "$DIR"; rc=$?; ready; exit $rc ;;
+times) python3 -I "$me/night.py" times ;;
+flat | shot | key) exec "$me/longrun" "$@" ;;
+down) "$me/longrun" down; rc=$?; k=$(kernel "$(cat "$OUT/t0")"); [[ $rc == 0 && -z $k ]] ;;
+*) sed -n 2,19p "$0"; exit 2 ;;
+esac

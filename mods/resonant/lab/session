@@ -1,15 +1,31 @@
 #!/usr/bin/env bash
 # Aberrant's ten-minute session on rayblaster (LAB.md has the plan). DRY=1 prints the lab commands instead.
-#   pre make saves watch launch shot key off down   as in step3, with files in build/lab/session
+#   pre make watch saves launch shot key off down   as in step3, with files in build/lab/session
 #   ready                3D on as a player would have it (default stage), traces off; checks that it runs
 #   mark NAME            before a part (cutscene, combat, load, pause, resolution): note what the mod counted
 #   check NAME           after it: pairs, single updates, stops, refusals, stalls, and a picture
 #   glint [WxH+X+Y]      camera still, HUD off if possible: does a difference between the eyes follow the view or the order?
 #   walk-look            pictures while turning and walking, in e and in f: shared histories show in motion
 #   rate WxH+X+Y         camera still, a looping effect in the crop: its speed with 3D off, in stage d and in e
+#   closeup [SECONDS]    once a second: near depth, cutscene or play, and the separation the close-up limit leaves (default 60)
+#   settings [WxH [hdr]] instance down: the person's picture settings, but for what 3D and the lab need (their file is only read)
+#   once                 effects_once 1, the verdict on each command, depth at once; back to 0 if there is none
+#   speeds               camera still: effects_once 0 against 1, over the whole picture
+#   one-eye [PX]         orbit the camera in small steps (PX in all, default 150) until one eye alone sees a light; pictures
+#   lock                 the camera lock (middle button) on and off, with the close-up limit's state
+#   record SECONDS off|sbs   a scene, on rayblaster: pictures that came late, the limit's state, a shot every 4 s
+#   fetch NAME           what `record` or `one-eye` left there, into build/lab/session/NAME
 #   full                 a launch of its own: full side-by-side, in a nested Hyprland (also shows the window tag)
-#   hdr                  a launch of its own: the same with an HDR display (switch HDR on in the game's menu)
-#   perf-launch, perf    a launch of its own; in the world, camera still: frame times under the GPU lock
+#   hdr [sdr]            a launch of its own at 3840x2160, half side-by-side, with HDR as the person has it, or without
+#   hdr-check hdr|sdr    in the world: both halves whole, two views, drawn the HDR way
+#   cut-launch           a launch with the probe (lab/debug.ini): what one eye lacks at a cut
+#   cut NAME SECONDS [part=value…]   from now on that long: when a half was black or darker, and what differed; parts as in lab/debug.ini
+#   perf-launch, perf    a launch of its own at 3840x2160 with HDR; in the world, camera still: 2D against 3D under the GPU lock
+#   exact-launch         MOD= as it is, nothing added, in an instance made for it (INSTANCE=): 3840x2160 with HDR; says which file runs
+#   layout               in the world: what Quiver is told (mono, hsbs) with 3D off, on, refused for frame generation, on, off
+#   half NAME            in the world, a cutscene or a menu, 3D on, no rays: full width per eye, half of it, full again; numbers and pictures
+#   burst NAME SECONDS   screenshots one after the other, in the background there; then burst-fetch NAME: the halves' brightness
+#   rays-launch, rays [ROUNDS]   a launch of its own, 3D OFF: what ray tracing and path tracing cost one eye (lab/rays.py); rays-fetch: the table
 #   restore              the instance's display and environment as `make` set them (after full, hdr, perf)
 set -uo pipefail
 OUT=${OUT:-$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)/build/lab/session}
@@ -17,31 +33,18 @@ export OUT
 . "$(dirname "$(readlink -f "$0")")/common.sh"
 state() { L call $I stereo; }
 now_ok() { [[ $(stalls) -le $(expected_stalls) ]] || abort "the game stopped presenting"; }
-shots() {  # NAME COUNT SETTLE: NAME-00.png … as fast as the lab takes them, with their times, over one connection
-  local n=$1 c=$2 settle=$3 t
-  [[ -z ${DRY:-} ]] || { echo "+ $c shots $n" >&2; return 0; }
-  ssh -o BatchMode=yes $H "set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT
-    export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH QUIVER_SOURCE=$QUIVER_SOURCE QUIVER_LAB_OWNER=$QUIVER_LAB_OWNER
-    for i in \$(seq -w 0 $((c - 1))); do a=\$(date +%s.%N)
-      quiver lab shot $I \"\$d/$n-\$i.png\" --settle $settle >/dev/null
-      b=\$(date +%s.%N); echo \"$n-\$i.png \$(echo \"\$a \$b\" | awk '{printf \"%.3f\", (\$1+\$2)/2 % 100000}')\" >>\"\$d/$n.times\"; done
-    [ \"${SMALL:-}\" ] && for f in \"\$d\"/*.png; do magick \"\$f\" -quality 95 \"jpg:\$f\"; done  # 5 MB each otherwise
-    tar -C \"\$d\" -c ." | tar -x -C "$DIR" || return 1
-  cat "$DIR/$n.times" >>"$DIR/times.txt"
-}
-defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5' '[stereo]convergence=4' '[stereo]swap_eyes=0' '[trace]enabled=0'; }
-fresh() { DIR=$OUT/$1; rm -rf "${OUT:?}/$1"; mkdir -p "$DIR"; }
+defaults() { conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]separation=32.5' '[stereo]convergence=4' '[stereo]swap_eyes=0' '[stereo]max_crossed=3' '[stereo]effects_once=0' '[trace]enabled=0'; }
 relaunch() {  # instance settings…: down, set, up, launch
   ready; person_plays && exit 1
-  L down $I; L edit $I net=quiver-only "$@" && L up $I || exit 1
+  "$0" unwatch; L down $I; L edit $I net=quiver-only "$@" && L up $I && "$0" watch || exit 1
 }
 modcopy() {  # OUT key=value…: a copy of the built mod with [stereo] values for this launch
-  rm -rf "${1:?}"; cp -r "$W/build/resonant/mod" "$1"
+  rm -rf "${1:?}"; cp -r "$MOD" "$1" && chmod -R u+w "$1"
   local kv; for kv in "${@:2}"; do sed -i "s/^${kv%%=*} = .*/${kv%%=*} = ${kv#*=}/" "$1/aberrant.ini"; grep -qx "${kv%%=*} = ${kv#*=}" "$1/aberrant.ini" || exit 1; done
 }
 
 case ${1:-} in
-pre | make | saves | watch | launch | shot | key | stall | off | down) exec "$here/step3" "$@" ;;
+pre | make | saves | watch | unwatch | launch | shot | key | stall | off | down) exec "$here/step3" "$@" ;;
 ready)
   ready; defaults || exit 1; sleep 3; "$0" mark ready && sleep 3 && "$0" check ready ;;
 mark)
@@ -61,7 +64,11 @@ n, bad = d("pairs"), []
 if a["stopped"]: bad.append("3D stopped itself")
 if a["why"]: bad.append("no 3D: " + a["why"])
 if n <= 0: bad.append("no pairs")
-if d("effects_lost"): bad.append(f"effect lists not as expected {d('effects_lost')} times")
+sub = lambda part, k: a[part][k] - b[part][k]
+if sub("effects", "lost"): bad.append(f"effect lists not as expected {sub('effects', 'lost')} times")
+c = a["closeup"]
+if n > 0 and not sub("closeup", "readings"): bad.append("no depth readings for the close-up limit: " + (c["missed_why"] or "no reason given"))
+if n > 0 and not c["signal_alive"]: bad.append("no word from the cinematics system")
 if d("undrawn"): bad.append(f"{d('undrawn')} pictures not drawn the known way")
 if moved: bad.append(f"{moved} views left alone")
 if abs(d("fences_held") - n) > max(4, n * .02): bad.append(f"{d('fences_held')} fences held for {n} pairs")
@@ -69,12 +76,18 @@ if max(a["longest_ms"]) > 1000: bad.append(f"a call took {max(a['longest_ms'])} 
 drawn = {k: a["drawn"][k] - b["drawn"][k] for k in a["drawn"]}
 print(f"{secs} s: {n} pairs, {d('single')} single updates (menus, videos, loading), {d('restarts')} restarts of the histories,"
       f" drawn {drawn}, longest calls {a['longest_ms']} ms, window tag \"{a['display']['applied']}\"")
+two = lambda part, k: [y - x for x, y in zip(b[part][k], a[part][k])]
+print(f"flares seen {two('flares', 'seen')}, taken over {sub('flares', 'again')}, queries drawn {two('flares', 'queries_drawn')}, in one eye only {sub('flares', 'one_eye')};"
+      f" effect steps held {sub('effects', 'steps_held')}, mixed {sub('effects', 'steps_mixed')}; video steps skipped {d('videos_skipped')}")
+print(f"close-up limit: readings {sub('closeup', 'readings')} ({c['lag']} pairs old), missed {sub('closeup', 'missed')}, near {c['near_m']} m,"
+      f" cutscene signals seen {c['signals_seen']}, limited in {sub('closeup', 'limited')} pairs, {sub('closeup', 'cuts')} cuts")
 print("BAD: " + "; ".join(bad) if bad else "ok by the numbers: look at the picture too")
 sys.exit(bool(bad))
 PY
+  rc=$?; run "$here/pictures.py" depth "$OUT/$n.png" || rc=1; exit $rc
   ;;
 glint)
-  ready; fresh glint; defaults; sleep 6; shots normal 4 .3 || exit 1
+  ready; fresh glint; defaults; conf '[stereo]max_crossed=0'; sleep 6; shots normal 4 .3 || exit 1
   conf '[stereo]swap_eyes=1'; sleep 6; shots swap 4 .3 || exit 1      # the first call still draws the left half
   conf '[stereo]swap_eyes=0' '[stereo]separation=0'; sleep 6; shots zero 4 .3 || exit 1
   conf '[stereo]stage=f'; sleep 6; now_ok; shots fzero 4 .3 || exit 1
@@ -95,32 +108,197 @@ rate)
   conf '[stereo]mode=sbs' '[stereo]stage=d'; sleep 3; shots d 24 0 || exit 1
   conf '[stereo]stage=e'; sleep 3; shots e 24 0 || exit 1
   now_ok; run "$here/pictures.py" rate "$DIR" "$crop" | tee "$DIR/result.txt" ;;
+closeup)
+  ready; [[ -z ${DRY:-} ]] || { state; exit 0; }
+  echo "  s  near m  asked %  separation mm  scene"
+  for ((s = 0; s < ${2:-60}; s++)); do
+    state | python3 -I -c 'import json, sys
+c = json.load(sys.stdin)["pair"]["closeup"]
+print("%3s  %6.2f  %7.2f  %13.2f  %s (signal %d)" % (sys.argv[1], c["near_m"], c["asked_percent"], c["separation_mm"], "cutscene" if c["cinematic"] else "play", c["signal"]))' $s
+    sleep 1
+  done | tee "$OUT/closeup.txt" ;;
+settings)
+  have=$(DRY= L list 2>/dev/null) || exit 1; ! grep -qE "^$I .* up " <<<"$have" || { echo "take $I down first"; exit 1; }
+  S "python3 -I - $I ${*:2}" <"$here/settings.py" ;;
+once)
+  ready; conf '[stereo]mode=sbs' '[stereo]stage=e' '[stereo]effects_once=0'; sleep 1
+  [[ -n ${DRY:-} ]] || n=$(log | grep -c 'effects: command')
+  conf '[stereo]effects_once=1'; sleep 3; now_ok; L shot $I "$OUT/once1.png" --settle 1
+  [[ -z ${DRY:-} ]] || exit 0
+  log | grep 'effects: command' | tail -n +$((n + 1)) | tee "$OUT/verdicts.txt" | cut -d' ' -f4-
+  echo "held: $(grep -c ': held;' "$OUT/verdicts.txt"), kept: $(grep -c ': kept' "$OUT/verdicts.txt")"
+  r=$("$here/pictures.py" depth "$OUT/once1.png"); echo "$r"
+  [[ $r == *': ok' ]] || { conf '[stereo]effects_once=0'; echo "effects_once is 0 again"; exit 1; } ;;
+speeds)
+  ready; fresh speeds; SMALL=1; conf '[stereo]mode=off'; sleep 3; shots off 24 0 || exit 1
+  for o in 0 1; do conf '[stereo]mode=sbs' "[stereo]effects_once=$o"; sleep 3; now_ok; shots once$o 24 0 || exit 1; done
+  conf '[stereo]effects_once=0'; run "$here/pictures.py" speeds "$DIR" | tee "$DIR/result.txt" ;;
+one-eye | record)
+  ready; [[ $1 == one-eye ]] || case ${3:-} in off | sbs) conf "[stereo]mode=$3" ;; *) echo "record SECONDS off|sbs"; exit 2 ;; esac
+  S "mkdir -p $G && cat >$G/watch.py" <"$here/watch.py" || exit 1
+  S "cd $G; rm -rf out; setsid nohup python3 -I watch.py $I $1 ${2:-150} >watch.log 2>&1 </dev/null &" || exit 1
+  [[ $1 == record || -n ${DRY:-} ]] && exit 0
+  for ((s = 0; s < 40; s++)); do sleep 2; S "tail -1 $G/watch.log" 2>/dev/null | grep '^end' && break; done; "$0" fetch one-eye ;;
+fetch)
+  d=$OUT/${2:?name}; rm -rf "${OUT:?}/$2"; mkdir -p "$d"
+  [[ -n ${DRY:-} ]] || for try in 1 2 3; do  # deleted there only once it is here
+    "${SSH[@]}" "cd $G && tar -c out watch.log" </dev/null | tar -x -C "$d" && [[ ${PIPESTATUS[0]} == 0 ]] && S "rm -rf $G/out" && break; reach || exit 1
+  done
+  [[ -n ${DRY:-} ]] || grep -vE '^ *[0-9.]+ near' "$d/watch.log" ;;
+lock)
+  ready; L click $I .5 .5 --button 2
+  for i in 1 2 3; do state | python3 -I -c 'import json,sys;c=json.load(sys.stdin)["pair"]["closeup"];print({k:c[k] for k in ("near_m","asked_percent","separation_mm")})'; sleep .7; done
+  L shot $I "$OUT/lock.png" --settle 0; L click $I .5 .5 --button 2 ;;
 full)
   modcopy "$OUT/mod-full" mode=sbs output=sbs
   relaunch display=1920x1080@60+hyprland env.PROTON_ENABLE_WAYLAND=1 env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN=1
-  L launch $I --mod "$OUT/mod-full" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  launch --mod "$OUT/mod-full" --wait frame --timeout 120 || { log | tail -30; exit 1; }
   L shot $I "$OUT/full.png" --settle 2; log | grep -aE 'swapchain|stereo:|hyprland:'
   [[ -n ${DRY:-} ]] || log | grep -qE 'swapchain .*3840x1080' || { echo "BAD: the swapchain isn't 3840 wide"; exit 1; }
   echo "now into the world (a look before each key), then: $0 mark full; walk a little; $0 check full" ;;
-hdr)
-  modcopy "$OUT/mod-hdr" mode=sbs
-  relaunch display=1920x1080@60 display.hdr=on sight=on
-  L launch $I --mod "$OUT/mod-hdr" --wait frame --timeout 120 || { log | tail -30; exit 1; }
-  echo "switch HDR on in the game's display menu (a look before each key), go into the world, then: $0 mark hdr; $0 check hdr"
-  echo "drawn must count under hdr; quiver --machine $H lab hdr $I and lab shot --hdr show the format" ;;
+hdr)  # [sdr]: the size the person's 3D display takes; sdr: the same without HDR, to tell the two causes apart
+  how=${2:-hdr}; [[ $how == hdr || $how == sdr ]] || exit 2
+  free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits)
+  echo "free graphics memory: $free MiB"; (( ${free:-0} >= 16000 )) || { echo "too little for two eyes at 3840x2160: not started"; exit 1; }
+  "$0" unwatch 2>/dev/null; person_plays && exit 1
+  L down $I
+  if [[ $how == hdr ]]; then "$0" settings 3840x2160 hdr; else "$0" settings 3840x2160; fi || exit 1
+  L edit $I display=3840x2160@60 "display.hdr=$([[ $how == hdr ]] && echo on || echo off)" sight=on || exit 1
+  "$0" make && "$0" watch "${MINUTES:-20}" || exit 1
+  ready; launch --mod "$MOD" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  L hdr $I; log | grep -aE 'swapchain|game build'
+  echo "into the world (a look before each key), then: $0 hdr-check $how; later $0 restore" ;;
+hdr-check)
+  how=${2:?hdr or sdr}; ready; defaults; conf '[stereo]mode=off'; sleep 3; now_ok; L shot $I "$OUT/$how-off.png" --settle 1
+  conf '[stereo]mode=sbs'; sleep 3; "$0" mark $how; sleep 4; "$0" check $how; rc=$?
+  run "$here/pictures.py" whole "$OUT/$how-off.png" "$OUT/$how.png" || rc=1
+  L hdr $I; [[ $how == sdr ]] || L shot $I "$OUT/hdr-exact.png" --hdr
+  [[ -z ${DRY:-} ]] || exit 0
+  python3 -I - "$OUT/$how.before.json" "$OUT/$how.after.json" $how <<'PY' || rc=1
+import json, sys
+b, a = (json.load(open(f))["pair"] for f in sys.argv[1:3])
+d = {k: a["drawn"][k] - b["drawn"][k] for k in a["drawn"]}
+ok = d["hdr"] > 0 and not d["gamma"] + d["colour"] if sys.argv[3] == "hdr" else d["hdr"] == 0 and sum(d.values()) > 0
+print("drawn", d, "ok" if ok else f"BAD: not the way {sys.argv[3]} is drawn")
+sys.exit(not ok)
+PY
+  S nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
+  [[ $rc == 0 ]] && echo "$how at 3840x2160: ok by the numbers, look at the pictures" || echo "$how at 3840x2160: FAILED, see above"; exit $rc ;;
 perf)
   # Everything the game shows must be the same for each variant: stand still, no trace, no cap below the result.
-  ready; conf '[trace]enabled=0'
-  [[ -n ${DRY:-} ]] || quiver --machine $H lab show $I | grep -qi 'sight' || { echo "needs sight=on (relaunch: $0 perf-launch)"; exit 1; }
+  ready; conf '[trace]enabled=0' '[stereo]mode=sbs'  # so that the first variant, off, is a change
+  [[ -n ${DRY:-} ]] || L show $I | grep -qi 'sight' || { echo "needs sight=on (relaunch: $0 perf-launch)"; exit 1; }
   v='install:aberrant.ini:[stereo]'
+  load() { S "date +%T; cat /proc/loadavg; nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu,clocks.gr --format=csv,noheader
+    nvidia-smi pmon -c 1 -s um; ps -eo pcpu,etimes,comm --sort=-pcpu | head -8"; }
+  load | tee "$OUT/load-before.txt"
+  if [[ -z ${DRY:-} ]]; then "${SSH[@]}" "timeout 900 vmstat -t -S M 5" </dev/null >"$OUT/load-during.txt" 2>/dev/null & vm=$!; trap 'kill $vm 2>/dev/null' EXIT; fi
   L bench $I --gpu --frames --power --rounds 5 --settle 6 --window 20 --samples 0 --out "$OUT/perf" \
-    --variant off="${v}mode=off" --variant 3d="${v}mode=sbs;${v}stage=e" --variant 3d-f="${v}mode=sbs;${v}stage=f"
-  defaults ;;
+    --variant off="${v}mode=off" --variant 3d="${v}mode=sbs;${v}stage=e"; rc=$?
+  load | tee "$OUT/load-after.txt"; defaults; now_ok; exit $rc ;;
+cut-launch)
+  modcopy "$OUT/mod-cut" mode=sbs; cat "$here/debug.ini" >>"$OUT/mod-cut/aberrant.ini"
+  person_plays && exit 1; "$0" unwatch 2>/dev/null; L down $I; "$0" settings || exit 1
+  L edit $I display=1920x1080@60 display.hdr=off sight=off || exit 1
+  "$0" make && "$0" watch "${MINUTES:-30}" || exit 1; ready
+  launch --mod "$OUT/mod-cut" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  [[ -n ${DRY:-} ]] || log | grep -a 'probe: constants 1, shaders 1, UI 1' || { log | grep -aE 'probe|engine:'; echo "BAD: the probe isn't whole"; exit 1; }
+  echo "to a cut (a look before each key), and just before it: $0 cut NAME SECONDS" ;;
+cut)
+  n=${2:?name}; ready; now_ok; parts=(ui_paint=0 world_videos=0 hud_videos=0 stores=0 fx_batch=0 shapes=1 own_kept=1 own_ssao=1 own_view=1 own_viewport=1 hud=both)
+  conf "${parts[@]/#/[debug]}" || exit 1
+  if (($# > 3)); then mine=("${@:4}"); conf "${mine[@]/#/[debug]}" || exit 1; fi
+  [[ -n ${DRY:-} ]] || from=$(log | wc -l)
+  echo "$(date +%T) watching ${3:?seconds} s with: ${*:4}"; [[ -n ${DRY:-} ]] || sleep "$3"
+  now_ok; L shot $I "$OUT/cut-$n.png" --settle 0; [[ -z ${DRY:-} ]] || exit 0
+  log | tail -n +$((from + 1)) >"$OUT/cut-$n.log"; python3 -I "$here/cut.py" "$OUT/cut-$n.log" ;;
 perf-launch)
-  relaunch display=1920x1080@240 sight=on
-  L launch $I --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  "$0" unwatch 2>/dev/null; person_plays && exit 1
+  L down $I; "$0" settings 3840x2160 hdr || exit 1
+  L edit $I display=3840x2160@240 display.hdr=on sight=on || exit 1
+  "$0" make && "$0" watch "${MINUTES:-25}" || exit 1
+  ready; launch --mod "$MOD" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  log | grep -aE 'swapchain|game build'
   echo "vertical sync and frame limit off in the game's menu, go into the world, stand still, then: $0 perf" ;;
+exact-launch)
+  "$0" watch "${MINUTES:-7}" || exit 1; ready
+  launch --mod "$MOD" --wait frame --timeout 120 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  [[ -n ${DRY:-} ]] || for f in dxgi.dll aberrant.ini; do
+    a=$(sha256sum <"$MOD/$f"); b=$(S "sha256sum <$R/install/$f")
+    [[ $a == "$b" ]] && echo "$f: ${a:0:12}, the file given" || abort "$f in the game isn't the one given"
+  done
+  conf '[stereo]mode=sbs'; log | grep -aE 'swapchain|game build|engine:' ;;
+layout)
+  ready; rc=0
+  said() {  # the layout our mod last gave Quiver, from the run's sdk.json
+    S "cat \$(ls -td $R/lab/runs/r*/ | head -1)sdk.json" 2>/dev/null | python3 -I -c '
+import json, sys
+def find(x):
+    if isinstance(x, dict) and "stereo" in x: yield x
+    for v in x.values() if isinstance(x, dict) else x if isinstance(x, list) else (): yield from find(v)
+try: c = [d for d in find(json.load(sys.stdin)) if "aberrant" in json.dumps(d)]
+except ValueError: sys.exit(print("unreadable"))
+v = c[0]["stereo"] if len(c) == 1 else f"{len(c)} connections"
+print(v.get("layout") if isinstance(v, dict) else v)'; }
+  expect() {  # WHAT LAYOUT
+    local got i; for ((i = 0; i < 8; i++)); do got=$(said); [[ $got == "$2" ]] && break; sleep 1; done
+    [[ -n ${DRY:-} || $got == "$2" ]] && echo "ok: $1: $2" || { echo "BAD: $1: Quiver was told \"$got\", not $2"; rc=1; }; now_ok; }
+  conf '[stereo]mode=off'; expect "3D off" mono; L shot $I "$OUT/layout-off.png" --settle 1
+  conf '[stereo]mode=sbs'; expect "3D on" hsbs
+  # The exact files have no [debug]; this is only for the lab's copy of the settings, after the launch.
+  S "grep -q '^renderer = ' $R/install/aberrant.ini || printf '\n[debug]\nrenderer = \n' >>$R/install/aberrant.ini" || exit 1; sleep 1
+  conf '[debug]renderer=fg1'; expect "refused for frame generation" mono; L shot $I "$OUT/layout-refused.png" --settle 1
+  run "$here/pictures.py" same "$OUT/layout-off.png" "$OUT/layout-refused.png" || rc=1
+  conf '[debug]renderer='; expect "frame generation off again" hsbs
+  conf '[stereo]mode=off'; expect "3D off again" mono; conf '[stereo]mode=sbs'
+  [[ $rc == 0 ]] && echo "layout: ok" || echo "layout: FAILED, see above"; exit $rc ;;
+half)
+  ready; n=${2:?name}; rc=0; now_ok
+  for w in 0 1 2; do
+    conf "[stereo]half_width=$((w % 2))"; sleep 3; now_ok; state >"$OUT/half-$n-$w.json"; L shot $I "$OUT/half-$n-$w.png" --settle 1
+  done
+  run "$here/pictures.py" same "$OUT/half-$n-0.png" "$OUT/half-$n-1.png" || rc=1
+  run "$here/pictures.py" same "$OUT/half-$n-0.png" "$OUT/half-$n-2.png" || rc=1
+  [[ -z ${DRY:-} ]] || exit 0
+  python3 -I - "$OUT/half-$n" <<'PY' || rc=1
+import json, sys
+p = [json.load(open(f"{sys.argv[1]}-{i}.json"))["pair"] for i in range(3)]; h = [x["half"] for x in p]
+ok = [x["on"] for x in h] == [False, True, False] and h[1]["squeezed"] > h[0]["squeezed"] and h[2]["missed"] == h[0]["missed"] and not any(x["stopped"] for x in p)
+ok &= h[2]["switches"] == h[0]["switches"] + 2 and h[2]["textures"] < h[1]["textures"]  # the markers have some, too
+print("half width", h[1], "restarts", [x["restarts"] for x in p], "ok" if ok else "BAD")
+sys.exit(not ok)
+PY
+  log | grep -aE 'half width:|fault:|stall:' | tail -4
+  [[ $rc == 0 ]] && echo "half $n: ok by the numbers, look at the pictures" || echo "half $n: FAILED, see above"; exit $rc ;;
+burst)
+  ready; S "mkdir -p $G && cat >$G/burst.py" <"$here/burst.py" || exit 1
+  S "cd $G; rm -rf burst; setsid nohup python3 -I burst.py $I ${3:?seconds} >burst.log 2>&1 </dev/null &" ;;
+burst-fetch)
+  d=$OUT/burst-${2:?name}; rm -rf "$d"; mkdir -p "$d"
+  "${SSH[@]}" "cd $G; while pgrep -f '[b]urst.py $I' >/dev/null; do sleep .3; done; tar -c burst burst.log" </dev/null | tar -x -C "$d" --strip-components=0
+  cat "$d/burst.log" ;;
+rays-launch)
+  "$0" unwatch 2>/dev/null; person_plays && exit 1
+  L down $I; "$0" settings 3840x2160 hdr rays || exit 1
+  L edit $I display=3840x2160@240 display.hdr=on sight=on || exit 1
+  modcopy "$OUT/mod-rays" mode=off; printf '\n[debug]\nrenderer = \n' >>"$OUT/mod-rays/aberrant.ini"
+  "$0" make && "$0" watch "${MINUTES:-40}" || exit 1; ready
+  launch --mod "$OUT/mod-rays" --wait frame --timeout 180 || { log | tail -30; exit 1; }
+  sync_ok || abort "not on ntsync"
+  log | grep -aE 'swapchain|game build|renderer:|engine:'; echo "into the world, stand still, then: $0 rays" ;;
+rays)
+  ready; [[ -n ${DRY:-} ]] || S "grep -qE '^mode *= *off' $R/install/aberrant.ini" || { echo "3D isn't off"; exit 1; }
+  S "mkdir -p $G && cat >$G/rays.py" <"$here/rays.py" || exit 1
+  S "cd $G; rm -rf rays; setsid nohup python3 -I rays.py $I ${2:-3} >rays.log 2>&1 </dev/null &"; echo "follow: ssh $H tail $G/rays.log" ;;
+rays-fetch)
+  d=$OUT/rays; rm -rf "$d"; mkdir -p "$d"
+  "${SSH[@]}" "cd $G && tar -c rays rays.log" </dev/null | tar -x -C "$d" || exit 1; log >"$d/aberrant.log"
+  grep -h '' "$d/rays/state.txt"; python3 -I "$here/rays.py" report "$d/rays" ;;
 restore)
   L down $I; L edit $I display=1920x1080@60 display.hdr=off sight=off env.PROTON_ENABLE_WAYLAND= env.WINE_VULKAN_ALLOW_LARGER_SWAPCHAIN= ;;
-*) sed -n 2,13p "$0"; exit 2 ;;
+*) sed -n 2,30p "$0"; exit 2 ;;
 esac

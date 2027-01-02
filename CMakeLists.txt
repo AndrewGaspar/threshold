@@ -31,6 +31,7 @@ set(TH_CORE_SOURCES
 set(TH_STEREO_SOURCES
   ${CMAKE_SOURCE_DIR}/src/stereo_common/view.cpp
   ${CMAKE_SOURCE_DIR}/src/stereo_common/options.cpp
+  ${CMAKE_SOURCE_DIR}/src/stereo_common/rows.cpp
   ${CMAKE_SOURCE_DIR}/src/stereo_common/calltrace.cpp)
 
 # th_product(TARGET MANIFEST): the dxgi.dll build settings, and the mod's id, name and version from
@@ -76,6 +77,10 @@ function(northlight_mod target)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${quiver} ${out}/package/
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${files} ${out}/package/files/
     DEPENDS ${target})
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/README.md)  # beside the manifest: for the reader, not installed
+    add_custom_command(TARGET ${game} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_CURRENT_SOURCE_DIR}/README.md ${out}/package/)
+  endif()
   add_dependencies(games ${game})
 endfunction()
 

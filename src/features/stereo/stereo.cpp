@@ -38,7 +38,7 @@
 #include "core/present.h"
 #include "core/quiver.h"
 #include "features/fg/fg.h"
-#include "features/stereo/comfort.h"
+#include "stereo_common/comfort.h"
 #include "features/stereo/engine.h"
 #include "features/stereo/eyestate.h"
 #include "features/stereo/gpu.h"

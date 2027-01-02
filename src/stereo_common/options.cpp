@@ -13,7 +13,7 @@ namespace {
 
 unsigned g_supported = 0;
 std::atomic<Mode> g_mode{Mode::off};
-std::atomic<double> g_sep{Options{}.separation_mm}, g_conv{Options{}.convergence_m};
+std::atomic<double> g_sep{Options{}.separation_mm}, g_conv{Options{}.convergence_m}, g_crossed{Options{}.max_crossed};
 std::atomic<bool> g_swap{false}, g_output_fixed{false};
 std::atomic<Output> g_output{Options{}.output};
 
@@ -64,12 +64,13 @@ void options_register(unsigned modes_supported) {
     if (id == "stereo.mode") g_mode = parse_mode(v);
     else if (id == "stereo.separation") g_sep = parse_num(id, v, 0, 1000, Options{}.separation_mm);
     else if (id == "stereo.convergence") g_conv = parse_num(id, v, 0, 1000, Options{}.convergence_m);
+    else if (id == "stereo.max_crossed") g_crossed = parse_num(id, v, 0, 10, Options{}.max_crossed);
     else if (id == "stereo.swap_eyes") g_swap = v == "1" || v == "true" || v == "on" || v == "yes";
     else if (id == "stereo.output") set_output(v);
   });
 }
 
-Options options() { return {g_mode.load(), g_sep.load(), g_conv.load(), g_swap.load(), g_output.load()}; }
+Options options() { return {g_mode.load(), g_sep.load(), g_conv.load(), g_swap.load(), g_output.load(), g_crossed.load()}; }
 
 Output options_latch_output() {
   g_output_fixed = true;

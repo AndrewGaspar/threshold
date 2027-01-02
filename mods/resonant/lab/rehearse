@@ -1,0 +1,365 @@
+#!/usr/bin/env bash
+# Runs the session's steps for the next launch against stand-ins for quiver and ssh, in a throwaway home: no
+# rayblaster, no game. LOST=1: effects_once takes the depth away again; then `once` has to put it back and fail.
+# DROP=1: the connection goes away at the worst moments; nothing may fail for it, and no key may be sent twice.
+# CUT=1: only the launch with the probe and the 4K frame rates.
+# RAYS=1: only the launch that measures ray tracing with 3D off.
+# EXACT=1: only the package's exact files, and what Quiver is told about the layout.
+# RAYS3D=1: only the launch with rays in both eyes: every gate, a fault in one, half width failing, and a made-up Xid that must end it all.
+# LONG=1: only the longer run with the exact package (lab/longrun): both launches, a fault in the middle, no guard, the end time, a made-up Xid.
+# NIGHT=1: only the evening's parts (lab/night): every part, the wrong build, a fault, the saves put back, a made-up Xid.
+# HDR=1: only the 3840x2160 launch, whole and with each fault its checks are there for.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch)
+trap 'rm -rf "$t"' EXIT
+export LOST=${LOST:-} REAL_HOME=$HOME HOME=$t FAKE=$t
+export GAP=0  # no two minutes between the launches here
+unset INSTANCE MOD OUT  # those of a run being prepared in the same shell
+I=aberrant; at=drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant
+inst=$t/Games/quiver-lab/instances/$I; theirs=$t/.local/share/Steam/steamapps/compatdata/3669870/pfx/$at
+mkdir -p "$t"/.local/bin "$inst"/{lab/runs/r1,install} "$inst/prefix/$at" "$theirs" "$t/.cache/aberrant-guard"
+cp "$here/../dist/aberrant.ini" "$inst/install/"
+echo '{"m_bDepthOfField": true, "m_eMotionBlur": 1, "m_eHighQualityPost": 1, "m_ePTQuality": 3, "m_DLSSRR": true, "m_eDLSSFGMode": 6, "m_fBrightness": 0.5, "m_eHdrQuality": 1}' >"$theirs/renderer.ini"
+sum=$(sha256sum <"$theirs/renderer.ini")
+touch "$inst/lab/runs/r1/aberrant.log"
+cat >"$t/.local/bin/ssh" <<'S'
+#!/usr/bin/env bash
+while [[ $1 == -* ]]; do shift 2; done; shift; 
+gone() { [[ $(date +%s) -lt $(cat "$HOME/drop" 2>/dev/null || echo 0) ]]; }
+cd "$HOME"; gone && exit 255; bash -c "$*"; rc=$?; gone && exit 255; exit $rc
+S
+printf '#!/bin/sh\necho busy 1\n' >"$t/.local/bin/vmstat"  # one line: the real one would outlive the rehearsal
+printf '#!/bin/sh\necho "${FREE:-24000}"\n' >"$t/.local/bin/nvidia-smi"
+printf '#!/bin/sh\n[ -e "$HOME/awake" ] && x=true || x=false; echo "[{\\"name\\":\\"DP-1\\",\\"dpmsStatus\\":$x}]"\n' >"$t/.local/bin/hyprctl"
+cat >"$t/.local/bin/quiver" <<'Q'
+#!/usr/bin/env python3
+import json, os, re, sys, time
+import numpy as np
+from PIL import Image
+home = os.environ["FAKE"]; I = home + "/Games/quiver-lab/instances/aberrant"; ini = I + "/install/aberrant.ini"; log = I + "/lab/runs/r1/aberrant.log"
+a = [x for x in sys.argv[1:]]
+if a[0] == "--machine": a = a[2:]
+if a[0] == "playing": print('{"connected":true,"playing":[]}'); sys.exit()
+if a[0] == "stream": print("%s streaming" % I if os.path.exists(home + "/streams") else "no streams on this machine"); sys.exit()
+a = a[1:]
+if sys.argv[1] == "--machine" and time.time() < float(open(home + "/drop").read() if os.path.exists(home + "/drop") else 0):
+    sys.exit("Error: lost the connection")
+def load(f, d):
+    try: return json.load(open(home + "/" + f))
+    except Exception: return d
+def conf(k): return re.search(rf"^{k} = (.*)", open(ini).read(), re.M)[1]
+def half(p):
+    if "half_width" not in open(ini).read(): return {}
+    on = conf("half_width") == "1" and not os.environ.get("NOTHALF"); n = load("half", 0)
+    if on != n % 2: n += 1; json.dump(n, open(home + "/half", "w"))
+    return {"on": on, "switches": n, "squeezed": p if n else 0, "textures": int(on), "missed": 0}
+def rays(p):
+    w = conf("renderer") if "\nrenderer" in open(ini).read() else ""
+    on = "direct2" in w or "reflections2" in w or "pt3" in w
+    return {"hooked": True, "done": [p] * 3, "skipped": [p] * 3, "second_alone": p if os.path.exists(home + "/alone") or os.environ.get("ALONE") and on else 0, "given_back": 0, "count": p}
+def refused(): return os.environ.get("LONG") and conf("mode") == "sbs" and conf("ray_tracing") == "0" and not os.path.exists(home + "/unrefused")
+def flat(): return not os.environ.get("UNREFUSED") and bool(re.search(r"^renderer = fg1", open(ini).read(), re.M))
+s = load("state", {"t": time.time(), "pairs": 0, "one": 0, "px": 0, "up": 1})
+now = time.time(); n = int((now - s["t"]) * 60) if conf("mode") == "sbs" and not refused() else 0
+s["pairs"] += n; s["t"] = now
+if 60 <= s["px"] <= 63: s["one"] += n  # here one eye alone sees the light
+rng = np.random.default_rng(int(now * 1000))
+if a[0] == "list": print("aberrant  steam:3669870  1920x1080@60  %s  quiver-only" % ("down" if os.path.exists(home + "/down") else "up")); print("\nlab folders (copies follow the games' disks):\n  /home/x/quiver-lab (home: manifests, runs, fixtures), 9 GiB free on its disk\n    gold copies: 1875, steam-3669870\n    instance parts: aberrant:prefix, aberrant:install")
+elif a[0] == "down": open(home + "/down", "w")
+elif a[0] == "up": os.path.exists(home + "/down") and os.remove(home + "/down")
+elif a[0] == "edit": json.dump(load("edit", {}) | dict(x.split("=", 1) for x in a[2:]), open(home + "/edit", "w"))
+elif a[0] == "exec": sys.exit(bool(os.environ.get("NONTSYNC")))
+elif a[0] == "status": print('{"state":{"run":{"phase":"frame"}}}')
+elif a[0] == "key": open(home + "/keys", "a").write("k")
+elif a[0] == "launch":
+    print("launched r1 (stand-in)")  # quiver's own line, which isn't longrun.py's
+    if "--no-mod" in a:
+        if not os.environ.get("STAYS"): os.path.exists(I + "/install/dxgi.dll") and os.remove(I + "/install/dxgi.dll")
+        os.remove(log); mod = ""
+    else: mod = a[a.index("--mod") + 1] + "/aberrant.ini"
+    if os.path.exists(mod): open(ini, "w").write(open(mod).read())
+    if mod: open(log, "a").write("swapchain\n" + ("" if os.environ.get("NOPROBE") else "probe: constants 1, shaders 1, UI 1\n"))
+    import subprocess
+    f = open("/dev/shm/wine-stand-in-fsync", "w") if os.environ.get("FSYNC") else open("/dev/ntsync")
+    os.path.exists("/dev/shm/wine-stand-in-fsync") and os.remove("/dev/shm/wine-stand-in-fsync")
+    g = subprocess.Popen(["CONTROLResonant.exe", "90"], executable="/usr/bin/sleep", pass_fds=[f.fileno()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open(home + "/game", "w").write(str(g.pid))
+elif a[0] == "show": print('sight on', load("edit", {}))
+elif a[0] == "bench":
+    open(home + "/bench", "a").write(" ".join(a) + "\n")
+    first = a[a.index("--variant") + 1].split("=", 1)[1]
+    if a[a.index("--out") + 1] == "costs" and all(conf(kv.split("]")[1].split("=")[0]) == kv.split("=", 1)[1] for kv in first.split(";")): sys.exit("Error: no reload line")
+    if a[a.index("--out") + 1] in ("costs", "perf") and re.search(r"^max_fps = [1-9]", open(ini).read(), re.M): sys.exit("Error: timed with the limit on")
+    names = [x.split("=")[0] for i, x in enumerate(a) if a[i - 1] == "--variant"]
+    if os.environ.get("RAYS3D") or os.environ.get("LONG") or os.environ.get("NIGHT"):
+        out = a[a.index("--out") + 1]; os.makedirs(out, exist_ok=True)
+        json.dump({"results": [{"label": n, "samples": {"frame_ms": [16.0] * 3, "frame_ms.p99": [19.0] * 3}} for n in names]}, open(out + "/bench.json", "w"))
+    out = a[a.index("--out") + 1]
+    if out.startswith("rays/bench"):  # one for each group
+        size = lambda n: {"Q": 3.69, "B": 2.79, "P": 2.07, "U": .92}[n.split("-")[1]]
+        ms = lambda n: (4 + 5 * size(n)) / (int(n[-2]) if n.endswith("x") else 1)
+        os.makedirs(out, exist_ok=True)
+        json.dump({"results": [{"label": n, "samples": {"frame_ms": [ms(n)] * 3, "frame_ms.p99": [ms(n)] * 3}} for n in names]}, open(out + "/bench.json", "w"))
+elif a[0] == "host": print('{"host":{}}')
+elif a[0] == "mouse": s["px"] += int(a[2])
+elif a[0] == "set" and os.path.exists(home + "/stuck"): sys.exit("Error: no answer")
+elif a[0] == "set":
+    text, was = open(ini).read(), conf("effects_once")
+    for kv in a[2:]:
+        if kv.startswith("install:"):
+            k, v = re.match(r"install:aberrant.ini:\[\w+\](\w+)=(.*)", kv).groups(); text = re.sub(rf"^{k} = .*", f"{k} = {v}", text, flags=re.M)
+    open(ini, "w").write(text)
+    if was == "0" and conf("effects_once") == "1":
+        open(log, "a").write("[1.0 1] effects: command 0/2, vtable 0x1, group 0: held; 1\n[1.0 1] effects: command 1/2, vtable 0x2, group 1: kept; 2\n")
+elif a[0] == "call" and a[2] == "renderer":
+    w = dict(re.match(r"([a-z_]+)(.*)", x).groups() for x in conf("renderer").split(","))
+    if os.environ.get("PTOFF") and w["fg"] == "1": w["pt"] = "0"  # one that the game didn't take
+    print(json.dumps({"settings": "", "state": f"ray tracing {int(any(w[k] != '0' for k in ('reflections', 'direct', 'pt')))}, path tracing {int(w['pt'] != '0')}, "
+        f"ray reconstruction {w['rr']}, frame generation {w['fg']}, render {w['render']}, output {w['output']}"}))
+elif a[0] == "call":
+    p = s["pairs"]; two = [p, p]; way = os.environ.get("DRAWN") or ("hdr" if load("edit", {}).get("display.hdr") == "on" else "gamma")
+    if os.environ.get("FULL"): print(json.dumps({"presents": int(now * (205 if os.environ.get("NOCAP") else 58)), "left_alone": 0, "late": 1, "late_ms": 400, "pair": {"pairs": p, "stopped": False, "why": 'path tracing with Ray Reconstruction is on: turn on "Ray tracing in both eyes"' if refused() else "", "single": 0, "undrawn": 0, "fences_held": p,
+        "longest_ms": [9, 9], "restarts": 0, "drawn": {k: 2 * p * (k == way) for k in ("gamma", "colour", "hdr")}, "display": {"applied": ""}, "videos_skipped": 0,
+        "half": half(p), "rays": rays(p),
+        "flares": {"seen": two, "again": 0, "queries_drawn": two, "one_eye": 0}, "effects": {"lost": 0, "steps_held": 0, "steps_mixed": 0},
+        "closeup": {"readings": p, "missed": 0, "missed_why": "", "signal_alive": True, "lag": 2, "near_m": 3.5, "signals_seen": 1, "limited": 0, "cuts": 0}}}))
+    else: print(json.dumps({"presents": int(now * 60) % 100000, "late": int(now - 1e9) // 5 % 100, "late_ms": 750, "pair": {"pairs": s["pairs"], "flares": {"one_eye": s["one"]},
+        "closeup": {"near_m": 3.5, "asked_percent": .1, "separation_mm": 32.5, "cinematic": False, "signal": 0, "cuts": 1}}}))
+elif a[0] == "shot":
+    speed = 2 if conf("mode") == "sbs" and conf("effects_once") == "0" else 1
+    yy, xx = np.mgrid[0:1080, 0:960]
+    base = np.random.default_rng(1).random((135, 120)).repeat(8, 0).repeat(8, 1) * 60 + 60
+    base[120:240] = 110 + 70 * np.sin(xx / 60 + yy / 40 + now * .8 * speed * (not os.environ.get("FULL")))[120:240]
+    lost = os.environ["LOST"] and conf("effects_once") == "1"
+    im = base.repeat(2, 1) if conf("mode") == "off" or flat() else np.hstack([base, base if lost else np.roll(base, 7, 1)])
+    if load("edit", {}).get("display") == "3840x2160@60":
+        im = im.repeat(2, 0).repeat(2, 1)
+        if os.environ.get("BLACK") and conf("mode") != "off": im[:, 1920:] = 0
+    Image.fromarray(np.clip(im + rng.normal(0, 2, im.shape), 0, 255).astype("uint8")).save(a[2], compress_level=1)
+if a[0] in ("set", "launch"):
+    json.dump({"connections": [{"surface": "aberrant", "stereo": {"layout": "mono" if conf("mode") == "off" or flat() and not os.environ.get("DEAF") else "hsbs"}}]}, open(I + "/lab/runs/r1/sdk.json", "w"))
+json.dump(s, open(home + "/state", "w"))
+if os.path.exists(home + "/dropon") and open(home + "/dropon").read() == a[0] + "\n":  # it happened, but the answer is lost
+    os.remove(home + "/dropon"); open(home + "/drop", "w").write(str(int(time.time()) + 8))
+    if sys.argv[1] == "--machine": sys.exit("Error: lost the connection")
+Q
+# A wallpaper as lab/wallpaper.py sees it. "$t/wall" is what it does now; "$t/wall-deaf": it takes no `pause`.
+cat >"$t/wall.py" <<'W'
+import json, os, socket, sys, threading, time
+t = sys.argv[1]; watching = []; lock = threading.Lock()
+get = lambda: open(t + "/wall").read().strip() == "paused"
+def put(on):
+    with lock:
+        if on == get(): return
+        with open(t + "/wall.new", "w") as f: f.write("paused" if on else "playing")
+        os.replace(t + "/wall.new", t + "/wall")
+        for c in watching[:]:
+            try: c.sendall(json.dumps({"event": "property-change", "id": 1, "name": "pause", "data": on}).encode() + b"\n")
+            except OSError: watching.remove(c)
+def serve(c):
+    for l in c.makefile():
+        m = json.loads(l); a = m["command"]; d = None
+        if a[0] == "get_property": d = {"pause": get(), "pid": os.getpid()}[a[1]]
+        if a[0] == "observe_property": watching.append(c)
+        if a[0] == "set_property" and not os.path.exists(t + "/wall-deaf"): put(a[2])
+        c.sendall(json.dumps({"data": d, "request_id": m.get("request_id"), "error": "success"}).encode() + b"\n")
+def shown():  # "$t/wall-shown" appears: it can be seen again, and plays by itself
+    while True:
+        time.sleep(.1)
+        if os.path.exists(t + "/wall-shown"): os.remove(t + "/wall-shown"); put(False)
+threading.Thread(target=shown, daemon=True).start()
+s = socket.socket(socket.AF_UNIX); s.bind(t + "/wall.sock"); s.listen()
+while True: threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()
+W
+wallpaper_on() { echo "$1" >"$t/wall"; python3 -I "$t/wall.py" "$t" >/dev/null 2>&1 & echo $! >"$t/wall.pid"; export WALLPAPER_SOCKET=$t/wall.sock; sleep .5; }
+off_wall() { kill "$(cat "$t/wall.pid" 2>/dev/null)" "$(cat "$t"/.cache/aberrant-guard/wallpaper.pid 2>/dev/null)" 2>/dev/null; }
+wall() { is "$(cat "$t/wall")" "$1" "the wallpaper: $2"; }
+unset WALLPAPER_SOCKET; export VK_DRIVER_FILES=/dev/null  # nothing here needs a graphics card
+chmod +x "$t"/.local/bin/*; export PATH=$t/.local/bin:$PATH
+(cd "$t/.cache/aberrant-guard" && exec -a "guard" sleep 600) & g=$!; echo $g >"$t/.cache/aberrant-guard/pid"
+trap 'kill $g 2>/dev/null; rm -rf "$t"' EXIT
+export OUT=$t/out; P=$here/session; rc=0
+want() { local w=$1; shift; echo "== ${*:-}"; "$P" "$@" 2>&1 </dev/null | grep -vE '^\+|^tile|^config'; [[ ${PIPESTATUS[0]} == "$w" ]] || { echo "FAIL: expected exit code $w"; rc=1; }; }
+is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
+now() { sed -n "s/^$1 = //p" "$inst/install/aberrant.ini"; }
+drop() { echo $(($(date +%s) + $1)) >"$t/drop"; }  # gone for that many seconds
+if [[ -n ${DROP:-} ]]; then
+  export FULL=1; trap 'kill $g $(cat "$t/.cache/aberrant-guard/pid" "$t/game" 2>/dev/null) 2>/dev/null; rm -rf "$t"' EXIT
+  touch "$t/down"; drop 12; want 0 settings; grep -q '"m_ePTQuality": 0' "$inst/prefix/$at/renderer.ini" || { echo "FAIL: the lab's settings"; rc=1; }
+  rm "$t/down"; (sleep 4; drop 10) & want 0 once
+  drop 8; want 0 key w; is "$(cat "$t/keys")" k "one key, once connected"
+  echo key >"$t/dropon"; want 75 key w; is "$(cat "$t/keys")" kk "the key wasn't sent again"
+  echo shot >"$t/dropon"; want 0 speeds; is "$(ls "$OUT"/speeds/*.png | wc -l)" 72 "all pictures"
+  drop 10; want 0 mark x; want 0 check x
+  drop 60; PATIENCE=5 want 1 hdr; [[ ! -f $t/game ]] && echo "ok: nothing launched without an answer" || { echo FAIL; rc=1; }
+  rm "$t/drop"; echo launch >"$t/dropon"; want 0 hdr; is "$(grep -c swapchain "$inst/lab/runs/r1/aberrant.log")" 1 "launched once"
+  drop 60; sleep 8; p=$(cat "$t/.cache/aberrant-guard/pid"); kill -0 "$p" && echo "ok: the guard runs without the connection" || { echo "FAIL: guard"; rc=1; }
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+if [[ -n ${CUT:-} ]]; then
+  lab=$inst/prefix/$at/renderer.ini; log=$inst/lab/runs/r1/aberrant.log
+  game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }
+  trap 'game_off; kill $g $(cat "$t/.cache/aberrant-guard/pid") 2>/dev/null; rm -rf "$t"' EXIT
+  export MOD=$t/mod; mkdir "$MOD"; cp "$here/../dist/aberrant.ini" "$MOD/"
+  NOPROBE=1 want 1 cut-launch; game_off; want 0 cut-launch
+  is "$(sed -n 's/^probe = //p;s/^mode = //p' "$OUT/mod-cut/aberrant.ini" | tr '\n' ' ')" "sbs 1 " "the probe and 3D are on at launch"
+  grep -q '"m_iOutputResolutionX": 1920' "$lab" || { echo "FAIL: the lab's settings"; rc=1; }
+  (sleep 9; printf '[ 1.0 3] %s\n' 'probe: window 1 from pair 90 (a cut or cinematic), 9 baselines' 'probe: 91: constant g_fFade: 1 and 0 times, last 1 0 0 0 | 0 0 0 0' \
+    'picture: pair 92: LEFT BLACK after 90 pictures, 900 ms of alike (mean 0.0000 | 0.4000)' 'picture: pair 160: alike after 68 pictures, 500 ms of LEFT BLACK (mean 0.4000 | 0.4000)' >>"$log") &
+  want 0 cut one 12 ui_paint=1 hud=2; is "$(now ui_paint) $(now hud)" "1 2" "the parts asked for"
+  is "$(python3 -I "$here/cut.py" "$OUT/cut-one.log" | grep -cE 'LEFT BLACK, 68 pictures, 500 ms|constant g_fFade')" 2 "the spell and what differed"
+  want 0 cut two 1; is "$(now ui_paint) $(now hud)" "0 both" "and back"
+  game_off; want 0 perf-launch; grep -q '"m_iOutputResolutionX": 3840' "$lab" && grep -q '"m_eHdrQuality": 1' "$lab" || { echo "FAIL: 4K settings"; rc=1; }
+  want 0 perf; grep -q -- '--gpu .*mode=off.*mode=sbs' "$t/bench" && [[ -s $OUT/load-before.txt && -s $OUT/load-after.txt && -s $OUT/load-during.txt ]] || { echo "FAIL: perf"; rc=1; }
+  is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+if [[ -n ${RAYS:-} ]]; then
+  lab=$inst/prefix/$at/renderer.ini; export MOD=$t/mod RAYS_WAIT=.1 PTOFF=1; mkdir "$MOD"; cp "$here/../dist/aberrant.ini" "$MOD/"
+  trap 'kill $g $(cat "$t/game" "$t/.cache/aberrant-guard/pid") 2>/dev/null; rm -rf "$t"' EXIT
+  want 0 rays-launch; is "$(now mode)" off "3D is off"
+  grep -q '"m_ePTQuality": 3' "$lab" && grep -q '"m_DLSSRR": true' "$lab" && grep -q '"m_eDLSSFGMode": 0' "$lab" || { echo "FAIL: the lab's settings"; rc=1; }
+  want 0 rays 3; for i in $(seq 60); do sleep 1; grep -q '^end' "$t/.cache/aberrant-guard/rays.log" && break; done; cat "$t/.cache/aberrant-guard/rays.log"
+  want 0 rays-fetch
+  is "$(grep -c '^BAD pt-P-fg2x' "$OUT/rays/rays/state.txt") $(grep -o -- --variant "$t/bench" | wc -l)" "1 22" "what the game didn't take isn't measured"
+  is "$(now renderer)" "" "the launch's settings again"
+  sed -i 's/^mode = .*/mode = sbs/' "$inst/install/aberrant.ini"; want 1 rays
+  is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+if [[ -n ${RAYS3D:-} ]]; then
+  export FULL=1 MOD=$t/mod SETTLE=1; mkdir "$MOD"; cp "$here/../dist/aberrant.ini" "$MOD/"; P=$here/rays3d; f=$t/.cache/aberrant-guard/CARD-FAULT
+  : >"$t/kernel"; printf '#!/bin/sh\ncase " $* " in *" -kf "*) exec tail -f -n0 %s ;; *) cat %s ;; esac\n' "$t/kernel" "$t/kernel" >"$t/.local/bin/journalctl"; chmod +x "$t/.local/bin/journalctl"
+  trap 'off_wall; kill $g $(cat "$t/game" "$t/.cache/aberrant-guard/pid" 2>/dev/null) 2>/dev/null; pkill -f "^tail -f -n0 $t/kernel"; rm -rf "$t"' EXIT
+  wallpaper_on playing
+  want 1 clear; touch "$t/down"; want 0 clear; touch "$inst/lab/runs/r1/game.log"; n=$SECONDS; GAP=12 want 0 clear; ((SECONDS - n >= 10)) && echo "ok: waited after the last run" || { echo "FAIL: no gap"; rc=1; }; FREE=9000 want 1 clear; echo old >"$f"; want 1 launch; [[ ! -f $t/game ]] && echo "ok: no launch after a card fault" || { echo FAIL; rc=1; }; : >"$f"
+  mkdir -p "$t/.cache/aberrant-fg-guard"; echo theirs >"$t/.cache/aberrant-fg-guard/CARD-FAULT"; want 1 clear; : >"$t/.cache/aberrant-fg-guard/CARD-FAULT"
+  want 0 launch; is "$(now mode)$(now ray_tracing)" off0 "3D and rays are off"; wall paused "paused for the run"; want 1 refl; want 1 pt
+  want 0 half; is "$(cat "$OUT/width")" 1 "half width from here on"
+  ALONE=1 want 1 refl 5; is "$(now mode)$(now ray_tracing)" off0 "a fault turns 3D and rays off"; want 1 loaded refl
+  want 0 refl 5; want 1 all; want 0 loaded refl; want 0 all 5; want 1 pt; want 0 loaded all; want 0 pt
+  is "$(now ray_tracing) $(now half_width) $(now renderer)" "1 1 reflections0,transparent3,diffuse0,direct2,direct_denoise1,debris1,pt3,pt_denoise2,rr1,fg0,output3840x2160,render1920x1080" "path tracing at half width"
+  want 1 hold 1; want 0 loaded pt; want 0 look; want 0 perf; want 0 hold 1; NOTHALF=1 want 0 half; is "$(cat "$OUT/width") $(now half_width)" "0 0" "without half width it goes on at full width"
+  echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel"; sleep 6; [[ -f $t/down && -s $f ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }
+  wall playing "back by the guard after the fault, without us"
+  want 1 pt; want 1 launch
+  : >"$t/kernel"; touch "$t/down"; want 1 clear; want 0 fault-seen "a rehearsal"; is "$(ls "$t"/.cache/aberrant*guard/CARD-FAULT 2>/dev/null | grep -cv fg-guard) $(grep -c 'made up' "$t"/.cache/aberrant-guard/seen-*.txt)" "0 1" "the fault's note moved aside, not lost"
+  want 0 clear; echo new >"$f"; want 1 clear
+  is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+if [[ -n ${LONG:-} ]]; then
+  export FULL=1 MOD=$t/mod QUICK=.05; mkdir "$MOD"; cp "$here"/../dist/* "$MOD/"; echo dll >"$MOD/dxgi.dll"; P=$here/longrun; T=$t/.cache/aberrant-long; g_=$t/.cache/aberrant-guard; lab=$inst/prefix/$at/renderer.ini
+  : >"$t/kernel"; printf '#!/bin/sh\ncase " $* " in *" -kf "*) exec tail -f -n0 %s ;; *) cat %s ;; esac\n' "$t/kernel" "$t/kernel" >"$t/.local/bin/journalctl"; chmod +x "$t/.local/bin/journalctl"
+  trap 'kill $g $(cat "$t/game" "$g_/pid" 2>/dev/null) 2>/dev/null; pkill -f "^tail -f -n0 $t/kernel"; pkill -f "longrun.py .* aberrant$" ; off_wall; rm -rf "$t"' EXIT
+  wallpaper_on paused  # hidden just then: mpvpaper's own doing
+  game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }
+  in_min() { date -d "$1 minutes" +%H:%M:%S; }
+  touch "$t/down"; END=$(in_min 30) want 1 launch; BUILDS=$t MOD=nothing want 1 put; BUILDS=$t MOD=mod want 0 put; is "$(cat "$T/mod/dxgi.dll")" dll "a build by its name"; want 1 launch; END=$(in_min -5) want 1 launch
+  echo other >"$inst/install/dxgi.dll"; END=$(in_min 30) want 1 launch; [[ -f $t/game ]] && game_off; touch "$t/down"
+  cp "$MOD/dxgi.dll" "$inst/install/"; END=$(in_min 30) want 0 launch; is "$(diff "$MOD/aberrant.ini" "$inst/install/aberrant.ini" | grep '^[<>]' | tr -d '\n') $(now mode)" "> > [debug]> max_fps = 60 off" "the package's own file and the limit, 3D off"
+  grep -q '"m_iRenderResolutionX": 1920' "$lab" && grep -q '"m_ePTQuality": 3' "$lab" && grep -q '"m_eDLSSFGMode": 0' "$lab" || { echo "FAIL: the lab's settings"; rc=1; }
+  wall paused "paused for the run"; touch "$t/wall-shown"; sleep 1; wall paused "still, though it could be seen again meanwhile"
+  want 0 key w; want 0 part load; want 0 do first stills walk:40; want 1 do walk; want 0 follow; is "$(now mode) $(now ray_tracing) $(now half_width)" "sbs 1 1" "as the person would set it"
+  drop 6; want 0 do turn:40 fight:40 scene:20 open:20; want 0 follow; want 0 part load; sleep 1; want 0 do options switch heavy costs; want 0 follow
+  is "$(now mode) $(now ray_tracing) $(now half_width) $(now renderer)|" "sbs 1 1 |" "and so again afterwards"
+  QUICK=.0001 want 0 fetch one; grep -q 'not covered: nothing' "$OUT/one/report.txt" || { echo "FAIL: the report's parts"; rc=1; }
+  want 1 fetch one; QUICK=1 want 1 fetch two  # not twenty minutes
+  want 0 do walk:200; touch "$t/alone"; want 1 follow; is "$(now mode)$(now ray_tracing)" off0 "a fault turns 3D and rays off, on rayblaster"; want 1 do walk; want 1 fetch bad; rm "$t/alone"
+  want 0 down; is "$([[ -f $t/down ]] && echo down; pgrep -f "longrun.py .* aberrant$")" down "down, nothing left running"; game_off; wall playing "back at the end, as it would be without us"; grep -q 'given back' "$OUT/wallpaper.log" || { echo "FAIL: the wallpaper's log"; rc=1; }
+  END=$(in_min 30) want 0 launch on; is "$(now mode) $(now ray_tracing) $(now half_width)" "sbs 1 1" "everything on from the start"; grep -q '"m_bFilmGrain": false' "$lab" || { echo "FAIL: film grain"; rc=1; }
+  want 0 do stand:20 stills; want 0 follow; want 0 flat; is "$(now mode)$(now ray_tracing)" off0 flat
+  want 0 down; game_off; END=$(in_min 30) want 0 launch on; kill "$(cat "$g_/pid")"; sleep 2; [[ -f $t/down ]] && echo "ok: no guard, no run" || { echo "FAIL: goes on without a guard"; rc=1; }; game_off
+  want 0 down; END=$(date -d '150 seconds' +%H:%M:%S) want 0 launch on; sleep 155; [[ -f $t/down ]] && grep -q 'minutes are over' "$g_/ABORT" && echo "ok: down at the end time" || { echo "FAIL: end time"; rc=1; }; game_off; wall playing "back by the guard at the end time, without us"
+  END='30 minutes' want 0 launch on; touch "$t/stuck"; want 0 flat; is "$([[ -f $t/down ]] && echo down)" down "3D that doesn't go off ends the game"; rm "$t/stuck"; want 0 down; game_off
+  END='30 minutes' want 0 launch on; want 0 do walk:400; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel"; sleep 6; [[ -f $t/down && -s $g_/CARD-FAULT ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }
+  want 1 follow; want 1 fetch xid; game_off; END=$(in_min 30) want 1 launch
+  is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+if [[ -n ${NIGHT:-} ]]; then
+  lab=$inst/prefix/$at/renderer.ini; export FULL=1 QUICK=.03 BUILDS=$t/builds SAVES=$t/saves; P=$here/night; T=$t/.cache/aberrant-long; g_=$t/.cache/aberrant-guard; st=$inst/lab/steam
+  for m in mod-3026cf2 mod-8dc7e0a; do mkdir -p "$BUILDS/$m"; cp "$here"/../dist/* "$BUILDS/$m/"; echo "$m" >"$BUILDS/$m/dxgi.dll"; done
+  mkdir -p "$SAVES"/user-1229-{sinkhole,hallway/remote}; echo user-1229-hallway | tee "$SAVES/user-1229-hallway/remote/slot" >"$SAVES/user-1229-hallway/remote/preferences"
+  mkdir -p "$SAVES/user-1230-boss/remote"; echo user-1230-boss >"$SAVES/user-1230-boss/remote/slot"; echo x >"$SAVES/user-1230-boss/remotecache.vdf"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-hall-light"; echo user-1230-hall-light >"$SAVES/user-1230-hall-light/remote/slot"; cp -r "$SAVES/user-1230-boss" "$SAVES/user-1230-field-office"; echo user-1230-field-office >"$SAVES/user-1230-field-office/remote/slot"; mkdir -p "$BUILDS/mod-314068d"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-314068d/"; echo mod-314068d >"$BUILDS/mod-314068d/dxgi.dll"; cp -r "$BUILDS/mod-3026cf2/." "$BUILDS/mod-0.4.2"; echo mod-0.4.2 >"$BUILDS/mod-0.4.2/dxgi.dll"
+  printf 'x slot-0 auto-6- x' >"$SAVES/user-1229-hallway/remote/preferences_savegame"; echo last >"$SAVES/user-1229-hallway/remote/slot-0_auto-6-header"; echo wanted >"$SAVES/user-1229-sinkhole/slot-0_auto-4-header"
+  echo user-1229-sinkhole >"$SAVES/user-1229-sinkhole/slot"; touch -d 2026-12-01 "$SAVES/user-1229-sinkhole/slot"  # some slots only
+  mkdir -p "$st/remote"; echo own >"$st/remote/slot"
+  : >"$t/kernel"; printf '#!/bin/sh\ncase " $* " in *" -kf "*) exec tail -f -n0 %s ;; *) cat %s ;; esac\n' "$t/kernel" "$t/kernel" >"$t/.local/bin/journalctl"; chmod +x "$t/.local/bin/journalctl"
+  trap 'kill $g $(cat "$t/game" "$g_/pid" 2>/dev/null) 2>/dev/null; pkill -f "^tail -f -n0 $t/kernel"; pkill -f "(longrun|night).py .* aberrant( |$)"; off_wall; rm -rf "$t"' EXIT
+  wallpaper_on playing
+  game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }
+  begin() { cp "$BUILDS/$1/dxgi.dll" "$inst/install/"; want 0 start "$2"; is "$(cat "$st/remote/slot")" "$3" "the save for it"; }
+  want 1 start new; [[ ! -f $t/game ]] && echo "ok: not while an instance is up" || { echo FAIL; rc=1; }
+  touch "$t/down"; for f in awake streams; do touch "$t/$f"; want 1 start new; rm "$t/$f"; done; [[ ! -f $t/game ]] && echo "ok: not while the desktop is in use" || { echo FAIL; rc=1; }
+  want 1 start new; is "$(cat "$st/remote/slot")" own "no build there: the saves are untouched"; want 0 put
+  touch "$t/wall-deaf"; want 1 start new; [[ ! -f $t/game ]] && echo "ok: no launch with the wallpaper playing" || { echo FAIL; rc=1; }; rm "$t/wall-deaf"; wall playing "as it was"
+  begin mod-3026cf2 new user-1229-sinkhole; is "$(now mode) $(now ray_tracing) $(now half_width) $(now feedback) $(now culling) $(now ui_dump) $(now renderer)|" "sbs 1 0 2 1 0 |" "everything on, full width, the lab's switches there"
+  is "$(cat "$st/remote/preferences") $(date -r "$st/remote/slot" +%F)" "user-1229-hallway 2026-12-01" "slots on top of a whole save folder, with their times"
+  is "$(cat "$st/remote/slot-0_auto-6-header") $(now max_fps)" "wanted 60" "Continue takes the save for it; the limit is there"
+  wall paused "paused for the run"
+  want 0 key Return; is "$(ls "$OUT"/menu-*-Return.png | wc -l) $(ls "$OUT"/kernel-*-start.log | wc -l)" "1 2" "a picture after the key; the kernel's lines kept"
+  want 0 key w; want 1 hallway; want 2 forms sbs; want 2 specks 5; want 0 basics; want 0 look; want 0 sinkhole; want 0 costs
+  is "$(ls -d "$OUT"/basics-*/shots/*basics-fade-front*.jpg | wc -l) $(grep -c '"arm"' "$OUT"/sinkhole-*/arms.jsonl)" "2 4" "pictures and numbers fetched"
+  is "$(now half_width) $(now ui_hidden) $(now ui_fade) $(now mode)" "0 front 60 sbs" "as it was after the parts"
+  want 0 down; game_off; wall playing "back at the end"; is "$(now max_fps)" 60 "the limit is back after costs"; begin mod-8dc7e0a old user-1229-sinkhole; is "$(now half_width) $(cat "$st/remote/slot-0_auto-6-header")" "1 wanted" "half width from the start"; grep -q '"env.VKD3D_FRAME_RATE": "60"' "$t/edit" || { echo "FAIL: 0.3.0 has no limit"; rc=1; }; want 0 sinkhole; want 1 costs; want 0 down; game_off
+  begin mod-3026cf2 hall user-1229-hallway; want 0 hallway walk; is "$(now feedback) $(now separation) $(now swap_eyes) $(now renderer)|" "2 32.5 0 |" "as it was"; want 0 hallway-motion; is "$(now feedback)" 2 "and after moving"
+  want 0 hallway-costs; want 0 specks 900 600; want 0 gaps; is "$(now culling) $(now convergence) $(now mode)" "1 4 sbs" "the test for what is hidden as it was"; want 0 forms off Return; want 0 gap; want 0 curtain; want 2 flames; want 0 flames 11; is "$(now hiss_mask) $(now separation) $(now swap_eyes) $(now feedback)" "0 32.5 0 2" "and after the flames"
+  touch "$t/alone"; want 1 gap; for _ in {1..20}; do [[ $(now mode) == off ]] && break; sleep .3; done  # the fault is on record a moment before 3D is off
+  is "$(now mode)$(now ray_tracing)" off0 "a fault turns 3D and rays off"; want 1 curtain; rm "$t/alone"; want 0 down; game_off
+  python3 -I "$here/culling.py" selftest || rc=1
+  want 2 save nothing; want 0 save new; is "$(cat "$st/remote/slot") $(cat "$st/remote/slot-0_auto-6-header") $(cat "$st/remote.own/slot")" "user-1229-sinkhole wanted own" "a save for the long run, without a launch"; [[ ! -f $t/game ]] || { echo "FAIL: launched"; rc=1; }
+  want 0 restore; is "$(cat "$st/remote/slot")" own "the instance's own saves are back"; is "$(ls -d "$T/saves" 2>/dev/null | wc -l)" 0 "the copies are gone"
+  want 2 put nothing; want 0 put new; want 1 start new; is "$([[ -f $t/game ]] && echo up)" "" "no launch without the save for it"; want 0 put saves; is "$(ls "$T/saves" | wc -l)" 5 "the saves alone"
+  want 0 put boss office; begin mod-314068d boss user-1230-boss; is "$(ls "$st/remote")" slot "that save whole, with nothing of another"; want 2 fight; want 0 flames 11; want 0 same; is "$(now mode) $(grep -c '"arm"' "$OUT"/same-*/arms.jsonl)" "sbs 4" "3D is on again"; want 0 page; is "$(now ui_dump) $(ls "$OUT"/page-*/shots/*.jpg | wc -l)" "0 3" "a page looked at"; want 0 watch 5; want 0 fight 5; is "$(now hiss_mask) $(now ui_dump) $(now mode)" "0 0 sbs" "as it was after the fight"; want 0 down; game_off
+  begin mod-314068d office user-1230-field-office; want 0 page; want 0 fight 3; want 0 down; game_off
+  want 0 put evening light; begin mod-0.4.2 evening user-1230-field-office; grep -q '"m_eDLSSFGMode": 6' "$lab" && echo "ok: with frame generation" || { echo "FAIL: no frame generation: $(cat "$lab")"; rc=1; }
+  want 0 halves; is "$(now half_width) $(now frame_gen)" "0 1" "full width again, generation allowed"; want 2 series; want 0 series 3
+  touch "$t/awake"; sleep 12; [[ -f $t/down ]] && grep -q 'desktop is in use' "$g_/ABORT" && echo "ok: down when the person comes back" || { echo "FAIL: goes on with the screens awake"; rc=1; }; rm "$t/awake"; want 1 page; game_off; wall playing "back after that"
+  touch "$t/down"; begin mod-0.4.2 light user-1230-hall-light; want 0 series 3; want 0 down; game_off
+  want 0 start plain; is "$(cat "$st/remote/slot") $(ls "$inst/install/dxgi.dll" 2>/dev/null | wc -l)" "user-1230-hall-light 0" "the game without the mod, with its save"; grep -q '"env.VKD3D_FRAME_RATE": "60"' "$t/edit" || { echo "FAIL: no limit without the mod"; rc=1; }
+  grep -q '"env.VKD3D_CONFIG": "fault"' "$t/edit" && grep -q '"env.VKD3D_DEBUG": "err"' "$t/edit" || { echo "FAIL: no fault reports"; rc=1; }; echo "a line" >"$inst/lab/runs/r1/vkd3d.log"
+  want 0 shot 1; want 0 key Return; want 1 same; is "$([[ -f $t/down ]] && echo down)" "" "still up after a look and a key"; want 0 down; game_off; wall playing "back after it"; is "$(cat "$OUT"/vkd3d-*.log | sort -u)" "a line" "vkd3d's log kept"
+  touch "$inst/lab/runs/r1/aberrant.log"; echo x >"$inst/install/dxgi.dll"; STAYS=1 want 1 start plain; [[ -f $t/down ]] && echo "ok: down, our mod was still there" || { echo "FAIL: goes on with the mod"; rc=1; }; game_off; rm -f "$OUT/ABORT"
+  touch "$inst/lab/runs/r1/aberrant.log"; want 0 restore; want 0 put
+  cp "$BUILDS/mod-3026cf2/dxgi.dll" "$inst/install/"; NOCAP=1 want 1 start new; [[ -f $t/down ]] && echo "ok: down, the limit doesn't hold" || { echo "FAIL: goes on without the limit"; rc=1; }; game_off; wall playing "back after a launch that failed"
+  begin mod-3026cf2 new user-1229-sinkhole; (sleep 4; echo '2026 h kernel: NVRM: Xid (PCI:0000:01:00): 109, made up' >>"$t/kernel") & QUICK=1 want 1 sinkhole
+  [[ -f $t/down && -s $g_/CARD-FAULT ]] && echo "ok: down by the guard, fault noted" || { echo "FAIL: guard"; rc=1; }; game_off; wall playing "back by the guard after the fault"; want 1 start new; [[ ! -f $t/game ]] && echo "ok: no second launch" || { echo FAIL; rc=1; }
+  is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+if [[ -n ${EXACT:-} ]]; then
+  export FULL=1 MOD=$t/mod; mkdir "$MOD"; cp "$here/../dist/aberrant.ini" "$MOD/"; echo x >"$MOD/dxgi.dll"
+  trap 'kill $g $(cat "$t/.cache/aberrant-guard/pid" "$t/game" 2>/dev/null) 2>/dev/null; rm -rf "$t"' EXIT
+  echo y >"$inst/install/dxgi.dll"; want 1 exact-launch; rm -f "$OUT/ABORT" "$t/down"; kill "$(cat "$t/game")"
+  cp "$MOD/dxgi.dll" "$inst/install/"; want 0 exact-launch
+  want 0 hdr-check sdr; want 0 half world; is "$(now half_width)" 0 "full width again"; NOTHALF=1 want 1 half world; want 0 layout; is "$(now renderer)$(now mode)" sbs "the lab's switches are back"
+  DEAF=1 want 1 layout; UNREFUSED=1 want 1 layout; want 0 down
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+if [[ -n ${HDR:-} ]]; then
+  export FULL=1; lab=$inst/prefix/$at/renderer.ini
+  game_off() { kill "$(cat "$t/game")" 2>/dev/null; rm -f "$t/game"; }
+  trap 'game_off; kill $g $(cat "$t/.cache/aberrant-guard/pid") 2>/dev/null; rm -rf "$t"' EXIT
+  FREE=9000 want 1 hdr; NONTSYNC=1 want 1 hdr; FSYNC=1 want 1 hdr; [[ -f $t/game ]] && game_off || { echo "FAIL: never launched"; rc=1; }
+  want 0 hdr; grep -q '"m_eHdrQuality": 1' "$lab" && grep -q '"m_iOutputResolutionX": 3840' "$lab" || { echo "FAIL: the lab's settings"; rc=1; }
+  grep -q '"proton": "GE-Proton11-19-hypxr-r2"' "$t/edit" && grep -q '"env.PROTON_NO_FSYNC": ""' "$t/edit" || { echo "FAIL: the instance's settings"; rc=1; }
+  want 0 hdr-check hdr; DRAWN=gamma want 1 hdr-check hdr; BLACK=1 want 1 hdr-check hdr; game_off
+  want 0 hdr sdr; grep -q '"m_eHdrQuality": 0' "$lab" || { echo "FAIL: HDR still on"; rc=1; }
+  want 0 hdr-check sdr; want 0 restore
+  is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+  [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc
+fi
+want 1 settings
+touch "$t/down"; want 0 settings; rm "$t/down"
+grep -q '"m_ePTQuality": 0' "$inst/prefix/$at/renderer.ini" && grep -q '"m_eHighQualityPost": 1' "$inst/prefix/$at/renderer.ini" || { echo "FAIL: the lab's settings"; rc=1; }
+is "$(sha256sum <"$theirs/renderer.ini")" "$sum" "the person's settings file is as it was"
+if [[ -n $LOST ]]; then want 1 once; is "$(now effects_once)" 0 "effects_once is 0 again"; [[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc; fi
+want 0 once; is "$(now effects_once)" 1 "effects_once stays on"
+want 0 speeds; is "$(now effects_once)" 0 "effects_once is 0 after speeds"
+want 0 one-eye 90; is "$(ls "$OUT"/one-eye/out/*.png | wc -l)" 4 "four pictures of the light"
+want 0 lock
+want 0 record 6 off; is "$(now mode)" off "3D is off for the recording"; sleep 9; want 0 fetch rec
+is "$(tail -1 "$OUT/rec/watch.log")" end "the recording came whole"
+echo stopped >"$t/.cache/aberrant-guard/ABORT"; want 1 once
+[[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc

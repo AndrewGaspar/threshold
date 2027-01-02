@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+#include "stereo_common/output.h"
+
 // Step 3: both eyes in one game update ([stereo] mode = sbs). renderFrame runs twice, each call's own
 // end draws its picture into one half of the back buffer, and the game presents once. An update
 // without a pair (menu, video, a refused setting) shows its one picture in both halves.
@@ -13,7 +15,7 @@
 //      The first call paints the UI, both composite it: the game queues a UI frame per update, and one
 //      paint after many updates without waits for itself forever
 //   b  the same, each call's picture in its half: the halves should match
-//   c  each eye's camera
+//   c  each eye's camera, with the close-up limit (closeup.h)
 //   d  each eye's own history: previous camera and jitter, the graph's kept textures, the Streamline
 //      viewport, previous object transforms stored once; the cut flag is the game's again
 //   e  the effects the update queued (graph effects, particle draws) in both eyes (default)
@@ -21,7 +23,7 @@
 //      from the binary, not yet run in the game
 // From stage a on, what one update makes for one render is there for the second one too: begin's
 // constants, the frame's memory, the engine's reset flags.
-// Ray tracing, path tracing, Ray Reconstruction and frame generation are refused with a log line.
+// Ray tracing, path tracing, Ray Reconstruction and frame generation (but see fg.h) are refused with a log line.
 namespace aberrant {
 
 struct Frame {
@@ -45,8 +47,15 @@ void pair_start();  // before the swapchain exists: full side-by-side needs a wi
 bool pair_render(const Frame& f, RenderCall render, uintptr_t* result);
 uintptr_t pair_end(void* self, End_t original);  // in place of end
 void pair_presented();                           // after the game's present
+// The render in progress: 0 = the update's only one, 1 = the first eye (left), 2 = the second.
+int pair_eye();
+th::stereo_common::Output pair_output();  // how the back buffer is shared
+bool pair_packed();  // the renderer's thread: this update's picture goes into the halves
+
+bool pair_half_width();  // the renderer's thread: the next update may be rendered at half the width (half.h)
 
 void pair_trace(std::vector<std::string>& kv);
 std::string pair_json();
+uint64_t pair_count();  // updates drawn for both eyes so far
 
 }  // namespace aberrant

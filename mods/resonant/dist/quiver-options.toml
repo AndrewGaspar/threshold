@@ -1,7 +1,7 @@
 format = 1
 surface = "aberrant"
 title = "Aberrant"
-help = "CONTROL Resonant: stereoscopic 3D (first test version)."
+help = "CONTROL Resonant: stereoscopic 3D (test version)."
 
 [match]
 files = ["aberrant.ini"]
@@ -15,17 +15,17 @@ reload = "poll"
 [[page]]
 id = "stereo"
 title = "Stereoscopic 3D"
-options = ["stereo.mode", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.swap_eyes"]
+options = ["stereo.mode", "stereo.ray_tracing", "stereo.frame_gen", "stereo.half_width", "stereo.output", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.ui_markers", "stereo.ui_reticle", "stereo.ui_hidden", "stereo.ui_fade", "stereo.feedback", "stereo.swap_eyes"]
 
 [[page]]
 id = "development"
 title = "Development"
-options = ["stereo.stage", "trace.enabled", "trace.interval_ms"]
+options = ["stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"]
 
 [option."stereo.mode"]
 type = "enum"
 label = "3D mode"
-help = "Side by side draws both eyes in every frame, about twice the work for the graphics card. There is no 3D while ray tracing, path tracing, Ray Reconstruction or frame generation is on: turn all four off in the game's display settings."
+help = "Side by side draws both eyes in every frame, about twice the work for the graphics card; use DLSS as the upscaler. There is no 3D with FSR's frame generation, nor with ray tracing, path tracing or Ray Reconstruction without the option below: you get the normal flat picture."
 values = [
   { value = "off", label = "Off" },
   { value = "sbs", label = "Side by side" },
@@ -33,6 +33,27 @@ values = [
   { value = "right", label = "Right eye only", level = "debug" },
 ]
 default = "off"
+apply = "live"
+
+[option."stereo.ray_tracing"]
+type = "bool"
+label = "Ray tracing in both eyes"
+help = "Both eyes get the game's ray tracing and path tracing: turn on Ray Reconstruction in the game too, and save your work elsewhere before the first time (new, only tried on an RTX 5090). When this is off, there is no 3D while any of them is on in the game."
+default = false
+apply = "live"
+
+[option."stereo.frame_gen"]
+type = "bool"
+label = "Frame generation in 3D"
+help = "The game's own DLSS Frame Generation works in 3D once you turn it on in the game's display settings, with a fixed factor or dynamic; FSR's and full side-by-side don't (only tried on an RTX 5090). When this option is off, there is no 3D while frame generation is on in the game."
+default = true
+apply = "live"
+
+[option."stereo.half_width"]
+type = "bool"
+label = "Half width per eye"
+help = "Each eye is drawn at half the width, which is all a half side-by-side display shows of it: clearly faster, a little less fine. Recommended with path tracing and with frame generation."
+default = false
 apply = "live"
 
 [option."stereo.output"]
@@ -84,6 +105,76 @@ step = 0.5
 unit = "m"
 special = [{ value = 0, label = "Parallel" }]
 default = 4.0
+apply = "live"
+
+[option."stereo.max_crossed"]
+type = "float"
+label = "Close-up limit"
+help = "How far close-ups may come out of the screen, as a percentage of its width. When something comes nearer, the whole picture gets less depth until it fits: quickly in cutscenes, slowly and later in play."
+min = 0
+max = 10
+step = 0.5
+unit = "%"
+special = [{ value = 0, label = "Off" }]
+default = 3.0
+apply = "live"
+
+[option."stereo.ui_markers"]
+type = "bool"
+label = "Markers at their place"
+help = "Waypoints, interaction and jump markers, enemies' health bars and whatever else the game puts on a place in the world sit at that place's depth. The rest of the HUD stays on the screen."
+default = true
+apply = "live"
+
+[option."stereo.ui_reticle"]
+type = "bool"
+label = "Reticle at its target"
+help = "The reticle sits at the depth of what it points at, and never nearer than two metres. Aiming doesn't change."
+default = true
+apply = "live"
+
+[option."stereo.ui_hidden"]
+type = "enum"
+label = "Markers behind something"
+help = "What a marker does while something hides its place: it comes forward in front of that, or it stays at its own depth and gets fainter, or both."
+values = [
+  { value = "front", label = "In front of what hides them" },
+  { value = "fade", label = "Faded, at their own depth" },
+  { value = "fade_front", label = "Faded and in front" },
+]
+default = "front"
+apply = "live"
+
+[option."stereo.ui_fade"]
+type = "float"
+label = "Fade of hidden markers"
+help = "How much fainter a hidden marker gets, with one of the two faded choices above. 100 % = gone."
+min = 0
+max = 100
+step = 5
+unit = "%"
+default = 60.0
+apply = "live"
+
+[option."stereo.feedback"]
+type = "enum"
+label = "Pictures within pictures"
+help = "For effects that draw their own last picture into the next one, such as the endless hallway. The last choice is the right one; with the others, which are for comparing, the hallway has the wrong depth."
+values = [
+  { value = "0", label = "As in the game: one for both eyes" },
+  { value = "1", label = "One for each eye" },
+  { value = "2", label = "One for each eye, and an endless hallway" },
+]
+default = "2"
+level = "advanced"
+apply = "live"
+
+[option."stereo.effects_once"]
+type = "bool"
+label = "Effects take one step per frame"
+help = "The second eye leaves out the steps of effect simulations. Not tested in the game: an earlier version took the depth away."
+default = false
+level = "debug"
 apply = "live"
 
 [option."stereo.swap_eyes"]

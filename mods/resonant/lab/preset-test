@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# lab/preset.py against copies: a made-up profile in a throwaway home, a stand-in for quiver, and renderer.ini as a copy of FILE if one is given.
+#   lab/preset-test [FILE]
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); mkdir -p ~/.cache/threshold/scratch; t=$(mktemp -d -p ~/.cache/threshold/scratch); trap 'rm -rf "${t:?}"' EXIT
+given=${1:+$(readlink -f "$1")}; sum=${given:+$(sha256sum <"$given")}
+export HOME=$t T=$t PRESET_BACKUPS=$t/backups PATH=$t/bin:$PATH; rc=0
+D=$t/profiles/p1/prefix/drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant; f=$D/renderer.ini; mkdir -p "$D" "$t/bin" "$t/prefix"
+if [[ -n $given ]]; then cp "$given" "$f"; else
+  printf '{\n\t"objectVersion": 58,\n\t"m_iOutputResolutionX": 5120,\n\t"m_iOutputResolutionY": 1440,\n\t"m_iRenderResolutionX": 3410,\n\t"m_iRenderResolutionY": 959,\n\t"m_ePTQuality": 3,\n\t"m_eSSAAMethod": 2,\n\t"m_DLSSRR": true,\n\t"m_eFSRFGMode": 0,\n\t"m_eDLSSFGMode": 6,\n\t"m_fDLSSFGTargetFrameRate": 230.0\n}' >"$f"; fi
+sed -i -E 's/("m_eDLSSFGMode": *)[0-9]+/\16/; s/("m_iOutputResolutionX": *)[0-9]+/\15120/; s/("m_iOutputResolutionY": *)[0-9]+/\11440/; s/("m_iRenderResolutionX": *)[0-9]+/\13410/; s/("m_iRenderResolutionY": *)[0-9]+/\1959/' "$f"; chmod 640 "$f"; cp "$f" "$t/prefix/renderer.ini"; cp "$f" "$t/first"
+cat >"$t/bin/quiver" <<'Q'
+#!/usr/bin/env python3
+import json, os, sys
+T, a = os.environ["T"], sys.argv[1:]
+flag = lambda n: os.path.exists(f"{T}/{n}")
+if a[0] == "playing": print(json.dumps({"connected": not flag("deaf"), "playing": [{"name": "Another Game"}] if flag("playing") else []}))
+elif a[0] == "profiles":
+    if a[3] not in ("p1", "My 3D"): sys.exit(1)
+    d = "drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant"
+    print(json.dumps({"profile": {"id": "p1", "profile_config": [] if flag("shared") else [d]}, "config_dirs": [{"dir": d, "upper": f"{T}/profiles/p1/prefix/{d}"}]}))
+else:
+    p = T + "/options"; have = json.load(open(p)) if os.path.exists(p) else {}
+    base = {"stereo.mode": "off", "stereo.ray_tracing": "0", "stereo.half_width": "0"}
+    if flag("old"): base = {"stereo.mode": "off"}
+    assert a[:5] == ["mods", "steam:3669870", "options", "--profile", "p1"] and a[6] == "aberrant"
+    if a[5] == "get":
+        if a[7] not in base: sys.exit(1)
+        print(json.dumps({"text": have.get(a[7], base[a[7]]), "from": {"kind": "profile" if a[7] in have else "default"}}))
+    elif a[5] == "set":
+        if flag("refuse"): sys.exit(1)
+        for kv in a[7:]:
+            if kv.startswith("-"): break
+            k, v = kv.split("=")
+            have.update({k: {"true": "1", "false": "0"}.get(v, v)}) if v else have.pop(k, None)
+        json.dump(have, open(p, "w"))
+Q
+chmod +x "$t/bin/quiver"; P=$here/preset.py
+want() { local w=$1 o; shift; echo "== $*"; o=$(python3 -I "$P" "$@" 2>&1); [[ $? == "$w" ]] || { echo "FAIL: expected $w"; rc=1; }; o2=$o; echo "$o"; }
+is() { [[ $1 == "$2" ]] && echo "ok: $3" || { echo "FAIL: $3 ($1)"; rc=1; }; }
+val() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(*(d[k] for k in sys.argv[2:]))' "$f" "$@"; }
+opts() { python3 -I -c 'import json,sys; print(sorted(json.load(open(sys.argv[1])).items()))' "$t/options" 2>/dev/null || echo "[]"; }
+untouched() { cmp -s "$f" "$t/first" && [[ $(opts) == "[]" && ! -e $t/backups ]] && echo "ok: nothing written" || { echo "FAIL: something was written"; rc=1; }; }
+want 0 show "My 3D"; untouched
+for x in playing deaf shared old refuse; do touch "$t/$x"; want 1 apply p1; [[ $o2 != *NOT* ]] || { echo "FAIL: $x"; rc=1; }; cmp -s "$f" "$t/first" && [[ $(opts) == "[]" ]] && echo "ok: $x: nothing changed" || { echo "FAIL: $x"; rc=1; }; rm "$t/$x"; done
+want 1 undo p1  # what failed isn't undone
+rm -rf "${t:?}/backups"; want 1 apply nobody; want 1 apply vanilla; untouched
+want 0 apply "My 3D"; is "$(val m_iOutputResolutionX m_iOutputResolutionY m_iRenderResolutionX m_iRenderResolutionY m_eDLSSFGMode m_eFSRFGMode)" "3840 2160 1920 1080 0 0" "the settings"
+is "$(opts)" "[('stereo.half_width', '1'), ('stereo.ray_tracing', '1')]" "two options, not the 3D mode"
+is "$(diff "$t/first" "$f" | grep -c '^>')" 5 "five lines differ, the rest byte for byte"; is "$(stat -c %a "$f")" 640 "its permissions"
+want 0 apply p1; is "$(ls "$t/backups/p1" | wc -l)" 1 "a second time changes nothing"
+want 0 undo p1; cmp "$f" "$t/first" && is "$(opts)" "[]" "undone, byte for byte"; want 1 undo p1
+sleep 1; want 0 apply p1 --3d-on; is "$(opts)" "[('stereo.half_width', '1'), ('stereo.mode', 'sbs'), ('stereo.ray_tracing', '1')]" "with the 3D mode"
+sed -i -E 's/("m_iRenderResolutionX": *)[0-9]+/\11280/; s/("m_ePTQuality": *)[0-9]+/\12/' "$f"  # changed by the player since
+want 0 undo p1; is "$(val m_iOutputResolutionX m_iRenderResolutionX m_iRenderResolutionY m_ePTQuality m_eDLSSFGMode)" "5120 1280 1080 2 6" "what the player changed since stays"; is "$(opts)" "[]" "the options are back"
+cp "$t/first" "$t/alone.ini"; want 0 apply --file "$t/alone.ini"; want 0 undo --file "$t/alone.ini"; cmp "$t/alone.ini" "$t/first" && echo "ok: a file alone"
+is "$(cmp "$t/prefix/renderer.ini" "$t/first" && echo same)" same "the game's shared settings weren't touched"
+rm "$f"; ln -s "$t/prefix/renderer.ini" "$f"; want 1 apply p1; is "$(cmp "$t/prefix/renderer.ini" "$t/first" && echo same)" same "nor by way of a link"
+[[ -z $given ]] || is "$(sha256sum <"$given")" "$sum" "the file given is as it was"
+[[ $rc == 0 ]] && echo PASSED || echo FAILED; exit $rc

@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Runs on rayblaster itself, so that a lost connection doesn't matter: takes the instance down and stays gone.
+  guard INSTANCE MINUTES     (session watch starts it; its files are in ~/.cache/aberrant-guard)
+  guard INSTANCE @EPOCH      until that moment instead
+  guard desk                 only says whether somebody uses the desktop; exit code 0: nobody does, 1: somebody, 2: can't tell
+Ends the run at the first: an Xid or NVRM line, a game of the person's, the desktop in use (a screen awake, a stream; twice running), a present that hangs (the mod's stall report),
+the game gone, no answer to whether the person plays (three times running), or MINUTES since the start.
+Writes why into ABORT; every later step of `session` then refuses. After a line of the kernel's it also leaves CARD-FAULT (nothing here removes
+it: no launch with rays until somebody has read it) and copies of the kernel's lines and the mod's log in fault/. It only ever touches
+processes in its own instance's container, and never the driver, the session or the machine. For a game of the person's it first writes WHO: what
+`quiver playing` and `quiver lab host` said, and every process of that name with its command line, folder, cgroup and
+parents (a test of another agent's looks the same to the GPU). WHO stays on rayblaster; sign-in arguments are masked."""
+import glob, json, os, re, signal, subprocess, sys, threading, time
+
+inst, until = (sys.argv[1:] + ["0"])[:2]
+minutes = (float(until[1:]) - time.time()) / 60 if until[:1] == "@" else float(until)
+home = os.path.expanduser("~")
+os.environ["PATH"] = f"{home}/.local/bin:{home}/.cargo/bin:" + os.environ["PATH"]
+os.environ["QUIVER_SOURCE"], os.environ["QUIVER_LAB_OWNER"] = "agent:aberrant", "claude:aberrant"
+runs = os.path.expanduser(f"~/Games/quiver-lab/instances/{inst}/lab/runs")
+start = time.time()
+since = f"@{int(start)}"
+
+
+def out(*a, t=20):
+    try:
+        r = subprocess.run(a, capture_output=True, text=True, timeout=t)
+        return r.stdout if r.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def find():
+    names = [l.split() for l in (out("podman", "ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}", t=5) or "").splitlines()]
+    return [i for i, name in names if re.fullmatch(rf"(quiver-)?lab-{re.escape(inst)}(-r\d+)?", name)]
+
+
+def strike():
+    """Kills every process in the instance's container at once: a card in trouble may leave quiver no time to answer."""
+    n = 0
+    for d in os.listdir("/proc"):
+        try:
+            if d.isdigit() and any(i in open(f"/proc/{d}/cgroup").read() for i in ids):
+                os.kill(int(d), signal.SIGKILL)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+def follow():
+    """The kernel's lines as they come: the first bad one ends the game within milliseconds; the loop below does the rest."""
+    while True:
+        p = subprocess.Popen(["journalctl", "-kf", "-n0", "--no-pager", "-o", "short-iso"], stdout=subprocess.PIPE, text=True)
+        for l in p.stdout:
+            if re.search(r"NVRM|\bXid\b", l):
+                say(f"struck {strike()} processes: {l.strip()}")
+        time.sleep(1)
+
+
+ids = []  # the container's, looked up while all is well
+
+
+def say(s):
+    print(time.strftime("%T"), s, flush=True)
+
+
+def evidence():
+    """What is left of a card fault, on disk before anything else can go wrong; quiver isn't needed for it."""
+    d = time.strftime("fault/%F-%H%M%S")
+    os.makedirs(d, exist_ok=True)
+    with open(d + "/kernel.log", "w") as f:
+        f.write(out("journalctl", "-k", "--since", since, "--no-pager", "-o", "short-iso-precise") or "")
+    for name in ("aberrant.log", "game.log", "vkd3d.log"):
+        try:
+            with open(f"{newest()}/{name}", "rb") as a, open(f"{d}/{name}", "wb") as b:
+                b.write(a.read()[-20_000_000:])
+        except OSError as e:
+            say(f"{name}: {e}")
+    try:
+        with open("wallpaper.log") as a, open(d + "/wallpaper.log", "w") as b:
+            b.write(a.read())
+    except OSError:
+        pass
+    os.sync()
+    say("saved " + d)
+
+
+def wallpaper():
+    """The person's wallpaper as it was (lab/wallpaper.py, which a launch puts here): nobody else may come to do it."""
+    if os.path.exists("wallpaper.py"):
+        s = out(sys.executable, "-I", "wallpaper.py", "restore", t=40)
+        say("wallpaper: " + ("NOT given back, see wallpaper.log" if s is None else s.strip().replace("\n", "; ") or "nothing to give back"))
+
+
+def down(why):
+    with open("ABORT", "w") as f:
+        f.write(f"{time.strftime('%F %T')}: {why}\n")
+    if why.startswith("kernel:"):
+        with open("CARD-FAULT", "a") as f:
+            f.write(f"{time.strftime('%F %T')} {inst} {why}\n")
+        strike()
+        try:
+            evidence()
+        except Exception as e:  # never in the way of the take-down
+            say(f"evidence: {e!r}")
+    say("ABORT: " + why)
+    for verb in ("kill", "down"):
+        say(f"{verb}: {'done' if out('quiver', 'lab', verb, inst, t=90) is not None else 'FAILED'}")
+    wallpaper()
+    sys.exit(1)
+
+
+def masked(args):
+    """The command line without the values of sign-in arguments (stores pass tokens on it)."""
+    res, hide = [], False
+    for a in args:
+        name, eq, _ = a.partition("=")
+        secret = re.search(r"pass|token|auth|secret|ticket|key|login|user|account|email", name, re.I) and name[:1] in "-/+"
+        res.append("***" if hide and a[:1] != "-" else name + "=***" if secret and eq else a)
+        hide = bool(secret and not eq)
+    return " ".join(res)
+
+
+def process(pid):
+    """(parent, description) of a process, or None once it is gone."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = f.read().decode(errors="replace").rstrip("\0").split("\0")
+        with open(f"/proc/{pid}/status") as f:
+            st = dict(l.split(":", 1) for l in f.read().splitlines() if ":" in l)
+        with open(f"/proc/{pid}/cgroup") as f:
+            cg = f.read().strip()
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = "?"
+        return int(st["PPid"]), f"{pid} {st['Name'].strip()}: {masked(args)}\n    in {cwd}, cgroup {cg}"
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def who(names):
+    """WHO: evidence to tell the person's game from somebody's test. Taken before the take-down: it may be gone in seconds."""
+    res = [time.strftime("%F %T"), "programs: " + ", ".join(names), "quiver playing: " + str(said[0]), "quiver lab host: " + str(said[1])]
+    for pid in sorted(int(d) for d in os.listdir("/proc") if d.isdigit()):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                line = f.read().decode(errors="replace").lower()
+        except OSError:
+            continue
+        if pid == os.getpid() or not any(n.lower() in line for n in names):
+            continue
+        res.append("process:")
+        while pid > 0 and (got := process(pid)):
+            res.append("  " + got[1])
+            pid = got[0]
+    with os.fdopen(os.open("WHO", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write("\n".join(res) + "\n")
+
+
+said = [None, None]
+
+
+def plays():
+    """What the person plays; None: can't tell."""
+    a, b = out("quiver", "playing", "--json"), out("quiver", "lab", "host", "--json")
+    said[:] = a, b
+    try:
+        p, h = json.loads(a), json.loads(b)
+        if not p["connected"]:
+            return None
+        return [str(g.get("name") or g.get("ref")) for g in p["playing"]] + [
+            g["program"] for g in h["host"].get("gpu_users") or [] if g["owner"] == "host" and g["program"].lower().endswith(".exe")]
+    except Exception:
+        return None
+
+
+def desk():
+    """Who uses the desktop: "" if nobody does, None if that can't be told. The person's rule of 2026-12-30: our games only while the screens are asleep and nothing streams."""
+    run = f"/run/user/{os.getuid()}"
+    try:
+        sig = max(glob.glob(run + "/hypr/*/"), key=os.path.getmtime).rstrip("/").rsplit("/", 1)[1]
+        os.environ["XDG_RUNTIME_DIR"], os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = run, sig
+        awake = [m["name"] for m in json.loads(out("hyprctl", "monitors", "-j", t=5)) if m["dpmsStatus"]]
+    except Exception:
+        return None
+    s = out("quiver", "stream", "--list")
+    if s is None:
+        return None
+    return ", ".join([f"the screen {m} is awake" for m in awake] + ([] if s.startswith("no streams") else ["a stream goes out"]))
+
+
+def newest():
+    d = sorted(glob.glob(runs + "/r[0-9]*"), key=lambda d: int(d.rsplit("r", 1)[1]))
+    return d[-1] if d else ""
+
+
+if inst == "desk":
+    d = desk()
+    print("can't tell whether the desktop is in use" if d is None else d or "nobody uses the desktop")
+    sys.exit(2 if d is None else bool(d))
+threading.Thread(target=follow, daemon=True).start()
+old, blind, used = newest(), 0, 0
+say(f"watching {inst} for {minutes:.4g} minutes")
+n = 0
+while True:
+    k = out("journalctl", "-k", "--since", since, "--no-pager", "-o", "short-iso")
+    if k is None:
+        blind += 1
+    else:
+        bad = [l for l in k.splitlines() if re.search(r"NVRM|\bXid\b", l)]
+        if bad:
+            down("kernel: " + bad[0])
+    if n % 10 == 0:
+        ids[:] = find()
+    if n % 2 == 0:
+        p = plays()
+        if p:
+            try:
+                who(p)
+            except Exception as e:  # never in the way of the take-down
+                say(f"WHO: {e!r}")
+            down("the person started: " + ", ".join(p))
+        d = desk()
+        used = used + 1 if d else 0
+        if used >= 2:
+            down("the desktop is in use: " + d)
+        blind = blind + 1 if p is None or k is None or d is None else 0
+        if blind >= 3:
+            down("can't tell whether the person plays or uses the desktop, or can't read the kernel log")
+        s = out("quiver", "lab", "status", inst, "--json")
+        try:
+            run = json.loads(s)["state"].get("run") or {}
+        except Exception:
+            run = {}
+        d = newest()
+        if d and d != old:
+            try:
+                log = open(d + "/aberrant.log", errors="replace").read()
+            except OSError:
+                log = ""
+            stall = [l for l in log.splitlines() if "stall: no present" in l]
+            if stall:
+                down("the game stopped presenting: " + stall[0])
+            if d.endswith(f"/r{run.get('id')}"):
+                if run.get("phase") == "exited":
+                    how = run.get("exit") or {}
+                    down(f"the game is gone: {how.get('how')} {how.get('detail') or ''}")
+    if time.time() - start > minutes * 60:
+        down(f"{minutes:.4g} minutes are over")
+    n += 1
+    time.sleep(2)

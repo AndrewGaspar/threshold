@@ -829,7 +829,7 @@ the right eye's left edge are black, 5 whole columns of the squeezed 960 (`w1.pn
   settles at the same value (24.09 mm in r80, 15.41 mm in r81).
 - r81 had four stalls of 5 to 6 s, three of them in the teleport's loads, each with its end. Frame rate not measured.
 
-### The close-up limit (`max_crossed`, `comfort.h`)
+### The close-up limit (`max_crossed`, `src/stereo_common/comfort.h`)
 
 A surface at depth z has a disparity between the eyes of `separation * m00 * (1/z - 1/convergence)` of the image
 width. Cutscene cameras are telephoto (m00 3.1 in the Ahti conversation, 5.9 in the close-up of Jesse's eyes,

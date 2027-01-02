@@ -1,6 +1,6 @@
-// Offline scenarios for src/features/stereo/comfort.h (the close-up limit): the separation it settles on and
+// Offline scenarios for src/stereo_common/comfort.h (the close-up limit): the separation it settles on and
 // how often it asks for a history reset, without the game.
-//   g++ -std=c++20 -O1 -Isrc/features/stereo tools/stereo-comfort-sim.cpp -o /tmp/sim && /tmp/sim
+//   g++ -std=c++20 -O1 -Isrc/stereo_common tools/stereo-comfort-sim.cpp -o /tmp/sim && /tmp/sim
 // 60 updates/s, 32.5 mm, screen at 4 m, limit 3 %, depth readbacks 2 frames late. "swings" counts reversals
 // of direction larger than 0.5 mm; the first 2 s of play are left out of range and swings.
 #include <cstdio>

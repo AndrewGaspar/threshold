@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# The package as the person plays it, with frame generation chosen by hand in the game's own menu (LAB.md, "0.4.1"). On rayblaster, on lab/fg-pt's
+# instance, with its precautions; only after the coordinator's word. The game's settings are the game's: `[debug] renderer` is never set here.
+#   MOD=(folder with the package's dxgi.dll, aberrant.ini and manifests)   DRY=1 prints the lab commands
+#   launch         3840x2160 HDR, path tracing with Ray Reconstruction, DLSS Performance, frame generation off in the game; the package's aberrant.ini with
+#                  the person's choices (3D, rays in both eyes, half width) and the limit of 60, nothing else. The sinkhole save, by Continue
+#   launch again   the second start: the game's settings and saves as the game left them
+#   shot NAME, key K, down   as in lab/fg: a look before each key
+#   now WANT       after a change in the menu: what the log says of it (every pause of 300 ms and more), what is sent; WANT: 0, 3 (dynamic), menu, own
+#   option         "Frame generation in 3D" off and on, live, with dynamic on. By way of aberrant.ini, which Quiver writes too: a lab can't get an option
+#                  from Quiver, and `quiver mods ... options set` would change the PERSON'S profile: never use it here
+#   stops NAME     beside a prompt: ROUNDS times a step back, a step forward, each with pictures from the moment the key is let go
+#   saved          what the game's settings file says now
+#   pace           without the limit, under the GPU lock: intervals between presents, standing and then walking and turning
+set -uo pipefail
+me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export SELF=$0 SIZE=3840x2160 INSTANCE=${INSTANCE:-aberrant-fg-pt} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/fg-menu} GUARD_DIR=${GUARD_DIR:-.cache/aberrant-fg-pt-guard}
+export SAVE=${SAVE-user-1229-sinkhole} SLOT=${SLOT-auto-4} PT=on MOST=${MOST:-29000} NEED=${NEED:-20000}  # PT: the checks count the rays
+case ${1:-} in shot | key | down) exec "$me/fg" "$@" ;; esac
+. "$me/fg" functions
+CONF=$R/prefix/drive_c/users/steamuser/AppData/Local/Remedy/CONTROLResonant/renderer.ini
+# A folder with some slots only goes on top of the whole one, as in lab/night.
+whole_save() {
+  local v=$HOME/.cache/threshold/saves/control-resonant; [[ -n $SAVE && ! -d $v/$SAVE/remote ]] || return 0
+  (umask 077; rm -rf "$OUT/saves"; mkdir -p "$OUT/saves/$SAVE/remote" && cp "$v/user-1229-hallway/remote/"* "$OUT/saves/$SAVE/remote/" && cp "$v/$SAVE/"slot-* "$OUT/saves/$SAVE/remote/") && export SAVES=$OUT/saves
+}
+saved() { S "grep -E 'FGMode|FGTarget|PTQuality|DLSSRR|(Output|Render)Resolution|VSync' $CONF" | tr -d '\t\n'; echo; }
+mark() { [[ -n ${DRY:-} ]] || log | wc -l >"$OUT/mark"; }
+since() { log | tail -n +$(($(cat "$OUT/mark" 2>/dev/null || echo 0) + 1)) | grep -aE 'present: |frame generation|stereo: |renderer: ' | tee -a "$OUT/result.txt"; }
+case ${1:-} in
+launch)
+  again=${2:-}; [[ -z $again || $again == again ]] || exit 2; person_plays && exit 1
+  before_launch "${MINUTES:-35}"
+  f=$(S "cat .cache/aberrant*guard/CARD-FAULT 2>/dev/null; exit 0") || exit 1; [[ -z $f ]] || { echo "a card fault is on record, no launch: $f"; exit 1; }
+  k=$(kernel "$(($(date +%s) - 3600))"); [[ -z $k || -n ${DRY:-} ]] || { echo "in the last hour, no launch: $k"; exit 1; }
+  free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) || { echo "only ${free:-?} MiB free, wanted $NEED"; exit 1; }
+  [[ -f $MOD/dxgi.dll && -f $MOD/quiver-mod.toml ]] || { echo "no package in $MOD"; exit 1; }
+  rm -rf "$OUT/mod"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
+  sed -i 's/^mode = .*/mode = sbs/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 1/' "$OUT/mod/aberrant.ini"
+  printf '\n[debug]\nmax_fps = %s\n' "$CAP" >>"$OUT/mod/aberrant.ini"
+  [[ $(diff "$MOD/aberrant.ini" "$OUT/mod/aberrant.ini" | grep -c '^>') == 6 && $(grep -cx 'frame_gen = 1' "$OUT/mod/aberrant.ini") == 1 ]] || { echo "the config isn't as wanted"; exit 1; }
+  [[ -n $again ]] || whole_save || { echo "no save to start from"; exit 1; }
+  export MOD=$OUT/mod; "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null
+  if [[ -z $again ]]; then
+    rm -f "$OUT/result.txt"; "$me/step3" make || exit 1; L down $I; "$me/session" settings "$SIZE" hdr rays half || exit 1
+  else SAVE='' SLOT=''; fi
+  L edit $I "display=$SIZE@240" display.hdr=on sight=on && "$me/step3" make || exit 1
+  say "== start ${again:-one}, $(date +%T), $(sha256sum <"$MOD/dxgi.dll" | cut -c1-12), at most $CAP pairs a second; the game's settings: $(saved)"
+  start_game; trap - EXIT; log | grep -aE '^\S* *\S* *aberrant |frame generation|stereo: |present: ' | tee -a "$OUT/result.txt"
+  echo "into the world with Continue, a look before each key (a legal prompt: press nothing, tell the coordinator)" ;;
+now) ready; now_ok; say "== now, $(date +%T), wanted: ${2:?0, 3, menu or own}"; since; mark; viewports "$2" || say "  LOOK: not as wanted" ;;
+option)
+  begin "Frame generation in 3D off and on"; viewports 3 || bad "it isn't on to begin with"
+  for i in 1 2 3; do
+    mark; conf '[stereo]frame_gen=0' || bad "the config wasn't read"; sleep 3; look "option-off-$i"; since; viewports own || bad "off, round $i"
+    mark; conf '[stereo]frame_gen=1' || bad "the config wasn't read"; sleep 3; look "option-on-$i"; since; viewports 3 || bad "on again, round $i"; now_ok
+  done; mark ;;
+stops)
+  n=${2:?name}; ready; now_ok; fresh "$n"
+  for ((c = 1; c <= ${ROUNDS:-3}; c++)); do for k in s w; do
+    L key $I $k --hold "${HOLD:-700}" >/dev/null; SMALL=1 shots "$n-$c$k" "${SHOTS:-5}" 0 || say "  no pictures $n-$c$k"
+  done; done; now_ok; say "  $n: $(ls "$DIR"/*.png 2>/dev/null | wc -l) pictures in $DIR" ;;
+saved) s=$(saved); say "the game's settings file, $(date +%T): $s"; [[ -n ${DRY:-} ]] || <<<"$s"  grep -q '"m_eDLSSFGMode": 6' && say "  dynamic is saved" || say "  dynamic is NOT saved" ;;
+pace)
+  begin "pace, no limit"; mark
+  for how in stand move; do
+    [[ $how == stand ]] || for ((k = 0; k < ${LAPS:-7}; k++)); do
+      L mouse $I 500 0 --steps 60; L key $I w --hold 900; L mouse $I -500 0 --steps 60; L key $I s --hold 900; done >/dev/null 2>&1 &
+    L bench $I --gpu --frames --rounds 1 --settle 3 --window "$([[ $how == move ]] && echo "${WINDOW:-30}" || echo 10)" --samples 0 --out "$OUT/pace-$how" --variant 'dynamic=install:aberrant.ini:[debug]max_fps=0' || say "  the bench failed ($how)"
+    wait
+  done
+  conf '[debug]max_fps=0' && CAP=1000 viewports 3; conf "[debug]max_fps=$CAP" || bad "the limit isn't back"
+  [[ -n ${DRY:-} ]] || python3 -I - "$OUT"/pace-{stand,move}/bench.json <<'PY' | tee -a "$OUT/result.txt"
+import json, sys
+for f in sys.argv[1:]:
+    s = json.load(open(f))["results"][0]["samples"]
+    print("  " + f.split("/")[-2] + ": " + ", ".join(f"{k} {s[k][0]:.2f}" for k in ("fps", "fps.low1", "frame_ms.p50", "frame_ms.p99") if k in s))
+PY
+  since; now_ok; say "  graphics memory $(memory)" ;;
+*) sed -n '2,/^set -uo/{/^#/p}' "$0"; exit 2 ;;
+esac

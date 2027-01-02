@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The version is dist/quiver-mod.toml's `version` and nowhere else: CMake compiles it into the DLL, for the log and for Quiver's SDK.
+# A package put together by hand could still pair a DLL with another manifest, so packages are frozen with this.
+#   freeze check DLL MANIFEST README     do all three name the same version?
+#   freeze [FOLDER]                      build/resonant/package, checked and linted, as FOLDER/package-VERSION: read-only, with checksums
+#                                        beside it (FOLDER: ~/.cache/threshold/scratch/aberrant). Refuses if that is there already.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../.." && pwd)
+of() { sed -n 's/^version = "\(.*\)"$/\1/p' "$1"; }
+check() {
+  local v bad=0; v=$(of "$2"); [[ -n $v ]] || { echo "no version in $2"; return 1; }
+  # The log's first line, and the SDK's: a string of its own.
+  python3 -I - "$1" "$v" <<'P' || { echo "the DLL isn't $v: $1"; bad=1; }
+import re, sys
+d, v = open(sys.argv[1], "rb").read(), sys.argv[2].encode()
+log = set(re.findall(rb"\0aberrant (\S+) \(built ", d))
+sys.exit(log != {v} or b"\0" + v + b"\0" not in d)
+P
+  grep -qF "Test version $v," "$3" || { echo "the README isn't $v: $3"; bad=1; }
+  [[ $bad == 0 ]] && echo "version: $v in the DLL, the manifest and the README"; return $bad
+}
+[[ ${1:-} != check ]] || { shift; check "$@"; exit; }
+from=$root/build/resonant/package to=${1:-~/.cache/threshold/scratch/aberrant}
+check "$from/files/dxgi.dll" "$from/quiver-mod.toml" "$from/README.md"
+for f in quiver-mod.toml quiver-options.toml; do cmp "$from/$f" "$here/../dist/$f"; done; cmp "$from/files/aberrant.ini" "$here/../dist/aberrant.ini"; cmp "$from/README.md" "$here/../README.md"
+name=package-$(of "$from/quiver-mod.toml"); [[ ! -e $to/$name ]] || { echo "$to/$name is there already"; exit 1; }
+quiver mods steam:3669870 options lint "$from"
+cp -r "$from" "$to/$name"
+(cd "$to/$name" && find . -type f | sort | xargs sha256sum) >"$to/$name.sha256"; chmod -R a-w "$to/$name" "$to/$name.sha256"
+echo "$to/$name"; cat "$to/$name.sha256"

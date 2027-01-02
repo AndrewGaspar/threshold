@@ -14,8 +14,18 @@
 #include "core/lab.h"
 #include "core/log.h"
 #include "core/module.h"
+#include "core/quiver.h"
+#include "closeup.h"
+#include "culling.h"
+#include "feedback.h"
 #include "game.h"
+#include "fg.h"
+#include "half.h"
+#include "live.h"
+#include "markers.h"
 #include "pair.h"
+#include "rays.h"
+#include "record.h"
 #include "stereo_common/calltrace.h"
 #include "stereo_common/options.h"
 #include "stereo_common/view.h"
@@ -84,10 +94,17 @@ const uint8_t* eye_options(const uint8_t* options) {
   return eye_copy(options, eye_offset_m(o, eye), o.convergence_m);
 }
 
+bool g_moved = false;  // this single render has one eye's camera ([stereo] mode = left | right)
+
 // One renderFrame, as the trace sees it.
 uintptr_t render_once(const Frame& f) {
   trace_enter('F', f.options[kOptWorld] != 0, f.options[kOptHud] != 0);
-  uintptr_t r = o_render(f.self, f.options, f.capture, f.debugger);
+  uintptr_t r;
+  {
+    FgPictures own(pair_eye());
+    CullingRender culling(pair_eye() || g_moved);
+    r = o_render(f.self, f.options, f.capture, f.debugger);
+  }
   trace_leave('F');
   return r;
 }
@@ -101,7 +118,10 @@ uintptr_t hk_render(void* self, const uint8_t* options, void* capture, void* deb
   Frame f{self, options, capture, debugger};
   if (pair_render(f, render_once, &r)) return r;
   f.options = eye_options(options);
-  return render_once(f);
+  g_moved = f.options != options;
+  r = render_once(f);
+  g_moved = false;
+  return r;
 }
 
 uintptr_t hk_end(void* self) {
@@ -111,11 +131,32 @@ uintptr_t hk_end(void* self) {
   return r;
 }
 
+// Pictures that came late, in 3D or not: `stereo` in the lab and the log show them. A load has them too.
+constexpr DWORD kLateMs = 300;
+std::atomic<uint64_t> g_presents{0};
+std::atomic<uint32_t> g_late{0}, g_late_ms{0};
+void note_gap() {
+  static ULONGLONG last = 0;
+  const ULONGLONG now = GetTickCount64(), gap = last ? now - last : 0;
+  last = now;
+  if (g_presents++ && gap >= kLateMs) {
+    g_late++, g_late_ms = uint32_t(gap);
+    if (g_late <= 200)
+      TH_LOG("present: %u ms after the last picture, 3D %s, pairs %llu", unsigned(gap), mode_name(options().mode),
+             (unsigned long long)pair_count());
+  }
+}
+
 uintptr_t hk_present(void* self) {
+  note_gap();
   trace_enter('P');
   uintptr_t r = o_present(self);
   trace_leave('P');
+  closeup_presented();
+  feedback_presented();
   pair_presented();
+  live_presented(self);
+  half_settle(self, pair_half_width());
   trace_update_end();
   return r;
 }
@@ -123,7 +164,7 @@ uintptr_t hk_present(void* self) {
 enum class State { idle, on, refused };
 std::atomic<State> g_state{State::idle};
 std::mutex g_install_mu;
-bool g_started = false, g_pair_tried = false, g_ends = false;
+bool g_started = false, g_pair_tried = false, g_pair_ok = false, g_fg_tried = false, g_half_tried = false, g_markers_tried = false, g_ends = false;
 
 // Install the hooks the first time something needs them; the pair's own ones when sbs does.
 void update() {
@@ -131,7 +172,7 @@ void update() {
   if (!g_started || g_state == State::refused) return;
   Mode m = options().mode;
   bool pair = m == Mode::sbs;
-  if (!trace_active() && !mode_eye(m) && !pair) return;
+  if (!trace_active() && !mode_eye(m) && !pair && !live_wanted()) return;
   if (!known_build()) {
     TH_LOG("engine: unknown build of the game: 3D and the trace stay off");
     g_state = State::refused;
@@ -142,6 +183,7 @@ void update() {
     bool render = target_hook(kRenderFrame, (void*)hk_render, (void**)&o_render);
     g_ends = target_hook(kEnd, (void*)hk_end, (void**)&o_end);
     g_ends &= target_hook(kPresent, (void*)hk_present, (void**)&o_present);
+    culling_install();
     hook_batch_end();
     g_state = render ? State::on : State::refused;
     TH_LOG("engine: 3D %s; trace %s", render ? "available" : "off (renderFrame)",
@@ -157,7 +199,30 @@ void update() {
       if (ok) pair_hooked();
     }
     TH_LOG("engine: both eyes per update %s", ok ? "available" : "off (a hook is missing)");
+    g_pair_ok = ok;
   }
+  if (pair && g_pair_ok && fg_wanted() && !g_fg_tried) {
+    g_fg_tried = true;
+    hook_batch_begin();
+    const bool ok = fg_install();
+    hook_batch_end();
+    TH_LOG("engine: frame generation for both eyes %s", ok ? "available" : "off (a hook is missing)");
+  }
+  if (pair && g_pair_ok && half_wanted() && !g_half_tried) {
+    g_half_tried = true;
+    hook_batch_begin();
+    const bool ok = half_install();
+    hook_batch_end();
+    TH_LOG("engine: half width per eye %s", ok ? "available" : "off (a hook is missing)");
+  }
+  if (pair && g_pair_ok && markers_wanted() && !g_markers_tried) {
+    g_markers_tried = true;
+    hook_batch_begin();
+    const bool ok = markers_install();
+    hook_batch_end();
+    TH_LOG("engine: markers and reticle at their depth %s", ok ? "available" : "off (a hook is missing)");
+  }
+  if (g_pair_ok) rays_install();
 }
 
 const char* state_name() {
@@ -198,10 +263,10 @@ std::string verb_stereo(const std::vector<std::string>&, bool&) {
   char b[400];
   snprintf(b, sizeof b,
            "{\"engine\":\"%s\",\"known_build\":%s,\"mode\":\"%s\",\"separation_mm\":%g,\"convergence_m\":%g,"
-           "\"swap\":%s,\"offset_m\":%g,\"moved\":%llu,\"left_alone\":%llu,\"why\":",
+           "\"swap\":%s,\"offset_m\":%g,\"moved\":%llu,\"left_alone\":%llu,\"presents\":%llu,\"late\":%u,\"late_ms\":%u,\"why\":",
            state_name(), known_build() ? "true" : "false", mode_name(o.mode), o.separation_mm, o.convergence_m,
            o.swap ? "true" : "false", eye_offset_m(o, mode_eye(o.mode)), (unsigned long long)g_biased.load(),
-           (unsigned long long)g_refused.load());
+           (unsigned long long)g_refused.load(), (unsigned long long)g_presents.load(), g_late.load(), g_late_ms.load());
   return b + json_str(why) + ",\"pair\":" + pair_json() + "}";
 }
 
@@ -250,20 +315,33 @@ void engine_report_build() {
 
 void engine_register() {
   pair_register();
+  culling_register();
+  fg_register();
+  record_register();
+  live_register();
+  markers_register();
   auto changed = [](const std::string&, const std::string&) { update(); };
   cfg_listen("stereo.", changed);
   cfg_listen("trace.", changed);
+  cfg_listen("debug.renderer", changed);
+  cfg_listen("debug.max_fps", changed);
   trace_extra(trace_lines);
   lab_verb("stereo", verb_stereo);
 }
 
 void engine_start() {
+  quiver_stereo_layout("mono");  // before any hook: the pair says when that changes
   {
     std::lock_guard lk(g_install_mu);
     g_started = true;
   }
   update();
   pair_start();
+  // stereo.output is read at launch. The list matches dist/quiver-options.toml (test/run compares them).
+  if (known_build())
+    quiver_live({"stereo.mode", "stereo.separation", "stereo.convergence", "stereo.max_crossed", "stereo.swap_eyes",
+                 "stereo.ray_tracing", "stereo.frame_gen", "stereo.half_width", "stereo.ui_markers", "stereo.ui_reticle",
+                 "stereo.ui_hidden", "stereo.ui_fade", "stereo.feedback", "stereo.stage", "stereo.effects_once", "trace.enabled", "trace.interval_ms"});
   if (g_state == State::idle) TH_LOG("engine: nothing is on: no hooks installed");
 }
 

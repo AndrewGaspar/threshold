@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Path tracing with Ray Reconstruction in 3D, each eye at half width, with 2x frame generation (raytracing.md, src/{rays,half,fg}.cpp),
+# on rayblaster, on an instance of its own. DRY=1 prints the lab commands. Only after the coordinator's word, and only after
+#   lab/fg run                             frame generation per eye without rays
+#   session half; lab/rays3d              half width, and path tracing for two eyes, each on its own
+# passed: here only their combination is new. The guard is lab/guard, as everywhere: the first Xid or NVRM line kills the game and leaves
+# CARD-FAULT on rayblaster. Nobody else may be on the card (rays3d clear); nothing launches again while one is there, of whichever run.
+#   pre            read-only: nobody plays, free graphics memory, no recent Xid, which DLL
+#   launch         the game path traced, 3D OFF, as the person plays: SIZE=3840x2160 HDR=1 are the defaults (SIZE=1920x1080 HDR= for less)
+#   shot NAME      a screenshot        key K    one key, after looking at a screenshot
+#   run            in the world, standing still, a turn of PAN crossing something lit: these in order; stops at the first bad one, with 3D off again
+#     flat         3D off: is it path traced, with Ray Reconstruction, at the size asked for?
+#     full         3D on, each eye at full width (the person's setting), nothing generated: one scene build per pair
+#     control, on 1, on 3, dynamic   every picture, still and turning: nothing generated, 2x, 4x, dynamic (what it chooses at HZ)
+#     small        how many small bright things get lost, in more pictures (lab/fg)
+#     perf         speed, below
+#     hallway      the infinite hallway straight ahead, at full width with the mod's own pictures of it (feedback 2): nothing generated, 2x, 4x, dynamic, each
+#                  standing and with some steps forward: depth and trembling of copies 1 to 3 (hall_fg.py). About 3 minutes; the view and place are
+#                  the save's, and the run's are VIEW mouse pixels from there (turned back at the end)
+#     half         each eye at half width, then control, on 1, on 3, dynamic, perf again
+#     on 2, switch, twod with FG=6   last: 3x; half width off and on three times while pictures are generated; 3D off and on
+#                  UPTO=full: up to the hallway. UPTO=half: without the last line
+#   view           once, first thing in the world: from the save's view, straight into the hallway, to the lit room to the left, where everything else is looked at
+#   hold NAME SEC  while something else happens (stand, walk, load, cutscene)
+#   perf           at the width of the moment, camera still: what dynamic chooses without the limit of 60, then under the GPU lock pairs and pictures
+#                  per second for NS="0 1 6" (none, 2x, dynamic)
+#   menu           not in `run`: the very last command, after perf, as in lab/fg: FG=1 THEN=6 menu
+#   down           stop, fetch the log, down
+# Files: build/lab/fg-pt (never into the repo). PAN, PAN_STEP: as in lab/fg. SAVE: the person's save in front of the hallway (SAVE= for the instance's own).
+set -uo pipefail
+me=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export SELF=$0 SIZE=${SIZE:-3840x2160} HDR=${HDR-1}
+export INSTANCE=${INSTANCE:-aberrant-fg-pt} OUT=${OUT:-$(cd "$me/../../.." && pwd)/build/lab/fg-pt} GUARD_DIR=${GUARD_DIR:-.cache/aberrant-fg-pt-guard}
+export SAVE=${SAVE-user-1229-hallway}
+VIEW=${VIEW:--250} ROWS=368-376  # thousandths of the height: through the lights beside the hallway's openings, seen from the save
+W1=${SIZE%x*} H1=${SIZE#*x}; [[ $SIZE =~ ^[0-9]+x[0-9]+$ ]] || { echo "SIZE=WIDTHxHEIGHT"; exit 2; }
+# The person's path tracing and Ray Reconstruction (as in rays.py), DLSS Performance; the mod halves both widths itself.
+export PT=",reflections0,transparent3,diffuse0,direct2,direct_denoise1,debris1,pt3,pt_denoise2,rr1,render$((W1 / 2))x$((H1 / 2))"
+export MOST=${MOST:-29000}  # MiB in use on the card, desktop included, at which a step ends (as in rays3d)
+export NEED=${NEED:-$((W1 > 2560 ? 20000 : 14000))}  # MiB; one eye at 3840x2160 with 2x took 14.0 GB of the card's 32
+
+case ${1:-} in
+pre | shot | key | control | on | menu | twod | dynamic | factors | small | hold | down) exec "$me/fg" "$@" ;;
+esac
+. "$me/fg" functions
+case ${1:-} in
+launch)
+  person_plays && exit 1
+  # The card is ours alone: no lab instance up (this one too: `down` first), nobody's lock or big program.
+  before_launch 40
+  # Any run's card fault, not only this instance's: somebody has to deal with it first (lab/guard).
+  f=$(S "cat .cache/aberrant*guard/CARD-FAULT 2>/dev/null; exit 0") || { echo "no answer: not started"; exit 1; }
+  [[ -z $f ]] || { echo "a card fault is on record, no launch: $f"; exit 1; }
+  k=$(kernel "$(($(date +%s) - 3600))"); [[ -z $k || -n ${DRY:-} ]] || { echo "in the last hour, no launch: $k"; exit 1; }
+  free=$(S nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits); [[ -n ${DRY:-} ]] || ((${free:-0} >= NEED)) || { echo "only ${free:-?} MiB free, wanted $NEED"; exit 1; }
+  [[ -f $MOD/dxgi.dll ]] || { echo "build first" >&2; exit 1; }
+  rm -rf "$OUT/mod" "$OUT/result.txt"; cp -r "$MOD" "$OUT/mod" && chmod -R u+w "$OUT/mod" || exit 1
+  sed -i '/^frame_gen = /d; s/^mode = .*/mode = off\nframe_gen = 1/; s/^ray_tracing = .*/ray_tracing = 1/; s/^half_width = .*/half_width = 0/' "$OUT/mod/aberrant.ini"
+  printf '\n[debug]\npictures = 1\nrenderer = \nrecord = \nrows = \nonly_generated = 0\nfg_target = 0\nmax_fps = %s\n' "$CAP" >>"$OUT/mod/aberrant.ini"
+  [[ $(grep -cxE 'mode = off|frame_gen = 1|half_width = 0|ray_tracing = 1|pictures = 1' "$OUT/mod/aberrant.ini") == 5 ]] || { echo "the config isn't as wanted"; exit 1; }
+  "$me/step3" unwatch 2>/dev/null; L down $I 2>/dev/null
+  "$me/step3" make || exit 1  # creates it, first time; then its settings need it down
+  L down $I; "$me/session" settings "$SIZE" ${HDR:+hdr} rays || exit 1
+  L edit $I "display=$SIZE@240" "display.hdr=$([[ -n $HDR ]] && echo on || echo off)" sight=on && "$me/step3" make || exit 1  # sight: for perf
+  start_game; trap - EXIT
+  echo "3D is off. Into the world with Continue (Return only, not the Load Game screen), a look before each key (a legal prompt: press nothing, tell the coordinator); then: $0 view, $0 run" ;;
+view) ready; L mouse $I "$VIEW" 0 --steps $((${VIEW#-} / 2)) >/dev/null; look view ;;
+hallway)
+  begin "the hallway, full width"; hall=()
+  conf '[stereo]half_width=0' '[stereo]mode=sbs' '[stereo]feedback=2' '[debug]fg_target=0' "[debug]renderer=fg0$PT" "[debug]rows=$ROWS" || bad "the config wasn't read"
+  L mouse $I "$((-VIEW))" 0 --steps $((${VIEW#-} / 2)) >/dev/null
+  for n in ${NS:-0 1 3 6}; do
+    conf "[debug]renderer=fg$n$PT" || bad "the config wasn't read"; sleep 4; now_ok; room
+    case $n in 0) w=0 ;; 6) w=3 ;; *) w="1 $n" ;; esac; viewports $w && look "hall-fg$n" || bad "the hallway, fg$n"
+    a=$([[ $n == 6 ]] && echo any || echo "$n") c=$((n == 6 ? 4 : n + 1))
+    COUNT=$((60 * c)) record "hall-fg$n-still" raw "$a" && COUNT=$((150 * c)) record "hall-fg$n-walk" walk "$a" || bad "no recording"
+    L key $I s --hold "${WALK:-700}" >/dev/null; hall+=("$OUT/rows-hall-fg$n-still.bin" "$a" "$OUT/rows-hall-fg$n-walk.bin" "$a")
+  done
+  conf "[debug]renderer=fg1$PT" '[debug]only_generated=1' && sleep 3 && look hall-generated; conf '[debug]only_generated=0' '[debug]rows=' || bad "the config wasn't read"
+  L mouse $I "$VIEW" 0 --steps $((${VIEW#-} / 2)) >/dev/null; now_ok; [[ -z ${DRY:-} ]] || exit 0
+  state | python3 -I -c 'import json,sys;p=json.load(sys.stdin)["pair"];f=p.get("feedback",{});print("  the mod\x27s own pictures:",{k:f.get(k) for k in ("mode","textures","hallway","shifts","failed","why")})' 2>/dev/null | tee -a "$OUT/result.txt"
+  python3 -I "$me/hall_fg.py" "${hall[@]}" | sed 's/^/  /' | tee -a "$OUT/result.txt" ;;  # numbers to read, no verdict
+flat)
+  begin "3D off, path traced"; conf '[stereo]mode=off' "[debug]renderer=fg0$PT" || bad "the config wasn't read"; sleep 5; look flat
+  [[ -z ${DRY:-} ]] || { L call $I renderer; exit 0; }
+  is=$(L call $I renderer 2>/dev/null); say "  $is"
+  for w in "path tracing 1," "ray reconstruction 1," "frame generation 0," "render ${PT##*render}," "output $SIZE"; do [[ $is == *"$w"* ]] || bad "3D off: not \"$w\""; done; now_ok ;;
+full)
+  begin "3D at full width"; conf "[debug]renderer=fg0$PT" '[stereo]half_width=0' '[stereo]mode=sbs' || bad "the config wasn't read"; sleep 5; ready; now_ok
+  [[ -n ${DRY:-} ]] || for w in 'one scene build for both eyes available' 'frame generation for both eyes available' 'markers and reticle at their depth available'; do log | grep "$w" >/dev/null || bad "not in the log: $w"; done
+  viewports 0 && look full || bad "path tracing for both eyes" ;;
+half)
+  begin "half width"; conf '[stereo]half_width=1' || bad "the config wasn't read"; sleep 4; ready; now_ok
+  [[ -n ${DRY:-} ]] || log | grep 'half width per eye available' >/dev/null || bad "half width: its hooks aren't in" ;;
+switch)
+  begin "half width off and on, FG=$FG"; conf "[debug]renderer=fg$FG$PT"; sleep 3
+  for i in 1 2 3; do
+    for w in 0 1; do conf "[stereo]half_width=$w"; sleep 4; ready; now_ok; viewports $(asked) || bad "half width $w, round $i"; done
+    say "  round $i: graphics memory $(memory)"
+  done
+  record after-switch still "$(each)" || bad "after switching half width" ;;
+run)
+  # The person's setting and what they asked for first: 2x, 4x, dynamic at full width, and their speed. Then half width. Then the rest.
+  for s in flat full control "on 1" "on 3" dynamic small perf hallway; do "$0" $s || exit 1; done
+  if [[ ${UPTO:-} != full ]]; then
+    mkdir -p "$OUT/full-width"; mv "$OUT"/rows-*.bin "$OUT"/{full,control,on1,on3,dynamic}.png "$OUT"/hall-*.png "$OUT/full-width/" 2>/dev/null  # the next ones have the same names
+    for s in half control "on 1" "on 3" dynamic perf; do "$0" $s || exit 1; done
+    if [[ ${UPTO:-} != half ]]; then
+      for s in "on 2" switch; do "$0" $s || exit 1; done
+      for s in twod "hold stand-dynamic 30"; do FG=6 "$0" $s || exit 1; done; viewports 3 || bad "after standing"
+    fi
+  fi
+  save_all after-run; say "ALL STEPS ok by the numbers, graphics memory $(memory): now look at $OUT/*.png. Frame generation is still on" ;;
+perf)
+  w=$(state | python3 -I -c 'import json,sys;print("half" if json.load(sys.stdin)["pair"]["half"]["on"] else "full")' 2>/dev/null || echo unknown)
+  begin "perf, $w width"; conf '[debug]fg_target=0' '[stereo]mode=sbs' "[debug]renderer=fg6$PT" '[debug]max_fps=0' || bad "the config wasn't read"; sleep 6
+  say "  dynamic at $HZ Hz, no limit:"; CAP=1000 viewports 3 || { conf "[debug]max_fps=$CAP"; bad "dynamic without the limit"; }
+  v="install:aberrant.ini:[debug]pictures=0;install:aberrant.ini:[debug]max_fps=0;install:aberrant.ini:[debug]renderer"  # reading every picture back costs time; the only part without the limit
+  arms=(); for n in ${NS:-0 1 6}; do arms+=(--variant "pt-fg$n=$v=fg$n$PT"); done
+  [[ -n ${DRY:-} ]] || from=$(log | wc -l)
+  L bench $I --gpu --frames --power --rounds "${ROUNDS:-2}" --settle 5 --window 10 --samples 0 --out "$OUT/perf-$w" "${arms[@]}"; rc=$?
+  conf "[debug]max_fps=$CAP" '[debug]pictures=1' "[debug]renderer=fg0$PT" || bad "the limit isn't back"; sleep 2; now_ok; [[ -z ${DRY:-} ]] || exit $rc
+  say "  $SIZE${HDR:+ HDR}, DLSS Performance, $w width per eye, no limit on the rate, under the GPU lock, 5 s of settling included, graphics memory $(memory):"
+  log | tail -n +$((from + 1)) | grep -aoE 'renderer: "fg[0-9].* for .*' | sed -E 's/"(fg[0-9])[^"]*"/\1/; s/^/  /' | tee -a "$OUT/result.txt"; exit $rc ;;
+*) sed -n '2,/^set -uo/{/^#/p}' "$0"; exit 2 ;;
+esac

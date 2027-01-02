@@ -41,7 +41,7 @@ void init() {
   std::call_once(g_init_once, [] {
     th::log_init();
     const auto& img = th::game_image();
-    TH_LOG(TH_ID " %s (built %s %s), game image %p size 0x%zx", TH_VERSION, __DATE__, __TIME__,
+    TH_LOG(TH_ID " " TH_VERSION " (built %s %s), game image %p size 0x%zx", __DATE__, __TIME__,  // whole in the file: scripts look for it
            (void*)img.base, img.size);
     TH_LOG("real dxgi: %p", (void*)real_dxgi());
     th::hook_init();
