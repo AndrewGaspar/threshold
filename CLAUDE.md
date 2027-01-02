@@ -7,17 +7,34 @@ surface (`dist/quiver-options.toml`, surface `threshold`). Sibling of Torchbeare
 (`~/code/torchbearer`, Alan Wake Remastered: same engine family, same core) and Pharos
 (`~/code/ac-dlss`, AC Origins: DLSS-G / MFG and Reflex).
 
+The repository also holds 3D mods for two newer Northlight games, each with its own version, package and options:
+
+| Folder | Mod | Game | Notes |
+|---|---|---|---|
+| (root: `src/features/`, `dist/`) | Threshold | Control, `gog:2049187585` | `docs/`, `re/` |
+| `mods/resonant/` | Aberrant | CONTROL Resonant, `steam:3669870`, `CONTROLResonant.exe` | its `README.md`, `feasibility.md`, `raytracing.md`, `LAB.md` |
+| `mods/alan-wake-2/` | Overlap | Alan Wake II, `epic:dc9d2e595d0e4650b35d659f90d41059` | its `README.md`, `raytracing.md`, `LAB.md`, `STEP3.md`; `games/alan-wake-2/feasibility.md` |
+
+Both games are one executable without the engine DLLs' exports: their addresses are RVAs in the exe, checked against the
+known build and by signature. What follows is about Control unless it says otherwise.
+
 ## Layout
 
 - `src/proxy.cpp`: `dxgi.dll` proxy (`dxgi=n,b`; `d3d_rmdwin10_f.dll` imports dxgi statically, so
   we load before the game's code). Forwards to the system dxgi (DXVK's) and hooks factories ->
   swapchains.
-- `src/core/`: copied from Torchbearer: log (`threshold.log` in `%QUIVER_LAB_RUN_DIR%` in the lab,
+- `src/core/`, compiled into every mod; names no mod (`product.h`: `TH_ID`, `TH_NAME`, `TH_VERSION` come from each
+  `quiver-mod.toml`). First copied from Torchbearer: log (`<id>.log`, here `threshold.log`, in `%QUIVER_LAB_RUN_DIR%` in the lab,
   else next to the exe), config (`threshold.ini`, ids `section.key`, polled every 250 ms, also fed
   by the Quiver SDK; `cfg_listen`), hooks (MinHook `hook_fn`, `hook_vtable`), lab channel
   (`lab_state`, `lab_verb`), Quiver SDK glue, Present/Resize listeners, `module_image(L"x.dll")`,
   `module_export`, `sig_match`.
-- `src/features/`: one file (or folder) per feature; register in `features_register()`, hook in
+- `src/stereo_common/`: 3D code for more than one game (eye views, options, depth reading `rows`, the close-up limit
+  `comfort.h`). Control uses only `comfort.h` from it; the other mods list `${TH_STEREO_SOURCES}`.
+- `mods/<game>/`: `CMakeLists.txt` (`northlight_mod()` of the root one), `src/`, `dist/`, `test/run` (offline tests),
+  `lab/` (scripts for lab runs, with stand-in tests), notes. The two copied logic from each other: a fix in one's
+  markers, close-up, effects, half-width or frame generation code may belong in the other.
+- `src/features/`: Control's, one file (or folder) per feature; register in `features_register()`, hook in
   `features_start()`. `rsettings.cpp` edits the game's `renderer.ini` (JSON, in the **install
   folder** for GOG) from DllMain: intro videos, DLSS legacy model. `dlss.cpp`: refuses the game's
   broken Ray Reconstruction feature, logs presets/DLL version (docs/dlss.md). `fg/`: DLSS Frame
@@ -27,7 +44,7 @@ surface (`dist/quiver-options.toml`, surface `threshold`). Sibling of Torchbeare
 - `dist/`: `threshold.ini` (shipped defaults), `quiver-mod.toml`, `quiver-options.toml`. Change
   them together and lint: `quiver mods gog:2049187585 options lint build/mod`.
 - `re/`: notes (`re/*.md`: `dlss.md`, `stereo.md`, `levels.md`), `re/exports/*.dem` (every
-  engine DLL's exports, demangled: `mangled<TAB>demangled`), `re/scripts/` (Ghidra query server
+  engine DLL's exports, demangled: `mangled<TAB>demangled`; gitignored, made by `scripts/dump-exports`), `re/scripts/` (Ghidra query server
   `Serve.java` + client `ghq`), `re/bin/` (copies of the binaries, gitignored, hashes in
   `re/bin.sha256`), `re/ghidra/<dll>/` (one analysed project per DLL, gitignored).
 
@@ -48,19 +65,30 @@ signature first, logging and disabling the feature on a mismatch.
 ## Build and run
 
 ```sh
-scripts/build                                   # mingw-w64 -> build/mod/{dxgi.dll,threshold.ini,...}
+scripts/fetch-deps                              # once per worktree: the DLSS and NVAPI SDKs (gitignored)
+scripts/build                                   # Control: mingw-w64 -> build/mod/{dxgi.dll,threshold.ini,...}
+scripts/build resonant | alan-wake-2 | all      # build/<game>/{mod,package}; all: Control too
+scripts/build test; test/quiver_set/run; mods/<game>/test/run   # offline tests: host, Wine, no game (build first)
 quiver lab launch control --wait frame          # the instance's mod_dir is build/mod
 quiver lab logs control                         # run folder; threshold.log is there
 quiver lab set control install:threshold.ini:[section]key=value --wait   # live config change
 tools/lab/moddir OUT fg.enabled=1 ...           # a mod copy with start-only settings (launch --mod OUT)
 tools/lab/continue control [--mod OUT]          # launch and drive the menus into the world (Continue)
+tools/lab/core-check prepare; tools/lab/core-check run   # does Control still work with this branch's src/core? (laptop)
 ```
 
-Lab instances: `control` (main), `control-nav`, `control-stereo` (`quiver lab list`).
+After a change in `src/core`, `src/stereo_common` or the root `CMakeLists.txt`, build `all` and run every mod's tests.
+`core-check` starts the game: only when the instance and the graphics card are yours.
+
+Lab instances of Control: `control` (main), `control-nav`, `control-stereo` (`quiver lab list`). Aberrant's are `aberrant` and
+`aberrant-*`, Overlap's `overlap` and `overlap-*`, all on rayblaster, run with `mods/<game>/lab/` scripts by the rules in each `LAB.md`:
+one instance of any of these games in the world at a time, a guard beside every run, a start only on an unused desktop (nothing played or streamed, screens asleep), stop at the first Xid.
+Rehearsals with stand-ins find processes by name: run them in a PID namespace (`bwrap --unshare-pid --proc /proc`), or two at once disturb each other.
+`mods/resonant/lab/guard-test` is no rehearsal: it runs containers on rayblaster.
 
 **In-game lab work runs on rayblaster** (the user's desktop: RTX 5090 32 GB, 32 threads). It has
 the GOG copy installed through Quiver for the lab; its Steam copy (steam:870780, the user's real
-play, 65 h) is Steamworks and refused by the lab by design. The Steam and GOG builds share
+play, 65 h) is Steamworks; the lab refused it. (Resonant's Steam copy does run in the lab, with the user's licence: `mods/resonant/LAB.md`, Set up.) The Steam and GOG builds share
 byte-identical engine DLLs, and the Steam `Control_DX12.exe` equals GOG's pre-patch `.bak` (only
 store URLs differ), so every RVA/signature applies to both. rayblaster has no mingw: build here and
 drive it with **`quiver --machine rayblaster lab …`** (quiver r710+): `--mod build/mod` /
