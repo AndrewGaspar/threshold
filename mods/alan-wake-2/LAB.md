@@ -650,9 +650,53 @@ No Xid, NVRM line, GPU fault or freeze in any run; `failed 0`; 15 to 17 GB on th
 | 1800 pictures while turning | no half black or darker alone | r14 |
 
 **Frame rate** (r17, no limit, no fault reports, standing at one place with a tutorial panel up; pairs a second): 2x 51.3 (40 s, 51.1 to 51.5; card at 93 %), 102.6 shown.
-4x about 45 (25 s, 44.4 to 45.5), about 180 shown: **4x costs about 12 % of the base rate** there. The 4x row is weak: r17 was ended in it, by the guard, because another game came up. **The comparison with 0.2.0 was not made.**
+4x about 45 (25 s, 44.4 to 45.5), about 180 shown: **4x costs about 12 % of the base rate** there. The 4x row is weak: r17 was ended in it, by the guard, because another game came up. Done properly on 2027-01-02, next section.
 
 **Not reached**: the text over evidence (its counter stayed 0), a padlock or another object in the hand. **Seen, not ours** (inferred): with frame generation, text that stands on a place smears in some generated pictures while the camera sways.
+
+## Results: 0.3.0 against 0.2.0, and where the GPU time goes, `overlap-long` r18 to r22, 2027-01-02 08:48-09:30 [measured, under the GPU lock]
+
+The user's setup as in r12 to r17, but no frame limit and no fault reports. Same save, same spot, camera still, a tutorial panel up. Our trace on in every row (it holds the counts). Rounds of 20 s.
+Rates are pairs a second. The card was the limit in every row (88 to 94 %). No Xid, no freeze, nobody played, no other program over 40 % of a core in the samples.
+
+| Launch | Build | Rounds at 4x |
+|---|---|---|
+| r18 | 0.2.0 (541ac74) | 45.9 45.8 45.8 |
+| r19 | 0.3.0 (9608258) | 45.7 45.7 45.6; `ui_panels=0`: 45.9 45.9 |
+| r20 | 0.2.0 | 46.0 45.9 45.9 |
+| r21 | 0.3.0 | 46.0 45.9 45.9 |
+
+**0.3.0 is as fast as 0.2.0**: medians 45.8 and 45.9, the launches of one build differ as much. In r21 in the evidence view (icons and circle on, frame generation off), one round each: 60.5, `ui_markers` and `ui_circle` off 61.3, on again 60.5: 1.3 %, 0.2 ms, only while markers are up.
+
+| 0.3.0, r21 | Base | Shown | ms a pair | Rounds |
+|---|---|---|---|---|
+| Frame generation off | 57.8 | 57.8 | 17.3 | 2 |
+| 2x | 51.8 | 103.6 | 19.3 | 2 |
+| 3x | 48.1 | 144.4 | 20.8 | 2 |
+| 4x | 45.9 | 183.7 | 21.8 | 3 |
+| Off, 2D | 84.4 | 84.4 | 11.8 | 2 |
+
+**GPU time by list** [r22, vkd3d's queue profile, `lab/gpulists.py`, about 1200 updates each; the profile itself costs 2 %; frame generation off; not under the lock except the rate]. ms, medians. What a list holds is inferred from what changes with the settings.
+
+| List, in the order of a render | 2D | First eye | Second eye | 3D more than 2D |
+|---|---|---|---|---|
+| Start of the second render; no such list in 2D; contents unknown | | | 0.61 | 0.6 |
+| Short first list | 0.45 | 0.44 | 0.40 | 0.4 |
+| Next list, hardly smaller with half the pixels: geometry, shadows (guess) | 1.55 | 1.43 | 1.22 | 1.1 |
+| Rays and lighting | 4.40 | 3.12 | 3.01 | 1.7 |
+| Ray Reconstruction with what follows; second eye with the putting together | 3.27 | 1.92 | 2.45 | 1.1 |
+| End of the update, HUD | 0.70 | 0.73, once | | 0 |
+| **Direct queue** | **10.9** | | | **15.9 in 3D, 5.0 more** |
+
+The compute queue has 3 lists once per update, 2.05 ms in 2D and 3D alike, beside the others.
+
+With half width both eyes together have the pixels of one 2D picture. So the **5.0 ms are work that doesn't depend on the number of pixels, done twice**; that is what sharing could save at most. If each list is a fixed part plus one in step with the pixels [assumed],
+the fixed part of the rays list is about 1.7 ms a render, of Ray Reconstruction's about 0.6.
+
+Path tracing Ultra to High: 15.9 to 14.8 ms in 3D (0.6 an eye), the pair 17.6 to 16.4 ms. Off, with the other rays left on: 13.6. Ray Reconstruction off, 2D: 10.9 to 9.8 (3D isn't possible without it).
+
+**Candidates for sharing** [inferred, nothing tried]: the ReGIR light grid (rebuilt in each render, raytracing.md, `RI+0x358`) and other world-space light work in the rays list; shadow maps, if the 1.2 ms list draws them; the 0.6 ms between the renders. Acceleration structures are already moved once per update.
+Rays per pixel, Ray Reconstruction and the G-buffer belong to one eye. Next step before building anything: timestamps per pass, since a list holds many.
 
 ## The next launches, planned 2026-12-29 [not run]
 
